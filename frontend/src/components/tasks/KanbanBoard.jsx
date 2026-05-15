@@ -13,6 +13,7 @@ import { useTasks } from '../../hooks/useTasks'
 import TaskCard from './TaskCard'
 import CreateTaskModal from './CreateTaskModal'
 import FilterBar from './FilterBar'
+import RaiseConflictModal from '../conflicts/RaiseConflictModal'
 
 // ── Column configuration ──────────────────────────────────────────────────────
 
@@ -45,7 +46,7 @@ const COLUMNS = [
 
 // ── Column droppable wrapper ───────────────────────────────────────────────────
 
-function KanbanColumn({ column, tasks, activeId }) {
+function KanbanColumn({ column, tasks, activeId, onRaiseConflict }) {
   const { setNodeRef, isOver } = useDroppable({ id: column.id })
 
   return (
@@ -75,7 +76,7 @@ function KanbanColumn({ column, tasks, activeId }) {
       {/* Cards */}
       <div className="px-3 pb-3 space-y-2.5 flex-1">
         {tasks.map((task) => (
-          <TaskCard key={task.id} task={task} isDragging={activeId === task.id} />
+          <TaskCard key={task.id} task={task} isDragging={activeId === task.id} onRaiseConflict={onRaiseConflict} />
         ))}
 
         {tasks.length === 0 && (
@@ -126,6 +127,8 @@ export default function KanbanBoard({ projectId, currentUserId }) {
   const { tasks, loading, error, refetch } = useTasks(projectId)
   const [activeId, setActiveId] = useState(null)
   const [showCreate, setShowCreate] = useState(false)
+  const [showConflict, setShowConflict] = useState(false)
+  const [conflictTask, setConflictTask] = useState(null)
   const [members, setMembers] = useState([])
   const [filters, setFilters] = useState({ member: 'all', status: 'all', dueDate: 'all' })
 
@@ -185,6 +188,11 @@ export default function KanbanBoard({ projectId, currentUserId }) {
 
   function handleFilterChange(key, value) {
     setFilters((prev) => ({ ...prev, [key]: value }))
+  }
+
+  function handleRaiseConflict(task) {
+    setConflictTask(task)
+    setShowConflict(true)
   }
 
   function clearFilters() {
@@ -281,6 +289,7 @@ export default function KanbanBoard({ projectId, currentUserId }) {
                   column={col}
                   tasks={tasksByStatus[col.id] || []}
                   activeId={activeId}
+                  onRaiseConflict={handleRaiseConflict}
                 />
               ))}
             </div>
@@ -303,6 +312,21 @@ export default function KanbanBoard({ projectId, currentUserId }) {
           projectId={projectId}
           members={members}
           onClose={() => setShowCreate(false)}
+          onSuccess={refetch}
+        />
+      )}
+
+      {showConflict && (
+        <RaiseConflictModal
+          projectId={projectId}
+          currentUserId={currentUserId}
+          members={members}
+          tasks={tasks}
+          initialTask={conflictTask}
+          onClose={() => {
+            setShowConflict(false)
+            setConflictTask(null)
+          }}
           onSuccess={refetch}
         />
       )}

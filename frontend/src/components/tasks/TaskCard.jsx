@@ -27,7 +27,7 @@ function isOverdue(dateStr) {
  * TaskCard — individual draggable task card.
  * @param {{ task: object, isDragging: boolean }} props
  */
-export default function TaskCard({ task, isDragging }) {
+export default function TaskCard({ task, isDragging, onRaiseConflict }) {
   const { attributes, listeners, setNodeRef, transform } = useDraggable({
     id: task.id,
     data: { status: task.status },
@@ -107,8 +107,7 @@ export default function TaskCard({ task, isDragging }) {
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation()
-          // TODO: wire to conflict system
-          alert('Conflict system coming soon!')
+          onRaiseConflict?.(task)
         }}
         className="w-full text-xs text-amber-400/80 border border-amber-400/20 bg-amber-400/5 hover:bg-amber-400/10 hover:text-amber-300 hover:border-amber-400/40 rounded-md py-1.5 transition-all duration-150 font-medium"
       >

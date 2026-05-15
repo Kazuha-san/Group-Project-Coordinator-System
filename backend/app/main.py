@@ -3,10 +3,11 @@ main.py — FastAPI entry point
 Run with: uvicorn app.main:app --reload
 """
 
+import os
+
+from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-import os
-from dotenv import load_dotenv
 
 load_dotenv()
 
@@ -22,15 +23,26 @@ app.add_middleware(
 )
 
 # ── Routes ────────────────────────────────────────────────────────────────────
-from app.api.routes import tasks
-app.include_router(tasks.router, prefix="/api/tasks", tags=["Tasks"])
+from app.api.routes import conflicts, github, projects, tasks
+from app.core.scheduler import poll_all_projects, scheduler
 
-# Uncomment as your team builds each feature:
-# from app.api.routes import projects, agents, conflicts, github
-# app.include_router(projects.router, prefix="/api/projects", tags=["Projects"])
-# app.include_router(agents.router,   prefix="/api/agents",   tags=["Agents"])
-# app.include_router(conflicts.router,prefix="/api/conflicts",tags=["Conflicts"])
-# app.include_router(github.router,   prefix="/api/github",   tags=["GitHub"])
+app.include_router(conflicts.router, prefix="/api/conflicts", tags=["Conflicts"])
+app.include_router(tasks.router, prefix="/api/tasks", tags=["Tasks"])
+app.include_router(projects.router, prefix="/api/projects", tags=["Projects"])
+app.include_router(github.router, prefix="/api/github", tags=["GitHub"])
+
+
+@app.on_event("startup")
+async def startup():
+    if not scheduler.running:
+        scheduler.add_job(poll_all_projects, "interval", minutes=15, id="github_poll_all_projects", replace_existing=True)
+        scheduler.start()
+
+
+@app.on_event("shutdown")
+async def shutdown():
+    if scheduler.running:
+        scheduler.shutdown(wait=False)
 
 @app.get("/")
 def health_check():

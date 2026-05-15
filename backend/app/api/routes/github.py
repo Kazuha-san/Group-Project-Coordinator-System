@@ -1,0 +1,245 @@
+"""github.py — FastAPI routes for cached GitHub snapshot polling."""
+
+from __future__ import annotations
+
+import os
+import re
+import uuid
+from datetime import datetime, timezone
+from itertools import islice
+from typing import Any
+from urllib.parse import urlparse
+
+from fastapi import APIRouter, HTTPException
+from github import Github
+from github.GithubException import GithubException
+
+from app.core.supabase import db
+
+router = APIRouter()
+
+CACHE_WINDOW_MINUTES = 15
+
+
+def _parse_repo_url(repo_url: str) -> tuple[str, str]:
+    parsed = urlparse(repo_url)
+    path_parts = [part for part in parsed.path.split("/") if part]
+    if len(path_parts) < 2:
+        raise HTTPException(status_code=400, detail="Invalid GitHub repository URL")
+    return path_parts[0], path_parts[1]
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _minutes_since(timestamp: str | None) -> float:
+    if not timestamp:
+        return float("inf")
+
+    try:
+        parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    except ValueError:
+        return float("inf")
+
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+
+    return (datetime.now(timezone.utc) - parsed).total_seconds() / 60
+
+
+def _get_github_client() -> Github:
+    token = os.environ.get("GITHUB_TOKEN")
+    if not token:
+        raise HTTPException(status_code=500, detail="GITHUB_TOKEN is not configured")
+    return Github(token)
+
+
+def _serialize_user(user: Any) -> dict:
+    if not user:
+        return {}
+    return {
+        "login": getattr(user, "login", None),
+        "name": getattr(user, "name", None),
+        "avatar_url": getattr(user, "avatar_url", None),
+        "html_url": getattr(user, "html_url", None),
+    }
+
+
+def _serialize_commit(commit: Any) -> dict:
+    author = getattr(commit, "author", None)
+    commit_info = getattr(commit, "commit", None)
+    return {
+        "sha": getattr(commit, "sha", None),
+        "message": getattr(commit_info, "message", None),
+        "author": _serialize_user(author),
+        "committed_at": getattr(commit_info, "author", {}).get("date") if isinstance(getattr(commit_info, "author", {}), dict) else getattr(getattr(commit_info, "author", None), "date", None),
+        "url": getattr(commit, "html_url", None),
+    }
+
+
+def _serialize_contributor(contributor: Any) -> dict:
+    return {
+        "login": getattr(contributor, "login", None),
+        "contributions": getattr(contributor, "contributions", 0),
+        "avatar_url": getattr(contributor, "avatar_url", None),
+        "html_url": getattr(contributor, "html_url", None),
+    }
+
+
+def _serialize_pull_request(pull_request: Any) -> dict:
+    user = getattr(pull_request, "user", None)
+    return {
+        "number": getattr(pull_request, "number", None),
+        "title": getattr(pull_request, "title", None),
+        "state": getattr(pull_request, "state", None),
+        "merged_at": getattr(pull_request, "merged_at", None).isoformat() if getattr(pull_request, "merged_at", None) else None,
+        "created_at": getattr(pull_request, "created_at", None).isoformat() if getattr(pull_request, "created_at", None) else None,
+        "updated_at": getattr(pull_request, "updated_at", None).isoformat() if getattr(pull_request, "updated_at", None) else None,
+        "html_url": getattr(pull_request, "html_url", None),
+        "user": _serialize_user(user),
+    }
+
+
+def _serialize_issue(issue: Any) -> dict:
+    user = getattr(issue, "user", None)
+    labels = getattr(issue, "labels", []) or []
+    return {
+        "number": getattr(issue, "number", None),
+        "title": getattr(issue, "title", None),
+        "state": getattr(issue, "state", None),
+        "created_at": getattr(issue, "created_at", None).isoformat() if getattr(issue, "created_at", None) else None,
+        "closed_at": getattr(issue, "closed_at", None).isoformat() if getattr(issue, "closed_at", None) else None,
+        "html_url": getattr(issue, "html_url", None),
+        "user": _serialize_user(user),
+        "labels": [getattr(label, "name", None) for label in labels if getattr(label, "name", None)],
+        "is_pull_request": bool(getattr(issue, "pull_request", None)),
+    }
+
+
+def _serialize_snapshot(repo: Any) -> dict:
+    commits = [
+        _serialize_commit(commit)
+        for commit in islice(repo.get_commits(), 50)
+    ]
+    contributors = [_serialize_contributor(contributor) for contributor in repo.get_contributors()]
+    pull_requests = [
+        _serialize_pull_request(pull_request)
+        for pull_request in repo.get_pulls(state="all")
+    ]
+    issues = [
+        _serialize_issue(issue)
+        for issue in repo.get_issues(state="all")
+        if not getattr(issue, "pull_request", None)
+    ]
+
+    try:
+        repo.get_readme()
+        readme_exists = True
+    except GithubException:
+        readme_exists = False
+
+    return {
+        "commits": commits,
+        "contributors": contributors,
+        "pull_requests": pull_requests,
+        "issues": issues,
+        "readme_exists": readme_exists,
+        "polled_at": _utc_now_iso(),
+    }
+
+
+def _store_snapshot(project_id: str, snapshot: dict) -> dict:
+    result = (
+        db.table("ai_outputs")
+        .insert(
+            {
+                "id": str(uuid.uuid4()),
+                "project_id": project_id,
+                "type": "github_snapshot",
+                "content": snapshot,
+            }
+        )
+        .execute()
+    )
+
+    if not result.data:
+        raise HTTPException(status_code=500, detail="Failed to store GitHub snapshot")
+
+    return snapshot
+
+
+def _get_latest_snapshot_row(project_id: str) -> dict | None:
+    result = (
+        db.table("ai_outputs")
+        .select("id, content, created_at")
+        .eq("project_id", project_id)
+        .eq("type", "github_snapshot")
+        .order("created_at", desc=True)
+        .limit(1)
+        .execute()
+    )
+    return result.data[0] if result.data else None
+
+
+def _extract_cached_snapshot(row: dict | None) -> dict | None:
+    if not row:
+        return None
+    content = row.get("content")
+    if isinstance(content, dict):
+        return content
+    return None
+
+
+def _is_snapshot_fresh(snapshot: dict | None) -> bool:
+    if not snapshot:
+        return False
+    return _minutes_since(snapshot.get("polled_at")) <= CACHE_WINDOW_MINUTES
+
+
+def refresh_project_snapshot(project_id: str, force: bool = False) -> dict:
+    project_result = (
+        db.table("projects")
+        .select("id, github_repo_url")
+        .eq("id", project_id)
+        .maybe_single()
+        .execute()
+    )
+    project = project_result.data or {}
+    repo_url = project.get("github_repo_url")
+    if not repo_url:
+        raise HTTPException(status_code=404, detail="Project does not have a GitHub repository configured")
+
+    cached_row = _get_latest_snapshot_row(project_id)
+    cached_snapshot = _extract_cached_snapshot(cached_row)
+    if not force and _is_snapshot_fresh(cached_snapshot):
+        return cached_snapshot
+
+    owner, repo_name = _parse_repo_url(repo_url)
+    github_client = _get_github_client()
+
+    try:
+        repo = github_client.get_repo(f"{owner}/{repo_name}")
+    except GithubException as exc:
+        raise HTTPException(status_code=502, detail=f"Failed to access GitHub repository: {exc.data.get('message') if getattr(exc, 'data', None) else exc}") from exc
+
+    snapshot = _serialize_snapshot(repo)
+    return _store_snapshot(project_id, snapshot)
+
+
+def _get_snapshot_response(project_id: str) -> dict:
+    cached_row = _get_latest_snapshot_row(project_id)
+    cached_snapshot = _extract_cached_snapshot(cached_row)
+    if _is_snapshot_fresh(cached_snapshot):
+        return cached_snapshot
+    return refresh_project_snapshot(project_id, force=True)
+
+
+@router.get("/snapshot/{project_id}")
+async def get_snapshot(project_id: str):
+    return _get_snapshot_response(project_id)
+
+
+@router.post("/poll/{project_id}")
+async def poll_snapshot(project_id: str):
+    return refresh_project_snapshot(project_id, force=True)
