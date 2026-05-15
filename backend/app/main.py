@@ -21,9 +21,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# ── Routes (uncomment as your team builds each feature) ──────────────────────
-# from app.api.routes import tasks, projects, agents, conflicts, github
-# app.include_router(tasks.router,    prefix="/api/tasks",    tags=["Tasks"])
+# ── Routes ────────────────────────────────────────────────────────────────────
+from app.api.routes import tasks
+app.include_router(tasks.router, prefix="/api/tasks", tags=["Tasks"])
+
+# Uncomment as your team builds each feature:
+# from app.api.routes import projects, agents, conflicts, github
 # app.include_router(projects.router, prefix="/api/projects", tags=["Projects"])
 # app.include_router(agents.router,   prefix="/api/agents",   tags=["Agents"])
 # app.include_router(conflicts.router,prefix="/api/conflicts",tags=["Conflicts"])

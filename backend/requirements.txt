@@ -7,6 +7,6 @@ langchain
 langchain-google-genai
 apscheduler
 pygithub
-google-auth-library
+google-auth
 googleapis-common-protos
 httpx
