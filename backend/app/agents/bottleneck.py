@@ -1,111 +1,37 @@
-# """
-# bottleneck.py — Bottleneck Detector Agent
-# Triggered every 6h (APScheduler) or manually by project leader.
+"""
+bottleneck.py — Bottleneck Detector Agent
+Collects project state from Supabase, asks Gemini (shared `flash` model)
+to identify top bottlenecks, then persists structured results to `ai_outputs`.
 
-# Import the shared Gemini flash model — do NOT create a new model instance here.
-# """
+This module integrates with `app.core.gemini` and `app.core.supabase`.
+"""
 
-# from app.core.gemini import flash
-# from app.core.supabase import db
-
-
-# async def run_bottleneck_detector(project_id: str) -> dict:
-#     """
-#     Collects project state and asks Gemini to identify bottlenecks.
-#     Stores result in ai_outputs table.
-#     Returns the flagged issues.
-#     """
-
-#     # 1. Collect overdue tasks
-#     # TODO: query tasks where due_date < now and status != 'done'
-
-#     # 2. Collect stuck tasks (in_progress for too long)
-#     # TODO: query tasks where status = 'in_progress' and updated_at < 48h ago
-
-#     # 3. Collect unresolved conflicts
-#     # TODO: query conflicts where status != 'resolved'
-
-#     # 4. Collect members with no recent GitHub commits
-#     # TODO: pull from ai_outputs where type = 'github_snapshot'
-
-#     context = {
-#         "overdue_tasks": [],       # fill from step 1
-#         "stuck_tasks": [],         # fill from step 2
-#         "open_conflicts": [],      # fill from step 3
-#         "inactive_members": [],    # fill from step 4
-#     }
-
-#     prompt = f"""
-#     You are analyzing a student software project for bottlenecks.
-    
-#     Project state:
-#     {context}
-    
-#     Identify the top bottlenecks. For each one return:
-#     - issue: short description
-#     - severity: low | medium | high
-#     - affected: who or what is affected
-#     - recommendation: one specific action to unblock it
-    
-#     Respond ONLY in valid JSON as a list: [{{"issue": "", "severity": "", "affected": "", "recommendation": ""}}]
-#     """
-
-#     response = await flash.generate_content_async(prompt)
-
-#     # TODO: parse response.text as JSON
-#     # TODO: store in ai_outputs table with type='bottleneck'
-#     # TODO: return parsed result
-
-#     return {"raw": response.text}  # placeholder
-from google import generativeai
-from langchain_groq import ChatGroq
-import os
+import asyncio
 import json
+import logging
+import re
+from datetime import date
+from typing import List
+import uuid
 
-# ── YOUR API KEY ──
-os.getenv("GROQ_API_KEY")
+from app.core.gemini import flash
+from app.core.supabase import db
 
-# ── GEMINI MODEL ──
-model = ChatGroq(
-    model_name="openai/gpt-oss-20b",
-    system_instruction=(
-        "You are an AI bottleneck detection agent for a student software engineering team. "
-        "Your job is to analyze project data and identify what is blocking progress. "
-        "Respond ONLY with a raw JSON array. No markdown. No code fences. No explanation."
-    )
-)
-
-# ── PROJECT DATA (later replace with Supabase queries) ──
-project = {
-    "name": "ProjectSync",
-    "deadline": "2025-06-10",
-    "days_left": 5,
-    "done": 8,
-    "total": 20
-}
-
-members = [
-    {"name": "Aryan", "done": 1, "total": 6, "stuck": 3, "last_commit_hours": 52},
-    {"name": "Sneha", "done": 4, "total": 5, "stuck": 1, "last_commit_hours": 4},
-    {"name": "Rohan", "done": 0, "total": 4, "stuck": 3, "last_commit_hours": 79},
-    {"name": "Priya", "done": 3, "total": 5, "stuck": 1, "last_commit_hours": 21},
-]
-
-overdue_tasks = [
-    {"title": "GitHub OAuth integration", "assignee": "Aryan", "days_overdue": 2},
-    {"title": "FastAPI route scaffolding", "assignee": "Rohan", "days_overdue": 3},
-    {"title": "Kanban drag-drop fix",     "assignee": "Rohan", "days_overdue": 1},
-]
-
-conflicts = [
-    {"type": "task_conflict",   "raised_by": "Aryan", "description": "Cannot complete OAuth without backend routes"},
-    {"type": "member_conflict", "raised_by": "Priya", "description": "PR reviews are too slow"},
-]
+logger = logging.getLogger(__name__)
 
 
-# ── BUILD PROMPT ──
-def build_prompt():
-    pct = round((project["done"] / project["total"]) * 100)
+def _strip_code_fences(text: str) -> str:
+    cleaned = text.strip()
+    if cleaned.startswith("```") and cleaned.endswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = cleaned.rsplit("```", 1)[0].strip()
+    return cleaned
+
+
+def _build_prompt(project: dict, members: List[dict], overdue_tasks: List[dict], open_conflicts: List[dict]) -> str:
+    total = project.get("total", 0) or 0
+    done = project.get("done", 0) or 0
+    pct = round((done / total) * 100) if total else 0
 
     members_text = "\n".join(
         f'- {m.get("name")}: {m.get("done",0)}/{m.get("total",0)} tasks done, '
@@ -146,29 +72,25 @@ Return a JSON array. Each item must have:
 """
 
 
-# ── MAIN AGENT ────────────────────────────────────────────────────────────────
-async def run_bottleneck_agent(project_id: str) -> list[dict]:
-    """
-    Collects project state, calls Gemini to identify bottlenecks,
-    saves results to bottleneck_output.json, and returns the parsed list.
+async def run_bottleneck_agent(project_id: str) -> List[dict]:
+    """Collect data from Supabase, ask Gemini for bottlenecks, persist results.
 
-    In production: swap mock data blocks with Supabase queries and
-    store the result in the ai_outputs table (type='bottleneck').
-    """
-    logger.info("BOTTLENECK AGENT — project %s", project.get("name"))
-    logger.debug("Scanning project data")
+    Args:
+        project_id: UUID of the project.
 
+    Returns:
+        List of bottleneck dicts (may be empty on error).
+    """
     # 1) Fetch project
     project_res = db.table("projects").select("id, name, deadline").eq("id", project_id).maybe_single().execute()
     project = project_res.data or {"id": project_id, "name": "Unknown", "deadline": None}
 
-    # 2) Fetch tasks for the project
+    # 2) Fetch tasks
     tasks_res = db.table("tasks").select("id, title, assigned_to, status, due_date, created_at").eq("project_id", project_id).execute()
     tasks = tasks_res.data or []
 
     done = len([t for t in tasks if (t.get("status") or "") in ("done", "completed")])
     total = len(tasks)
-    project_stats = {"done": done, "total": total, "name": project.get("name"), "deadline": project.get("deadline")}
 
     # 3) Overdue tasks
     today = date.today()
@@ -202,20 +124,15 @@ async def run_bottleneck_agent(project_id: str) -> list[dict]:
     conflicts_res = db.table("conflicts").select("type, raised_by, description").eq("project_id", project_id).neq("status", "resolved").execute()
     open_conflicts = conflicts_res.data or []
 
-    prompt = _build_prompt({**project_stats, "name": project.get("name"), "deadline": project.get("deadline")}, members, overdue_tasks, open_conflicts)
+    prompt = _build_prompt({"done": done, "total": total, "name": project.get("name"), "deadline": project.get("deadline")}, members, overdue_tasks, open_conflicts)
 
+    # 6) Call Gemini
     response = await flash.generate_content_async(prompt)
-    raw = getattr(response, "text", getattr(response, "content", "")).strip()
-
-    # Strip accidental markdown fences if the model ignores the system prompt
-    if raw.startswith("``"):
-        raw = raw.split("\n", 1)[-1]
-        raw = raw.rsplit("```", 1)[0].strip()
-
-    # attempt to parse JSON safely
+    raw = getattr(response, "text", getattr(response, "content", ""))
     cleaned = _strip_code_fences(raw)
+
     try:
-        bottlenecks: list[dict] = json.loads(cleaned)
+        bottlenecks: List[dict] = json.loads(cleaned)
     except json.JSONDecodeError:
         m = re.search(r"\[.*\]", cleaned, re.DOTALL)
         if m:
@@ -230,11 +147,7 @@ async def run_bottleneck_agent(project_id: str) -> list[dict]:
             logger.debug("Model response: %s", cleaned)
             bottlenecks = []
 
-    logger.info("Found %d bottleneck(s)", len(bottlenecks))
-    for idx, b in enumerate(bottlenecks, start=1):
-        severity = b.get("severity", "unknown").upper()
-        logger.info("[%s] %s", severity, b.get("title", "No title"))
-        logger.debug("bottleneck.%d details: category=%s, member=%s", idx, b.get("category"), b.get("member"))
+    logger.info("Detected %d bottleneck(s) for project %s", len(bottlenecks), project.get("name"))
 
     # Persist the result into ai_outputs table
     try:
@@ -243,7 +156,7 @@ async def run_bottleneck_agent(project_id: str) -> list[dict]:
             "project_id": project_id,
             "type": "bottleneck",
             "content": bottlenecks,
-            "created_at": datetime.utcnow().isoformat(),
+            "created_at": date.today().isoformat(),
         }).execute()
     except Exception as exc:
         logger.warning("Failed to insert ai_outputs row: %s", exc)
@@ -251,7 +164,6 @@ async def run_bottleneck_agent(project_id: str) -> list[dict]:
     return bottlenecks
 
 
-# ── ENTRY POINT ───────────────────────────────────────────────────────────────
 if __name__ == "__main__":
     import sys
     if len(sys.argv) <= 1:

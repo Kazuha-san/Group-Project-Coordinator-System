@@ -14,6 +14,7 @@
 
 # Imports 
 import os
+import logging
 from supabase import create_client, Client
 from dotenv import load_dotenv
 
@@ -36,11 +37,13 @@ supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 
 # Provide a compatibility alias used across the codebase
 # Some modules import `db` while others import `supabase`.
+
 db = supabase
 
 # 'supabase' / 'db' can now be used to access the database client, for example:
 #   supabase.table("users").select("*").execute()
-print("Supabase connected successfully!")
+logger = logging.getLogger(__name__)
+logger.info("Supabase client initialized")
 
 
 

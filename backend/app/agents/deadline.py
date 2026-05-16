@@ -18,6 +18,7 @@ Requires:
 
 import asyncio
 import json
+import logging
 import re
 from datetime import date, datetime
 from typing import List
@@ -26,26 +27,7 @@ from app.core.gemini import flash
 from app.core.supabase import db
 import uuid
 
-# ── MOCK PROJECT DATA ─────────────────────────────────────────────────────────
-# TODO: replace with Supabase query on projects table
-
-project = {
-    "id":           "proj_001",
-    "name":         "ProjectSync",
-    "deadline":     "2025-06-10",
-    "total_tasks":  20,
-    "done_tasks":   8,
-    "member_count": 4,
-    "created_at":   "2025-06-01",
-}
-
-# TODO: query project_members joined with tasks table
-members = [
-    {"name": "Aryan", "done": 1, "total": 6},
-    {"name": "Sneha", "done": 4, "total": 5},
-    {"name": "Rohan", "done": 0, "total": 4},
-    {"name": "Priya", "done": 3, "total": 5},
-]
+logger = logging.getLogger(__name__)
 
 
 # ── HELPERS ───────────────────────────────────────────────────────────────────
@@ -99,9 +81,7 @@ async def generate_milestones(project_id: str) -> list[dict]:
 
     In production: store in ai_outputs table (type='milestones').
     """
-    print("=" * 50)
-    print("  DEADLINE AGENT — Generating Milestones")
-    print("=" * 50)
+    logger.info("DEADLINE AGENT — Generating Milestones for project %s", project_id)
 
     # 1) Fetch project
     project_res = db.table("projects").select("id, name, deadline, total_tasks, done_tasks, member_count, created_at").eq("id", project_id).maybe_single().execute()
@@ -134,12 +114,12 @@ async def generate_milestones(project_id: str) -> list[dict]:
     prompt = f"""
 You are helping a student team plan their project timeline.
 
-PROJECT: {project["name"]}
+PROJECT: {project_stats.get('name')}
 Start Date: {today}
-Deadline: {project["deadline"]} ({days_left} days away)
-Total Tasks: {project["total_tasks"]}
-Current Progress: {project["done_tasks"]} done ({progress_pct}%)
-Team Size: {project["member_count"]} members
+Deadline: {project_stats.get('deadline')} ({days_left} days away)
+Total Tasks: {project_stats.get('total_tasks')}
+Current Progress: {project_stats.get('done_tasks')} done ({progress_pct}%)
+Team Size: {project_stats.get('member_count')} members
 
 TEAM PROGRESS:
 {members_text}
@@ -152,16 +132,13 @@ Each milestone must have:
 - title               : short milestone name (e.g. "Backend Auth Done")
 - target_date         : ISO date string between today and deadline
 - description         : what should be completed by this date
-- tasks_expected_done : how many of the {project["total_tasks"]} total tasks should be done by this date
+- tasks_expected_done : how many of the {project_stats.get('total_tasks')} total tasks should be done by this date
 - completion_criteria : one sentence on how to know this milestone is achieved
 
 Return a JSON array ordered by target_date.
 """
 
-    print(f"\nProject  : {project['name']}")
-    print(f"Deadline : {project['deadline']} ({days_left} days away)")
-    print(f"Progress : {progress_pct}%")
-    print("\nAsking Gemini to generate milestones...\n")
+    logger.debug("Requesting milestones from Gemini for project %s", project_stats.get("name"))
 
     raw = await _ask(prompt)
 
@@ -174,24 +151,15 @@ Return a JSON array ordered by target_date.
             try:
                 milestones = json.loads(m.group(0))
             except Exception:
-                print("[ERROR] Could not parse milestones JSON from model response")
-                print(cleaned)
+                logger.error("Could not parse milestones JSON from model response")
+                logger.debug("Model response: %s", cleaned)
                 milestones = []
         else:
-            print("[ERROR] No JSON array found in model response")
-            print(cleaned)
+            logger.error("No JSON array found in model response")
+            logger.debug("Model response: %s", cleaned)
             milestones = []
 
-    print(f"Generated {len(milestones)} milestones:\n")
-    print("-" * 50)
-
-    for m in milestones:
-        print(f"[{m.get('id', '?').upper()}]  {m.get('title', '')}")
-        print(f"Date     : {m.get('target_date', '')}")
-        print(f"Goal     : {m.get('description', '')}")
-        print(f"Tasks    : {m.get('tasks_expected_done', '?')}/{project['total_tasks']} should be done")
-        print(f"Done when: {m.get('completion_criteria', '')}")
-        print("-" * 50)
+    logger.info("Generated %d milestones for project %s", len(milestones), project_stats.get("name"))
 
     # Persist milestones to ai_outputs
     try:
@@ -203,7 +171,7 @@ Return a JSON array ordered by target_date.
             "created_at": today,
         }).execute()
     except Exception as exc:
-        print(f"[WARN] Failed to insert milestones ai_output: {exc}")
+        logger.warning("Failed to insert milestones ai_output: %s", exc)
 
     return milestones
 
@@ -216,9 +184,7 @@ async def check_daily_progress(project_id: str, milestones: list[dict]) -> dict:
 
     In production: send warning via Gmail API and save to ai_outputs.
     """
-    print("\n" + "=" * 50)
-    print("  DEADLINE AGENT — Daily Progress Check")
-    print("=" * 50)
+    logger.info("DEADLINE AGENT — Daily Progress Check for project %s", project_id)
 
     today = date.today().isoformat()
     # Fetch project stats
@@ -238,20 +204,13 @@ async def check_daily_progress(project_id: str, milestones: list[dict]) -> dict:
     days_left = days_until_deadline(project_stats.get("deadline") or "")
     is_behind = actual_pct < expected_pct
 
-    print(f"\nToday          : {today}")
-    print(f"Actual Progress: {actual_pct}%")
-    print(f"Expected by now: {expected_pct}%")
-    print(f"Status         : {'⚠️  BEHIND SCHEDULE' if is_behind else '✓ On Track'}")
-    print(f"Days Left      : {days_left}")
+    logger.info("Today=%s actual=%d expected=%d status=%s days_left=%d", today, actual_pct, expected_pct, ('BEHIND' if is_behind else 'ON_TRACK'), days_left)
 
     # Check milestones due within 24 hours
     upcoming = [m for m in milestones if 0 <= (date.fromisoformat(m.get("target_date")) - date.today()).days <= 1]
 
     if upcoming:
-        print(f"\n⚠️  {len(upcoming)} milestone(s) due within 24 hours!")
-        for m in upcoming:
-            print(f"  → {m.get('title')} due {m.get('target_date')}")
-        print("  (In production: send Gmail alert to all members)")
+        logger.warning("%d milestone(s) due within 24 hours for project %s", len(upcoming), project_id)
 
     warning = None
     if is_behind:
@@ -268,12 +227,9 @@ Write a short warning message (3-4 sentences) for the project leader. Return pla
 """
         warn_raw = await _ask(warn_prompt)
         warning = warn_raw.strip()
-        print("\n── Gemini Warning Message ──")
-        print(warning)
-        print("─" * 50)
-        print("(In production: send via Gmail API to project leader)")
+        logger.info("Generated warning message (len=%d)", len(warning))
     else:
-        print("\n✓ Team is on track — no warning needed today.")
+        logger.info("Team is on track — no warning needed today for project %s", project_id)
 
     result = {
         "project_id": project_id,
@@ -297,9 +253,9 @@ Write a short warning message (3-4 sentences) for the project leader. Return pla
             "created_at": today,
         }).execute()
     except Exception as exc:
-        print(f"[WARN] Failed to insert deadline_check ai_output: {exc}")
+        logger.warning("Failed to insert deadline_check ai_output: %s", exc)
 
-    print("\nSaved daily deadline check to ai_outputs")
+    logger.info("Saved daily deadline check for project %s", project_id)
 
 
 # ── ENTRY POINT ───────────────────────────────────────────────────────────────
@@ -311,6 +267,8 @@ async def run_deadline_agent(project_id: str) -> dict:
 
 if __name__ == "__main__":
     import sys
-
-    pid = sys.argv[1] if len(sys.argv) > 1 else "proj_001"
+    if len(sys.argv) <= 1:
+        print("Usage: python -m app.agents.deadline <project_id>")
+        sys.exit(2)
+    pid = sys.argv[1]
     asyncio.run(run_deadline_agent(pid))
