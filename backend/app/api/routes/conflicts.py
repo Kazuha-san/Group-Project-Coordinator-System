@@ -2,18 +2,16 @@
 
 from __future__ import annotations
 
-import base64
 import os
 import uuid
 from datetime import datetime, timezone
-from email.mime.text import MIMEText
 from typing import Any, Optional
 
-import httpx
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.agents.conflict import analyze_conflict
+from app.core.gmail import _send_email as _send_leader_notification
 from app.core.supabase import db
 
 router = APIRouter()
@@ -44,48 +42,6 @@ class ConflictMessageRequest(BaseModel):
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-async def _get_gmail_access_token() -> str:
-    async with httpx.AsyncClient() as client:
-        response = await client.post(
-            "https://oauth2.googleapis.com/token",
-            data={
-                "client_id": os.environ["GOOGLE_CLIENT_ID"],
-                "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
-                "refresh_token": os.environ["GOOGLE_REFRESH_TOKEN"],
-                "grant_type": "refresh_token",
-            },
-        )
-    if response.status_code != 200:
-        raise RuntimeError(f"OAuth token refresh failed: {response.text}")
-    return response.json()["access_token"]
-
-
-def _build_raw_message(to_email: str, subject: str, body: str) -> str:
-    message = MIMEText(body, "plain")
-    message["To"] = to_email
-    message["Subject"] = subject
-    message["From"] = "me"
-    return base64.urlsafe_b64encode(message.as_bytes()).decode()
-
-
-async def _send_leader_notification(to_email: str, subject: str, body: str) -> None:
-    try:
-        access_token = await _get_gmail_access_token()
-        raw = _build_raw_message(to_email, subject, body)
-
-        async with httpx.AsyncClient() as client:
-            response = await client.post(
-                "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
-                headers={"Authorization": f"Bearer {access_token}"},
-                json={"raw": raw},
-            )
-
-        if response.status_code not in (200, 201):
-            print(f"[Gmail] Conflict notification failed ({response.status_code}): {response.text}")
-    except Exception as exc:
-        print(f"[Gmail] Conflict notification skipped — {exc}")
 
 
 def _get_project(project_id: str) -> dict:

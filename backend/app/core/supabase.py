@@ -24,21 +24,23 @@ SUPABASE_URL = os.getenv("SUPABASE_URL")
 # print("SUPABASE_URL:", repr(SUPABASE_URL))
 
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
-# print("SUPABASE_SERVICE_ROLE_KEY:", repr(SUPABASE_SERVICE_ROLE_KEY))
-# Safety Check 
+# Safety check
 if not SUPABASE_URL:
-    raise ValueError("❌ SUPABASE_URL is missing from your .env file!")
+    raise ValueError("SUPABASE_URL is missing from your .env file")
 
 if not SUPABASE_SERVICE_ROLE_KEY:
-    raise ValueError("❌ SUPABASE_SERVICE_ROLE_KEY is missing from your .env file!")
-#  Create the Supabase client
+    raise ValueError("SUPABASE_SERVICE_ROLE_KEY is missing from your .env file")
+
+# Create the Supabase client
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
-# This line creates the actual connection to your database
-# 'supabase' is now a client object you can use to:
-#   - supabase.table("users").select("*")     → read data
-#   - supabase.table("tasks").insert({...})   → add data
-#   - supabase.table("tasks").update({...})   → edit data
-#   - supabase.table("tasks").delete()        → remove data
-print("✅ Supabase connected successfully!")
+
+# Provide a compatibility alias used across the codebase
+# Some modules import `db` while others import `supabase`.
+db = supabase
+
+# 'supabase' / 'db' can now be used to access the database client, for example:
+#   supabase.table("users").select("*").execute()
+print("Supabase connected successfully!")
+
 
 

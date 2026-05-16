@@ -69,11 +69,12 @@ def _serialize_user(user: Any) -> dict:
 def _serialize_commit(commit: Any) -> dict:
     author = getattr(commit, "author", None)
     commit_info = getattr(commit, "commit", None)
+    committed_at = getattr(getattr(commit_info, "author", None), "date", None)
     return {
         "sha": getattr(commit, "sha", None),
         "message": getattr(commit_info, "message", None),
         "author": _serialize_user(author),
-        "committed_at": getattr(commit_info, "author", {}).get("date") if isinstance(getattr(commit_info, "author", {}), dict) else getattr(getattr(commit_info, "author", None), "date", None),
+        "committed_at": committed_at.isoformat() if committed_at is not None else None,
         "url": getattr(commit, "html_url", None),
     }
 

@@ -7,15 +7,13 @@ Routes:
 """
 
 import os
-import base64
-import httpx
-from email.mime.text import MIMEText
 from typing import Optional
 from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from app.core.gmail import _send_email
 from app.core.supabase import db
 
 router = APIRouter()
@@ -33,53 +31,6 @@ class MilestoneWarningRequest(BaseModel):
     milestone_title: str
     milestone_due_date: str  # YYYY-MM-DD
     triggered_by: str
-
-
-# ── Gmail helpers ─────────────────────────────────────────────────────────────
-
-async def _get_gmail_access_token() -> str:
-    async with httpx.AsyncClient() as client:
-        resp = await client.post(
-            "https://oauth2.googleapis.com/token",
-            data={
-                "client_id":     os.environ["GOOGLE_CLIENT_ID"],
-                "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
-                "refresh_token": os.environ["GOOGLE_REFRESH_TOKEN"],
-                "grant_type":    "refresh_token",
-            },
-        )
-    if resp.status_code != 200:
-        raise RuntimeError(f"OAuth token refresh failed: {resp.text}")
-    return resp.json()["access_token"]
-
-
-def _build_raw_message(to_email: str, subject: str, body: str) -> str:
-    msg = MIMEText(body, "plain")
-    msg["To"] = to_email
-    msg["Subject"] = subject
-    msg["From"] = "me"
-    return base64.urlsafe_b64encode(msg.as_bytes()).decode()
-
-
-async def _send_email(to_email: str, subject: str, body: str) -> None:
-    try:
-        access_token = await _get_gmail_access_token()
-        raw = _build_raw_message(to_email, subject, body)
-
-        async with httpx.AsyncClient() as client:
-            resp = await client.post(
-                "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
-                headers={"Authorization": f"Bearer {access_token}"},
-                json={"raw": raw},
-            )
-
-        if resp.status_code not in (200, 201):
-            print(f"[Gmail] Send failed ({resp.status_code}): {resp.text}")
-        else:
-            print(f"[Gmail] Email sent to {to_email}")
-
-    except Exception as exc:
-        print(f"[Gmail] Notification skipped — {exc}")
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
