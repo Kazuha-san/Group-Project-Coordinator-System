@@ -25,12 +25,14 @@ app.add_middleware(
 # ── Routes ────────────────────────────────────────────────────────────────────
 from app.api.routes import conflicts, github, projects, tasks
 from app.core.scheduler import poll_all_projects, scheduler
+from app.api.routes.users import router as user_router
+
 
 app.include_router(conflicts.router, prefix="/api/conflicts", tags=["Conflicts"])
 app.include_router(tasks.router, prefix="/api/tasks", tags=["Tasks"])
 app.include_router(projects.router, prefix="/api/projects", tags=["Projects"])
 app.include_router(github.router, prefix="/api/github", tags=["GitHub"])
-
+app.include_router(user_router,prefix="/users",tags=["Users"])
 
 @app.on_event("startup")
 async def startup():
