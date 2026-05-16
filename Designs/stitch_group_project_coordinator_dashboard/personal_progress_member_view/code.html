@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+
+<html class="light" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>AcademiaPro - My Progress</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    "colors": {
+                        "secondary-fixed-dim": "#b9c7df",
+                        "on-surface-variant": "#464555",
+                        "outline-variant": "#c7c4d8",
+                        "on-secondary": "#ffffff",
+                        "on-primary-fixed-variant": "#3323cc",
+                        "surface-container": "#eaedff",
+                        "on-tertiary-fixed": "#351000",
+                        "surface-tint": "#4d44e3",
+                        "on-secondary-fixed": "#0d1c2e",
+                        "surface-container-high": "#e2e7ff",
+                        "tertiary": "#7e3000",
+                        "surface-container-low": "#f2f3ff",
+                        "on-tertiary-container": "#ffd2be",
+                        "on-secondary-container": "#57657a",
+                        "error": "#ba1a1a",
+                        "on-primary": "#ffffff",
+                        "primary-fixed": "#e2dfff",
+                        "surface": "#faf8ff",
+                        "outline": "#777587",
+                        "inverse-primary": "#c3c0ff",
+                        "tertiary-fixed": "#ffdbcc",
+                        "on-tertiary-fixed-variant": "#7b2f00",
+                        "surface-container-highest": "#dae2fd",
+                        "on-primary-fixed": "#0f0069",
+                        "error-container": "#ffdad6",
+                        "background": "#faf8ff",
+                        "primary-fixed-dim": "#c3c0ff",
+                        "on-tertiary": "#ffffff",
+                        "secondary-container": "#d5e3fc",
+                        "on-background": "#131b2e",
+                        "inverse-on-surface": "#eef0ff",
+                        "primary": "#3525cd",
+                        "inverse-surface": "#283044",
+                        "surface-container-lowest": "#ffffff",
+                        "surface-bright": "#faf8ff",
+                        "primary-container": "#4f46e5",
+                        "on-surface": "#131b2e",
+                        "on-primary-container": "#dad7ff",
+                        "on-error-container": "#93000a",
+                        "on-error": "#ffffff",
+                        "tertiary-fixed-dim": "#ffb695",
+                        "tertiary-container": "#a44100",
+                        "secondary-fixed": "#d5e3fc",
+                        "secondary": "#515f74",
+                        "on-secondary-fixed-variant": "#3a485b",
+                        "surface-variant": "#dae2fd",
+                        "surface-dim": "#d2d9f4"
+                    },
+                    "borderRadius": {
+                        "DEFAULT": "0.25rem",
+                        "lg": "0.5rem",
+                        "xl": "0.75rem",
+                        "full": "9999px"
+                    },
+                    "spacing": {
+                        "margin-mobile": "16px",
+                        "gutter": "24px",
+                        "stack-lg": "24px",
+                        "container-max": "1440px",
+                        "stack-sm": "8px",
+                        "margin-desktop": "32px",
+                        "stack-md": "16px",
+                        "sidebar-width": "280px"
+                    },
+                    "fontFamily": {
+                        "headline-md": ["Inter"],
+                        "display-lg": ["Inter"],
+                        "body-lg": ["Inter"],
+                        "title-lg": ["Inter"],
+                        "label-sm": ["Inter"],
+                        "label-md": ["Inter"],
+                        "body-md": ["Inter"],
+                        "headline-lg": ["Inter"],
+                        "headline-lg-mobile": ["Inter"],
+                        "body-sm": ["Inter"]
+                    },
+                    "fontSize": {
+                        "headline-md": ["24px", { "lineHeight": "32px", "fontWeight": "600" }],
+                        "display-lg": ["36px", { "lineHeight": "44px", "letterSpacing": "-0.02em", "fontWeight": "700" }],
+                        "body-lg": ["18px", { "lineHeight": "28px", "fontWeight": "400" }],
+                        "title-lg": ["20px", { "lineHeight": "28px", "fontWeight": "600" }],
+                        "label-sm": ["12px", { "lineHeight": "16px", "letterSpacing": "0.05em", "fontWeight": "600" }],
+                        "label-md": ["14px", { "lineHeight": "20px", "fontWeight": "500" }],
+                        "body-md": ["16px", { "lineHeight": "24px", "fontWeight": "400" }],
+                        "headline-lg": ["30px", { "lineHeight": "38px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+                        "headline-lg-mobile": ["24px", { "lineHeight": "32px", "fontWeight": "600" }],
+                        "body-sm": ["14px", { "lineHeight": "20px", "fontWeight": "400" }]
+                    }
+                }
+            }
+        }
+    </script>
+<style>
+        .progress-ring__circle {
+            transition: stroke-dashoffset 0.35s;
+            transform: rotate(-90deg);
+            transform-origin: 50% 50%;
+        }
+    </style>
+</head>
+<body class="bg-background text-on-background font-body-md min-h-screen flex">
+<!-- SideNavBar -->
+<nav class="hidden md:flex flex-col py-stack-lg w-sidebar-width bg-surface dark:bg-background border-r border-outline-variant dark:border-on-surface-variant h-screen fixed left-0 top-0 z-40">
+<div class="px-gutter mb-stack-lg flex items-center gap-4">
+<div class="w-10 h-10 rounded-lg bg-primary-container flex items-center justify-center text-on-primary-container font-headline-md">PA</div>
+<div>
+<h1 class="font-headline-md text-headline-md font-extrabold text-primary">Project Alpha</h1>
+<p class="font-label-sm text-label-sm text-on-surface-variant">Winter Semester 2024</p>
+</div>
+</div>
+<div class="px-gutter mb-stack-lg">
+<button class="w-full bg-primary text-on-primary rounded-lg py-2 font-label-md text-label-md hover:bg-primary-container transition-colors flex items-center justify-center gap-2">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">add</span>
+                New Update
+            </button>
+</div>
+<ul class="flex-1 px-4 space-y-2">
+<li>
+<a class="flex items-center gap-3 px-4 py-3 rounded-lg text-secondary dark:text-secondary-fixed-dim hover:bg-surface-container-low dark:hover:bg-surface-container-high transition-all duration-200 ease-in-out font-label-md text-label-md" href="#">
+<span class="material-symbols-outlined">dashboard</span>
+                    Dashboard
+                </a>
+</li>
+<li>
+<a class="flex items-center gap-3 px-4 py-3 rounded-lg text-secondary dark:text-secondary-fixed-dim hover:bg-surface-container-low dark:hover:bg-surface-container-high transition-all duration-200 ease-in-out font-label-md text-label-md" href="#">
+<span class="material-symbols-outlined">groups</span>
+                    Team
+                </a>
+</li>
+<li>
+<a class="flex items-center gap-3 px-4 py-3 rounded-lg text-secondary dark:text-secondary-fixed-dim hover:bg-surface-container-low dark:hover:bg-surface-container-high transition-all duration-200 ease-in-out font-label-md text-label-md" href="#">
+<span class="material-symbols-outlined">calendar_today</span>
+                    Timeline
+                </a>
+</li>
+<li>
+<a class="flex items-center gap-3 px-4 py-3 rounded-lg bg-surface-container dark:bg-secondary-container text-primary dark:text-on-secondary-container border-l-4 border-primary font-bold transition-all duration-200 ease-in-out font-label-md text-label-md" href="#">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">analytics</span>
+                    My Progress
+                </a>
+</li>
+</ul>
+<div class="mt-auto px-4 space-y-2 border-t border-outline-variant pt-4">
+<a class="flex items-center gap-3 px-4 py-3 rounded-lg text-secondary dark:text-secondary-fixed-dim hover:bg-surface-container-low dark:hover:bg-surface-container-high transition-all duration-200 ease-in-out font-label-md text-label-md" href="#">
+<span class="material-symbols-outlined">help</span>
+                Help
+            </a>
+<a class="flex items-center gap-3 px-4 py-3 rounded-lg text-secondary dark:text-secondary-fixed-dim hover:bg-surface-container-low dark:hover:bg-surface-container-high transition-all duration-200 ease-in-out font-label-md text-label-md" href="#">
+<span class="material-symbols-outlined">logout</span>
+                Logout
+            </a>
+</div>
+</nav>
+<!-- Main Content Area -->
+<main class="flex-1 md:ml-sidebar-width flex flex-col min-h-screen">
+<!-- TopNavBar -->
+<header class="flex justify-between items-center px-margin-desktop w-full sticky top-0 z-50 bg-surface-container-lowest dark:bg-inverse-surface w-full h-16 shadow-sm border-b border-outline-variant dark:border-on-surface-variant">
+<div class="flex items-center gap-4">
+<!-- Mobile Menu Button (Hidden on Desktop) -->
+<button class="md:hidden text-on-surface-variant">
+<span class="material-symbols-outlined">menu</span>
+</button>
+<div class="font-headline-md text-headline-md font-bold text-primary dark:text-primary-fixed-dim hidden md:block">AcademiaPro</div>
+</div>
+<!-- Search (on_left) - Moving it near brand for layout balance -->
+<div class="flex-1 max-w-md ml-4 hidden md:block">
+<div class="relative">
+<span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant">search</span>
+<input class="w-full pl-10 pr-4 py-2 rounded-full border border-outline-variant bg-surface-container-lowest focus:border-primary focus:ring-1 focus:ring-primary transition-colors font-body-sm text-body-sm outline-none" placeholder="Search..." type="text"/>
+</div>
+</div>
+<div class="flex items-center gap-4">
+<button class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant dark:text-secondary-fixed-dim hover:bg-surface-container-low dark:hover:bg-secondary-container transition-colors cursor-pointer active:scale-95 transition-transform">
+<span class="material-symbols-outlined">notifications</span>
+</button>
+<button class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant dark:text-secondary-fixed-dim hover:bg-surface-container-low dark:hover:bg-secondary-container transition-colors cursor-pointer active:scale-95 transition-transform">
+<span class="material-symbols-outlined">settings</span>
+</button>
+<div class="w-8 h-8 rounded-full overflow-hidden border border-outline-variant cursor-pointer">
+<img alt="User profile" class="w-full h-full object-cover" data-alt="A professional headshot of a young woman with dark hair, smiling warmly. She is wearing a modern business casual outfit. The lighting is soft and natural, typical of a professional corporate portrait. The background is a plain, light grey wall to maintain a clean, SaaS dashboard aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuDPDF1EL-nYlXt8QtuMZbgOjiFRvV6HiPTTu1LpiQRd67REw2Bj_FJFhy9c4HULzDk0IBHmrdKHNZ5Wf12-VRKBE5BdprOuBSL5iDkcurAr6mLioQ1g8Xs2pwTGveDRwPo62jmCFwfbmZ01nxMhs2pbozbh3-iC8XVYBFqym-7KSnuIvCJBepyu4SejCcoUhvusLZGUjTjV2viTv2KxP7qYDsSxPQXqQuPOvsJjLaLzyCYPmj8ESJMwO_rgf19S2bJzhCsZF6Vqr88"/>
+</div>
+</div>
+</header>
+<!-- Page Canvas -->
+<div class="p-margin-mobile md:p-margin-desktop max-w-container-max mx-auto w-full flex-1">
+<div class="mb-stack-lg">
+<h2 class="font-headline-lg text-headline-lg text-on-surface">Sarah Jenkins</h2>
+<p class="font-body-md text-body-md text-on-surface-variant">Personal Progress &amp; Activity Overview</p>
+</div>
+<!-- Dashboard Grid -->
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-gutter">
+<!-- Hero Section: Progress Ring (Span 8) -->
+<section class="lg:col-span-8 bg-surface-container-lowest border border-outline-variant rounded-xl shadow-sm p-stack-lg flex flex-col md:flex-row items-center justify-center gap-stack-lg relative overflow-hidden">
+<!-- Decorative background element -->
+<div class="absolute -right-20 -top-20 w-64 h-64 bg-surface-variant rounded-full opacity-50 blur-3xl"></div>
+<div class="relative w-64 h-64 flex items-center justify-center z-10">
+<svg class="w-full h-full" viewbox="0 0 120 120">
+<!-- Background Circle -->
+<circle class="text-surface-container-high" cx="60" cy="60" fill="none" r="54" stroke="currentColor" stroke-width="8"></circle>
+<!-- Progress Circle (82%) -->
+<circle class="text-primary progress-ring__circle" cx="60" cy="60" fill="none" r="54" stroke="currentColor" stroke-dasharray="339.292" stroke-dashoffset="61.07" stroke-linecap="round" stroke-width="8"></circle>
+</svg>
+<div class="absolute inset-0 flex flex-col items-center justify-center">
+<span class="font-display-lg text-display-lg text-on-surface">82%</span>
+<span class="font-label-md text-label-md text-on-surface-variant">Overall Progress</span>
+</div>
+</div>
+<div class="flex flex-col gap-stack-sm z-10 w-full md:w-auto mt-stack-md md:mt-0">
+<div class="bg-surface border border-outline-variant rounded-lg p-4 flex items-center gap-4 min-w-[200px]">
+<div class="w-10 h-10 rounded-full bg-secondary-container flex items-center justify-center text-primary">
+<span class="material-symbols-outlined">checklist</span>
+</div>
+<div>
+<div class="font-title-lg text-title-lg text-on-surface">14</div>
+<div class="font-label-sm text-label-sm text-on-surface-variant uppercase">Tasks Completed</div>
+</div>
+</div>
+<div class="bg-surface border border-outline-variant rounded-lg p-4 flex items-center gap-4 min-w-[200px]">
+<div class="w-10 h-10 rounded-full bg-surface-variant flex items-center justify-center text-on-surface">
+<span class="material-symbols-outlined">commit</span>
+</div>
+<div>
+<div class="font-title-lg text-title-lg text-on-surface">45</div>
+<div class="font-label-sm text-label-sm text-on-surface-variant uppercase">Code Commits</div>
+</div>
+</div>
+<div class="bg-surface border border-outline-variant rounded-lg p-4 flex items-center gap-4 min-w-[200px]">
+<div class="w-10 h-10 rounded-full bg-tertiary-container flex items-center justify-center text-on-tertiary-container">
+<span class="material-symbols-outlined">military_tech</span>
+</div>
+<div>
+<div class="font-title-lg text-title-lg text-on-surface">88</div>
+<div class="font-label-sm text-label-sm text-on-surface-variant uppercase">Overall Score</div>
+</div>
+</div>
+</div>
+</section>
+<!-- Open Tasks Section (Span 4) -->
+<section class="lg:col-span-4 bg-surface-container-lowest border border-outline-variant rounded-xl shadow-sm p-stack-lg flex flex-col">
+<div class="flex justify-between items-center mb-stack-md">
+<h3 class="font-title-lg text-title-lg text-on-surface">Active Tasks</h3>
+<button class="text-primary hover:text-primary-container text-label-sm font-label-sm transition-colors">View All</button>
+</div>
+<div class="flex flex-col gap-3 flex-1 overflow-y-auto pr-2">
+<!-- Task Card 1 -->
+<div class="p-3 border border-outline-variant rounded-lg hover:shadow-[0_1px_3px_0_rgba(0,0,0,0.1),0_1px_2px_-1px_rgba(0,0,0,0.1)] transition-shadow bg-surface cursor-pointer">
+<div class="flex justify-between items-start mb-2">
+<span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-error-container text-on-error-container">High</span>
+<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-surface-variant text-on-surface-variant flex items-center gap-1">
+<span class="w-1.5 h-1.5 rounded-full bg-primary"></span> In Progress
+                                </span>
+</div>
+<h4 class="font-label-md text-label-md text-on-surface mb-1">Implement Authentication Flow</h4>
+<p class="font-body-sm text-body-sm text-on-surface-variant truncate">Integrate OAuth2 with the new backend service.</p>
+</div>
+<!-- Task Card 2 -->
+<div class="p-3 border border-outline-variant rounded-lg hover:shadow-[0_1px_3px_0_rgba(0,0,0,0.1),0_1px_2px_-1px_rgba(0,0,0,0.1)] transition-shadow bg-surface cursor-pointer">
+<div class="flex justify-between items-start mb-2">
+<span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-surface-variant text-on-surface-variant">Medium</span>
+<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-surface-variant text-on-surface-variant flex items-center gap-1">
+<span class="w-1.5 h-1.5 rounded-full bg-outline"></span> To Do
+                                </span>
+</div>
+<h4 class="font-label-md text-label-md text-on-surface mb-1">Update User Schema</h4>
+<p class="font-body-sm text-body-sm text-on-surface-variant truncate">Add new fields for user preferences.</p>
+</div>
+<!-- Task Card 3 -->
+<div class="p-3 border border-outline-variant rounded-lg hover:shadow-[0_1px_3px_0_rgba(0,0,0,0.1),0_1px_2px_-1px_rgba(0,0,0,0.1)] transition-shadow bg-surface cursor-pointer">
+<div class="flex justify-between items-start mb-2">
+<span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-surface-variant text-on-surface-variant">Low</span>
+<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-surface-variant text-on-surface-variant flex items-center gap-1">
+<span class="w-1.5 h-1.5 rounded-full bg-primary"></span> In Progress
+                                </span>
+</div>
+<h4 class="font-label-md text-label-md text-on-surface mb-1">Refactor Dashboard CSS</h4>
+<p class="font-body-sm text-body-sm text-on-surface-variant truncate">Migrate legacy styles to Tailwind utility classes.</p>
+</div>
+</div>
+</section>
+<!-- Peer Comparison Section (Span 12) -->
+<section class="lg:col-span-12 bg-surface-container-lowest border border-outline-variant rounded-xl shadow-sm p-stack-lg">
+<div class="mb-stack-lg">
+<h3 class="font-title-lg text-title-lg text-on-surface">Team Performance</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Comparative overall scores across project members.</p>
+</div>
+<div class="space-y-4">
+<!-- Bar 1: David Chen -->
+<div class="flex items-center gap-4">
+<div class="w-24 text-right font-label-md text-label-md text-on-surface-variant truncate">David C.</div>
+<div class="flex-1 h-6 bg-surface-variant rounded-r-sm overflow-hidden">
+<div class="h-full bg-outline-variant rounded-r-sm transition-all duration-1000 ease-out" style="width: 75%;"></div>
+</div>
+<div class="w-8 font-label-md text-label-md text-on-surface-variant">75</div>
+</div>
+<!-- Bar 2: Sarah Jenkins (Highlighted) -->
+<div class="flex items-center gap-4">
+<div class="w-24 text-right font-label-md text-label-md text-primary font-bold truncate">Sarah J.</div>
+<div class="flex-1 h-6 bg-surface-variant rounded-r-sm overflow-hidden shadow-sm">
+<div class="h-full bg-primary rounded-r-sm transition-all duration-1000 ease-out relative" style="width: 88%;">
+<div class="absolute inset-0 bg-white opacity-10"></div>
+</div>
+</div>
+<div class="w-8 font-label-md text-label-md text-primary font-bold">88</div>
+</div>
+<!-- Bar 3: Marcus Cole -->
+<div class="flex items-center gap-4">
+<div class="w-24 text-right font-label-md text-label-md text-on-surface-variant truncate">Marcus C.</div>
+<div class="flex-1 h-6 bg-surface-variant rounded-r-sm overflow-hidden">
+<div class="h-full bg-outline-variant rounded-r-sm transition-all duration-1000 ease-out" style="width: 82%;"></div>
+</div>
+<div class="w-8 font-label-md text-label-md text-on-surface-variant">82</div>
+</div>
+<!-- Bar 4: Elena Rodriguez -->
+<div class="flex items-center gap-4">
+<div class="w-24 text-right font-label-md text-label-md text-on-surface-variant truncate">Elena R.</div>
+<div class="flex-1 h-6 bg-surface-variant rounded-r-sm overflow-hidden">
+<div class="h-full bg-outline-variant rounded-r-sm transition-all duration-1000 ease-out" style="width: 91%;"></div>
+</div>
+<div class="w-8 font-label-md text-label-md text-on-surface-variant">91</div>
+</div>
+</div>
+<!-- X-Axis Line -->
+<div class="mt-2 ml-28 mr-12 border-t border-outline-variant relative h-4">
+<div class="absolute left-0 top-1 text-[10px] text-on-surface-variant">0</div>
+<div class="absolute left-1/2 top-1 -translate-x-1/2 text-[10px] text-on-surface-variant">50</div>
+<div class="absolute right-0 top-1 text-[10px] text-on-surface-variant">100</div>
+</div>
+</section>
+</div>
+</div>
+</main>
+<script>
+        // Simple JS to trigger any initial animations if needed, though Tailwind handles most styling.
+        document.addEventListener('DOMContentLoaded', () => {
+            // Future interactivity can be added here
+        });
+    </script>
+</body></html>

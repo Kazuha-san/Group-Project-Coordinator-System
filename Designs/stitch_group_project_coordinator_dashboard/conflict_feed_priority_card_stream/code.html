@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+
+<html class="light" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Conflict Feed - Priority Stream</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<style>
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+        }
+        .material-symbols-outlined.fill {
+            font-variation-settings: 'FILL' 1, 'wght' 400;
+        }
+    </style>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    "colors": {
+                        "secondary-container": "#d5e3fc",
+                        "primary-fixed-dim": "#c3c0ff",
+                        "on-primary": "#ffffff",
+                        "on-primary-container": "#dad7ff",
+                        "error": "#ba1a1a",
+                        "inverse-primary": "#c3c0ff",
+                        "secondary-fixed-dim": "#b9c7df",
+                        "error-container": "#ffdad6",
+                        "on-tertiary-container": "#ffd2be",
+                        "surface-variant": "#dae2fd",
+                        "tertiary-fixed": "#ffdbcc",
+                        "surface-container": "#eaedff",
+                        "on-secondary-container": "#57657a",
+                        "surface-tint": "#4d44e3",
+                        "on-primary-fixed-variant": "#3323cc",
+                        "inverse-on-surface": "#eef0ff",
+                        "surface": "#faf8ff",
+                        "on-error": "#ffffff",
+                        "primary-container": "#4f46e5",
+                        "on-secondary-fixed": "#0d1c2e",
+                        "primary-fixed": "#e2dfff",
+                        "tertiary-fixed-dim": "#ffb695",
+                        "on-background": "#131b2e",
+                        "surface-bright": "#faf8ff",
+                        "outline-variant": "#c7c4d8",
+                        "tertiary-container": "#a44100",
+                        "secondary-fixed": "#d5e3fc",
+                        "background": "#faf8ff",
+                        "on-tertiary-fixed": "#351000",
+                        "surface-container-highest": "#dae2fd",
+                        "on-secondary": "#ffffff",
+                        "surface-container-lowest": "#ffffff",
+                        "secondary": "#515f74",
+                        "outline": "#777587",
+                        "on-primary-fixed": "#0f0069",
+                        "surface-container-low": "#f2f3ff",
+                        "surface-container-high": "#e2e7ff",
+                        "on-tertiary": "#ffffff",
+                        "primary": "#3525cd",
+                        "inverse-surface": "#283044",
+                        "tertiary": "#7e3000",
+                        "surface-dim": "#d2d9f4",
+                        "on-surface": "#131b2e",
+                        "on-surface-variant": "#464555",
+                        "on-secondary-fixed-variant": "#3a485b",
+                        "on-tertiary-fixed-variant": "#7b2f00",
+                        "on-error-container": "#93000a"
+                    },
+                    "borderRadius": {
+                        "DEFAULT": "0.25rem",
+                        "lg": "0.5rem",
+                        "xl": "0.75rem",
+                        "full": "9999px"
+                    },
+                    "spacing": {
+                        "margin-mobile": "16px",
+                        "margin-desktop": "32px",
+                        "sidebar-width": "280px",
+                        "container-max": "1440px",
+                        "stack-sm": "8px",
+                        "stack-md": "16px",
+                        "stack-lg": "24px",
+                        "gutter": "24px"
+                    },
+                    "fontFamily": {
+                        "body-lg": ["Inter"],
+                        "label-md": ["Inter"],
+                        "body-md": ["Inter"],
+                        "display-lg": ["Inter"],
+                        "title-lg": ["Inter"],
+                        "label-sm": ["Inter"],
+                        "headline-md": ["Inter"],
+                        "headline-lg-mobile": ["Inter"],
+                        "headline-lg": ["Inter"],
+                        "body-sm": ["Inter"]
+                    },
+                    "fontSize": {
+                        "body-lg": ["18px", { "lineHeight": "28px", "fontWeight": "400" }],
+                        "label-md": ["14px", { "lineHeight": "20px", "fontWeight": "500" }],
+                        "body-md": ["16px", { "lineHeight": "24px", "fontWeight": "400" }],
+                        "display-lg": ["36px", { "lineHeight": "44px", "letterSpacing": "-0.02em", "fontWeight": "700" }],
+                        "title-lg": ["20px", { "lineHeight": "28px", "fontWeight": "600" }],
+                        "label-sm": ["12px", { "lineHeight": "16px", "letterSpacing": "0.05em", "fontWeight": "600" }],
+                        "headline-md": ["24px", { "lineHeight": "32px", "fontWeight": "600" }],
+                        "headline-lg-mobile": ["24px", { "lineHeight": "32px", "fontWeight": "600" }],
+                        "headline-lg": ["30px", { "lineHeight": "38px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+                        "body-sm": ["14px", { "lineHeight": "20px", "fontWeight": "400" }]
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-background text-on-background antialiased font-body-md text-body-md flex min-h-screen">
+<!-- SideNavBar -->
+<nav class="hidden md:flex bg-surface text-primary border-r border-outline-variant fixed left-0 top-0 h-full w-sidebar-width flex-col py-stack-lg gap-stack-md z-50 shadow-none">
+<!-- Header -->
+<div class="px-margin-desktop mb-stack-lg">
+<div class="flex items-center gap-stack-sm mb-stack-sm">
+<div class="w-10 h-10 rounded-lg bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined" data-icon="domain">domain</span>
+</div>
+<div>
+<h1 class="font-headline-md text-headline-md font-bold text-primary">Project Central</h1>
+<p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Academic Coordination</p>
+</div>
+</div>
+<button class="mt-stack-md w-full bg-primary hover:bg-primary-fixed-dim text-on-primary font-label-md text-label-md py-2 px-4 rounded-lg flex items-center justify-center gap-2 transition-colors">
+<span class="material-symbols-outlined" data-icon="add">add</span>
+                New Project
+            </button>
+</div>
+<!-- Main Navigation -->
+<div class="flex-1 px-stack-md flex flex-col gap-1">
+<a class="flex items-center gap-stack-md px-4 py-3 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-all duration-200" href="#">
+<span class="material-symbols-outlined" data-icon="dashboard">dashboard</span>
+<span class="font-label-md text-label-md">Dashboard</span>
+</a>
+<a class="flex items-center gap-stack-md px-4 py-3 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-all duration-200" href="#">
+<span class="material-symbols-outlined" data-icon="groups">groups</span>
+<span class="font-label-md text-label-md">Team Management</span>
+</a>
+<a class="flex items-center gap-stack-md px-4 py-3 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-all duration-200" href="#">
+<span class="material-symbols-outlined" data-icon="timeline">timeline</span>
+<span class="font-label-md text-label-md">Project Timeline</span>
+</a>
+<a class="flex items-center gap-stack-md px-4 py-3 rounded-lg bg-surface-container text-primary border-l-4 border-primary font-bold active:translate-x-1 transition-transform duration-150" href="#">
+<span class="material-symbols-outlined fill" data-icon="crisis_alert" data-weight="fill">crisis_alert</span>
+<span class="font-label-md text-label-md">Conflict Feed</span>
+</a>
+</div>
+<!-- Footer Navigation -->
+<div class="px-stack-md mt-auto flex flex-col gap-1 border-t border-outline-variant pt-stack-md">
+<a class="flex items-center gap-stack-md px-4 py-2 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-all duration-200" href="#">
+<span class="material-symbols-outlined" data-icon="help">help</span>
+<span class="font-label-md text-label-md">Help Center</span>
+</a>
+<a class="flex items-center gap-stack-md px-4 py-2 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-all duration-200" href="#">
+<span class="material-symbols-outlined" data-icon="logout">logout</span>
+<span class="font-label-md text-label-md">Logout</span>
+</a>
+</div>
+</nav>
+<!-- Main Content Wrapper -->
+<div class="flex-1 flex flex-col md:ml-[280px] w-full min-h-screen">
+<!-- TopAppBar -->
+<header class="bg-surface text-primary border-b border-outline-variant shadow-sm flex justify-between items-center h-16 px-margin-mobile md:px-margin-desktop w-full sticky top-0 z-40">
+<div class="flex items-center gap-stack-md">
+<button class="md:hidden text-on-surface-variant p-2 -ml-2 rounded-full hover:bg-surface-container-low">
+<span class="material-symbols-outlined" data-icon="menu">menu</span>
+</button>
+<div class="hidden md:flex items-center bg-surface-container-low rounded-full px-4 py-2 border border-outline-variant focus-within:border-primary focus-within:ring-1 focus-within:ring-primary-container transition-all">
+<span class="material-symbols-outlined text-outline mr-2 text-[20px]" data-icon="search">search</span>
+<input class="bg-transparent border-none outline-none focus:ring-0 text-body-sm font-body-sm text-on-surface placeholder:text-outline w-64 p-0" placeholder="Search conflicts..." type="text"/>
+</div>
+</div>
+<div class="flex items-center gap-stack-sm">
+<div class="font-title-lg text-title-lg font-bold text-primary md:hidden">EduCoord Hub</div>
+<div class="flex items-center gap-2">
+<button class="p-2 rounded-full text-on-surface-variant hover:bg-surface-container-low transition-colors relative">
+<span class="material-symbols-outlined" data-icon="notifications">notifications</span>
+<span class="absolute top-2 right-2 w-2 h-2 bg-error rounded-full"></span>
+</button>
+<button class="p-2 rounded-full text-on-surface-variant hover:bg-surface-container-low transition-colors hidden md:block">
+<span class="material-symbols-outlined" data-icon="settings">settings</span>
+</button>
+<div class="w-8 h-8 rounded-full overflow-hidden ml-2 border border-outline-variant cursor-pointer">
+<img alt="Coordinator Profile" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAO_Bs_0TMhHgdjqtFELpruHynPUU53emXBjnZpKjX_PBSRsdw64Q7iyROWhEtYZopouqG0lF913Sw4FvNBIZKk_oW2GtxTbLlJmJwQHV0iyM-PGgCxbY2YY9fSYw62JU0Vuv2aUvJHRvuoRQpbpzrlvJedvqcx7bd0vNZqNWtKCuZIriAVGEzjjbFMsXLA4WeOI402Xx32S1cTcpnyKgudD1u3ikQbreTfZ0_JsshgDxL4OphCS80cp220x3UtulVvybUedfzxB04"/>
+</div>
+</div>
+</div>
+</header>
+<!-- Page Canvas -->
+<main class="flex-1 p-margin-mobile md:p-margin-desktop overflow-y-auto">
+<div class="max-w-4xl mx-auto">
+<div class="flex justify-between items-end mb-stack-lg">
+<div>
+<h2 class="font-display-lg text-display-lg text-on-surface mb-1">Priority Stream</h2>
+<p class="font-body-lg text-body-lg text-on-surface-variant">Active coordination blocks and team conflicts.</p>
+</div>
+<div class="hidden sm:flex gap-2">
+<button class="px-4 py-2 border border-outline-variant rounded-lg font-label-md text-label-md text-on-surface hover:bg-surface-container-low flex items-center gap-2">
+<span class="material-symbols-outlined text-[18px]" data-icon="filter_list">filter_list</span>
+                            Filter
+                        </button>
+</div>
+</div>
+<!-- Feed Stream -->
+<div class="flex flex-col gap-stack-lg">
+<!-- Serious Conflict Card -->
+<article class="bg-surface border border-outline-variant rounded-xl shadow-sm overflow-hidden relative group hover:shadow-md transition-shadow">
+<div class="absolute left-0 top-0 bottom-0 w-1.5 bg-error"></div>
+<div class="p-stack-lg pl-8 flex flex-col gap-stack-md">
+<!-- Top Row: Tags -->
+<div class="flex items-center justify-between">
+<div class="flex gap-2">
+<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-label-sm font-label-sm bg-error-container text-on-error-container">
+<span class="material-symbols-outlined text-[14px] mr-1" data-icon="error">error</span>
+                                        Critical Block
+                                    </span>
+<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-label-sm font-label-sm bg-surface-container-highest text-on-surface">
+                                        Resource Allocation
+                                    </span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant">2 hours ago</span>
+</div>
+<!-- Middle Section: Visual Connection -->
+<div class="flex items-center gap-4 py-stack-sm">
+<div class="flex flex-col items-center gap-1">
+<img alt="Sarah J. - Lead Researcher" class="w-12 h-12 rounded-full border-2 border-surface object-cover shadow-sm" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAxOvk-aQe1Y-w9jvxM1h6WAEeHjkVwLomJN9E3lhWpRwQaFylA0IOvB5PE3l9k8YeNnyrFojmY6oca_8zR0vV2ovcN_ywII6dEx9-NMIGg7rItrrQTE9KzgInYvOjoUNNo97R2gEJ9_75nU8e2ud3p-65KqYw4TgkRv3wm1Un4Uit1n8E_1a4hWosi5aWjAbyJoHiniwGy_lzO0SHH7Tqf25uSm-muW9jmoIhEXdLjRVnAiPXxCNv93_dh98_CyKgQ8P5HuWhKEcI"/>
+<span class="font-label-sm text-label-sm text-on-surface">Sarah J.</span>
+</div>
+<div class="flex-1 flex items-center justify-center relative">
+<div class="w-full h-px bg-outline-variant absolute top-1/2 left-0"></div>
+<div class="bg-surface px-2 z-10 text-outline">
+<span class="material-symbols-outlined" data-icon="sync_problem">sync_problem</span>
+</div>
+</div>
+<div class="flex flex-col items-center gap-1">
+<img alt="David M. - Lab Tech" class="w-12 h-12 rounded-full border-2 border-surface object-cover shadow-sm" src="https://lh3.googleusercontent.com/aida-public/AB6AXuB-EowPVBhwr2I6aBmmKpFI4P2w_dV20zgemudDJRu-shnFD-jBLHfAa5O38fxjl1gOh9h0J8_U9x3xw2EtcuIEKSdG8RxKEDd1j6hVowPlpQ4emRpJD_Xj70IOMXEkic94EFonyPBcrHCbRsHqQwuiy1prznUoMl8tbqmf3G-0eLZDsPEB-SnX1WfpXMMAicYKrfZAyKUlwUnusXYZDhrh1xn69SfUfFNl0HqNyxNlbfFwzLWcVEeuXam7u1Z2gxiHbZu57lVG-Rw"/>
+<span class="font-label-sm text-label-sm text-on-surface">David M.</span>
+</div>
+</div>
+<!-- Bottom Row: Details & Action -->
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-stack-md pt-stack-sm border-t border-outline-variant">
+<div>
+<h3 class="font-title-lg text-title-lg text-on-surface">Spectrometer Scheduling Overlap</h3>
+<p class="font-body-md text-body-md text-on-surface-variant mt-1 line-clamp-1">Both teams have booked Equipment A4 for the final synthesis phase.</p>
+</div>
+<button class="shrink-0 bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md py-2 px-6 rounded-lg transition-colors">
+                                    View Details
+                                </button>
+</div>
+</div>
+</article>
+<!-- Minor Conflict Card -->
+<article class="bg-surface border border-outline-variant rounded-xl shadow-sm overflow-hidden relative group hover:shadow-md transition-shadow">
+<div class="absolute left-0 top-0 bottom-0 w-1.5 bg-tertiary-container"></div>
+<div class="p-stack-lg pl-8 flex flex-col gap-stack-md">
+<!-- Top Row: Tags -->
+<div class="flex items-center justify-between">
+<div class="flex gap-2">
+<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-label-sm font-label-sm bg-tertiary-fixed text-on-tertiary-fixed-variant">
+<span class="material-symbols-outlined text-[14px] mr-1" data-icon="warning">warning</span>
+                                        Minor Delay
+                                    </span>
+<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-label-sm font-label-sm bg-surface-container-highest text-on-surface">
+                                        Deliverables
+                                    </span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Yesterday, 4:15 PM</span>
+</div>
+<!-- Middle Section: Visual Connection -->
+<div class="flex items-center gap-4 py-stack-sm">
+<div class="flex flex-col items-center gap-1">
+<div class="w-12 h-12 rounded-full border-2 border-surface bg-secondary-container text-on-secondary-container flex items-center justify-center font-title-lg font-bold shadow-sm">
+                                        EK
+                                    </div>
+<span class="font-label-sm text-label-sm text-on-surface">Elena K.</span>
+</div>
+<div class="flex-1 flex items-center justify-center relative">
+<div class="w-full border-t-2 border-dashed border-outline-variant absolute top-1/2 left-0"></div>
+<div class="bg-surface px-2 z-10 text-outline">
+<span class="material-symbols-outlined" data-icon="arrow_forward">arrow_forward</span>
+</div>
+</div>
+<div class="flex flex-col items-center gap-1">
+<div class="w-12 h-12 rounded-full border-2 border-surface bg-surface-container-highest text-on-surface flex items-center justify-center font-title-lg font-bold shadow-sm">
+                                        GR
+                                    </div>
+<span class="font-label-sm text-label-sm text-on-surface">Group 4</span>
+</div>
+</div>
+<!-- Bottom Row: Details & Action -->
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-stack-md pt-stack-sm border-t border-outline-variant">
+<div>
+<h3 class="font-title-lg text-title-lg text-on-surface">Literature Review Submission Late</h3>
+<p class="font-body-md text-body-md text-on-surface-variant mt-1 line-clamp-1">Awaiting Section 3 from Elena to compile the final document.</p>
+</div>
+<button class="shrink-0 bg-transparent border border-outline hover:border-primary text-primary font-label-md text-label-md py-2 px-6 rounded-lg transition-colors">
+                                    View Details
+                                </button>
+</div>
+</div>
+</article>
+<!-- Empty State (Demonstration - usually handled by logic, showing here for completeness) -->
+<div class="mt-stack-lg py-12 flex flex-col items-center justify-center text-center border-2 border-dashed border-outline-variant rounded-xl bg-surface-container-lowest">
+<div class="w-16 h-16 bg-surface-container text-primary rounded-full flex items-center justify-center mb-stack-md">
+<span class="material-symbols-outlined text-[32px]" data-icon="task_alt">task_alt</span>
+</div>
+<h3 class="font-headline-md text-headline-md text-on-surface mb-2">Clean Slate</h3>
+<p class="font-body-lg text-body-lg text-on-surface-variant max-w-sm">No active conflicts. Your team is in sync and workflows are nominal.</p>
+</div>
+</div>
+</div>
+</main>
+</div>
+</body></html>
