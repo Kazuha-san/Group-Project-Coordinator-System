@@ -57,14 +57,16 @@
 #     # TODO: return parsed result
 
 #     return {"raw": response.text}  # placeholder
-import google.generativeai as genai
+from google import generativeai
+from langchain_groq import ChatGroq
+import os
 import json
 
 # ── YOUR API KEY ──
-genai.configure(api_key="GROQ_API_KEY")
+os.getenv("GROQ_API_KEY")
 
 # ── GEMINI MODEL ──
-model = genai.GenerativeModel(
+model = ChatGroq(
     model_name="openai/gpt-oss-20b",
     system_instruction=(
         "You are an AI bottleneck detection agent for a student software engineering team. "
