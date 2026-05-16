@@ -22,8 +22,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 
-from auth import get_current_user      # our JWT checker
-from database import supabase          # our DB connection
+from app.core.auth import get_current_user      # our JWT checker
+from app.core.supabase import supabase          # our DB connection
 
 router = APIRouter()
 
