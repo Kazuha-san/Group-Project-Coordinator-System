@@ -35,7 +35,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# ── Read the JWT secret from .env ───────────────────────────
+# Read the JWT secret from .env
 JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET")
 
 if not JWT_SECRET:
@@ -44,18 +44,18 @@ if not JWT_SECRET:
         "Go to: Supabase Dashboard → Settings → API → JWT Settings"
     )
 
-# ── This reads the token from the Authorization header ──────
+# This reads the token from the Authorization header 
 bearer_scheme = HTTPBearer()
 # Looks for:  Authorization: Bearer <token>
 # If header is missing → returns 403 automatically
 
 
-# ── Main function: verifies the token ───────────────────────
+# Main function: verifies the token 
 def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)
 ):
     token = credentials.credentials
-    # The long string after "Bearer "
+    
 
     try:
         payload = jwt.decode(
@@ -64,8 +64,7 @@ def get_current_user(
             algorithms=["HS256"],     # algorithm Supabase uses
             audience="authenticated"  # required by Supabase
         )
-        # If valid, payload contains:
-        # { "sub": "user-uuid", "email": "user@gmail.com", ... }
+    
 
     except JWTError:
         raise HTTPException(
@@ -75,7 +74,7 @@ def get_current_user(
         )
 
     user_id = payload.get("sub")
-    # "sub" = subject = the user's UUID in Supabase
+
 
     if not user_id:
         raise HTTPException(
