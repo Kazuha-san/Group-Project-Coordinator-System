@@ -1,0 +1,86 @@
+import { useState } from 'react'
+
+export default function CreateProjectWizard({ onClose }) {
+  const [step, setStep] = useState(1)
+  const [name, setName] = useState('')
+  const [desc, setDesc] = useState('')
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-white w-full max-w-2xl rounded-xl shadow-2xl relative flex flex-col overflow-hidden">
+        <button onClick={onClose} className="absolute top-4 right-4 text-[#777587] hover:text-[#464555] z-10 p-2 rounded-full hover:bg-[#f2f3ff]">
+          <span className="material-symbols-outlined text-2xl">close</span>
+        </button>
+
+        {/* Header & Progress */}
+        <div className="px-8 pt-8 pb-6 border-b border-[#c7c4d8]">
+          <h2 className="text-2xl font-semibold text-[#131b2e] mb-4">Create New Project</h2>
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-sm font-medium text-[#515f74]">Step {step} of 2: {step === 1 ? 'Project Details' : 'Repository & Deadline'}</span>
+            <span className="text-sm font-medium text-[#515f74]">{step === 1 ? '50%' : '100%'}</span>
+          </div>
+          <div className="w-full h-2 bg-[#e2e7ff] rounded-full overflow-hidden">
+            <div className="h-full bg-[#3525cd] transition-all duration-500 ease-out rounded-full" style={{ width: step === 1 ? '50%' : '100%' }} />
+          </div>
+        </div>
+
+        {/* Step 1 */}
+        {step === 1 && (
+          <div className="p-8 flex flex-col gap-6 flex-1 overflow-y-auto">
+            <div className="flex flex-col gap-2">
+              <label className="text-sm font-medium text-[#515f74]" htmlFor="projectName">Project Name</label>
+              <input className="w-full bg-[#faf8ff] border border-[#c7c4d8] rounded-lg px-4 py-3 text-base text-[#131b2e] placeholder:text-[#777587] focus:border-[#3525cd] focus:ring-2 focus:ring-[#e2dfff] focus:outline-none transition-all shadow-sm" id="projectName" placeholder="e.g. Fall Semester Thesis Platform" type="text" value={name} onChange={e => setName(e.target.value)} />
+            </div>
+            <div className="flex flex-col gap-2">
+              <label className="text-sm font-medium text-[#515f74]" htmlFor="projectDescription">Description</label>
+              <textarea className="w-full bg-[#faf8ff] border border-[#c7c4d8] rounded-lg px-4 py-3 text-base text-[#131b2e] placeholder:text-[#777587] focus:border-[#3525cd] focus:ring-2 focus:ring-[#e2dfff] focus:outline-none transition-all shadow-sm resize-none" id="projectDescription" placeholder="Briefly describe the goals and scope of this project..." rows={4} value={desc} onChange={e => setDesc(e.target.value)} />
+              <p className="text-sm text-[#777587]">Provide enough context for your team members.</p>
+            </div>
+          </div>
+        )}
+
+        {/* Step 2 */}
+        {step === 2 && (
+          <div className="px-8 py-6 flex flex-col gap-6 flex-grow">
+            <div className="flex flex-col gap-2">
+              <label className="text-sm font-medium text-[#515f74]" htmlFor="github-url">GitHub Repository URL</label>
+              <div className="relative">
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                  <span className="material-symbols-outlined text-[#777587]">code</span>
+                </div>
+                <input className="w-full pl-10 pr-4 py-2 bg-[#faf8ff] border border-[#c7c4d8] rounded text-[#131b2e] placeholder:text-[#777587] focus:outline-none focus:border-[#3525cd] focus:ring-1 focus:ring-[#e2dfff] transition-all" id="github-url" placeholder="https://github.com/organization/repo" type="url" />
+              </div>
+            </div>
+            <div className="flex flex-col gap-2">
+              <label className="text-sm font-medium text-[#515f74]" htmlFor="deadline">Project Deadline</label>
+              <div className="relative">
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                  <span className="material-symbols-outlined text-[#777587]">calendar_today</span>
+                </div>
+                <input className="w-full pl-10 pr-4 py-2 bg-[#faf8ff] border border-[#c7c4d8] rounded text-[#131b2e] placeholder:text-[#777587] focus:outline-none focus:border-[#3525cd] focus:ring-1 focus:ring-[#e2dfff] transition-all" id="deadline" placeholder="Select date" type="date" />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Footer */}
+        <div className="px-8 py-4 border-t border-[#c7c4d8] bg-[#faf8ff] flex justify-between gap-3">
+          {step === 1 ? (
+            <button onClick={onClose} className="px-4 py-2 rounded-lg text-sm font-medium text-[#464555] hover:bg-[#f2f3ff] transition-colors">Cancel</button>
+          ) : (
+            <button onClick={() => setStep(1)} className="text-sm font-medium text-[#515f74] hover:text-[#131b2e] px-4 py-2 rounded transition-colors">Back</button>
+          )}
+          {step === 1 ? (
+            <button onClick={() => setStep(2)} className="px-6 py-2 rounded-lg text-sm font-medium bg-[#3525cd] text-white hover:bg-[#4f46e5] shadow-sm flex items-center gap-2 transition-colors">
+              Next <span className="material-symbols-outlined text-lg">arrow_forward</span>
+            </button>
+          ) : (
+            <button onClick={onClose} className="px-6 py-2 rounded text-sm font-medium bg-[#3525cd] text-white hover:bg-[#4f46e5] transition-colors shadow-sm">
+              Create Project
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
