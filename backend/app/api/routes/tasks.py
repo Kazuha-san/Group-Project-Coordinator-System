@@ -9,10 +9,10 @@ Gmail uses OAuth2 refresh token flow via google-auth + httpx.
 """
 
 import uuid
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.core.auth import get_current_user
 from app.core.gmail import _send_gmail_notification
@@ -26,13 +26,13 @@ router = APIRouter()
 class CreateTaskRequest(BaseModel):
     project_id: str
     assigned_to: str
-    title: str
-    description: Optional[str] = ""
-    due_date: str  # YYYY-MM-DD format
+    title: str = Field(min_length=1, max_length=200)
+    description: Optional[str] = Field(default="", max_length=2000)
+    due_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 class UpdateStatusRequest(BaseModel):
-    status: str  # "todo" | "in_progress" | "done"
+    status: Literal['todo', 'in_progress', 'done']
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────

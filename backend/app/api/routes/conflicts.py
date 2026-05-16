@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -20,16 +20,17 @@ router = APIRouter()
 class RaiseConflictRequest(BaseModel):
     project_id: str
     raised_by: str
-    type: str = Field(pattern="^(task_conflict|member_conflict)$")
+    type: Literal['task_conflict', 'member_conflict']
     against: Optional[str] = None
     task_id: Optional[str] = None
-    description: str
+    description: str = Field(min_length=10, max_length=2000)
     severity: str = Field(pattern="^(minor|serious)$")
 
 
 class ConflictActionRequest(BaseModel):
     action_type: str
     leader_id: str
+    status: Literal['open', 'in_discussion', 'resolved'] = 'open'
     note: Optional[str] = None
     ai_suggestion_used: bool = False
     params: dict[str, Any] = Field(default_factory=dict)

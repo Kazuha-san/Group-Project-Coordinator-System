@@ -1,16 +1,16 @@
+import { useEffect, useState } from 'react'
 import { useProgress } from './hooks/useProgress'
 import GlobalProgressView from './components/dashboard/GlobalProgressView'
 import LocalProgressView from './components/dashboard/LocalProgressView'
+import { supabase } from './lib/supabase'
 
 /**
- * App.jsx — Temporary dev wrapper.
- * Pass ?project_id=<uuid>&user_id=<uuid> in the URL during development.
- * Auth integration will replace this with real session data.
+ * App.jsx — Top-level auth gate and progress dashboard wrapper.
+ * Pass ?project_id=<uuid> in the URL during development.
  */
-export default function App() {
+function AuthenticatedApp({ currentUserId }) {
   const params = new URLSearchParams(window.location.search)
   const projectId = params.get('project_id') || ''
-  const currentUserId = params.get('user_id') || ''
   const initialConflictId = params.get('conflict_id') || ''
   const progress = useProgress(projectId, currentUserId)
 
@@ -26,6 +26,10 @@ export default function App() {
         </div>
       </div>
     )
+  }
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut()
   }
 
   if (progress.loading) {
@@ -52,6 +56,15 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
+      <div className="fixed right-4 top-4 z-20">
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="rounded-full border border-slate-700 bg-slate-900/90 px-4 py-2 text-sm font-medium text-slate-200 shadow-lg shadow-black/20 transition-colors hover:bg-slate-800"
+        >
+          Log out
+        </button>
+      </div>
       {progress.isLeader || !currentUserId ? (
         <GlobalProgressView
           project={progress.project}
@@ -90,4 +103,125 @@ export default function App() {
       )}
     </div>
   )
+}
+
+function LoginScreen({ onGoogleLogin, onGithubLogin, authError }) {
+  return (
+    <div className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(56,189,248,0.18),_transparent_32%),linear-gradient(180deg,_#020617_0%,_#0f172a_100%)] flex items-center justify-center px-4 text-slate-100">
+      <div className="w-full max-w-md rounded-3xl border border-white/10 bg-slate-950/80 p-8 shadow-2xl shadow-black/30 backdrop-blur-xl">
+        <div className="mb-6 space-y-2 text-center">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-cyan-400/15 text-2xl">📈</div>
+          <h1 className="text-2xl font-semibold text-slate-50">Sign in to continue</h1>
+          <p className="text-sm text-slate-400">Use your Google or GitHub account to open the coordinator dashboard.</p>
+        </div>
+
+        <div className="space-y-3">
+          <button
+            type="button"
+            onClick={onGoogleLogin}
+            className="w-full rounded-2xl bg-white px-4 py-3 text-sm font-semibold text-slate-900 transition-colors hover:bg-slate-100"
+          >
+            Continue with Google
+          </button>
+          <button
+            type="button"
+            onClick={onGithubLogin}
+            className="w-full rounded-2xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm font-semibold text-slate-100 transition-colors hover:bg-slate-800"
+          >
+            Continue with GitHub
+          </button>
+        </div>
+
+        {authError && (
+          <p className="mt-4 rounded-2xl border border-rose-500/30 bg-rose-950/40 px-4 py-3 text-sm text-rose-200">
+            {authError}
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export default function App() {
+  const [authState, setAuthState] = useState({ status: 'loading', userId: '', error: '' })
+
+  useEffect(() => {
+    let isMounted = true
+
+    const syncUser = async () => {
+      const { data, error } = await supabase.auth.getUser()
+
+      if (!isMounted) return
+
+      if (error) {
+        setAuthState({ status: 'unauthenticated', userId: '', error: error.message || 'Failed to load session' })
+        return
+      }
+
+      setAuthState({
+        status: data.user ? 'authenticated' : 'unauthenticated',
+        userId: data.user?.id || '',
+        error: '',
+      })
+    }
+
+    syncUser()
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!isMounted) return
+
+      setAuthState({
+        status: session?.user ? 'authenticated' : 'unauthenticated',
+        userId: session?.user?.id || '',
+        error: '',
+      })
+    })
+
+    return () => {
+      isMounted = false
+      subscription.unsubscribe()
+    }
+  }, [])
+
+  const handleLogin = async (provider) => {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: {
+        redirectTo: `${window.location.origin}${window.location.pathname}${window.location.search}`,
+      },
+    })
+
+    if (error) {
+      setAuthState((current) => ({
+        ...current,
+        status: 'unauthenticated',
+        error: error.message || 'Failed to start sign-in',
+      }))
+    }
+  }
+
+  if (authState.status === 'loading') {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center px-4">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <div className="h-12 w-12 rounded-full border-2 border-cyan-400/40 border-t-cyan-300 animate-spin" />
+          <p className="text-sm text-slate-400">Checking your session…</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (!authState.userId) {
+    return (
+      <LoginScreen
+        onGoogleLogin={() => handleLogin('google')}
+        onGithubLogin={() => handleLogin('github')}
+        authError={authState.error}
+      />
+    )
+  }
+
+  return <AuthenticatedApp currentUserId={authState.userId} />
 }

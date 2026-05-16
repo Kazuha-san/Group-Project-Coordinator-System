@@ -3,129 +3,89 @@
 # Uses Gemini 2.5 Pro (better reasoning) with streaming for live typing effect.
 # Triggered on dashboard load or manually by member.
 
-# Import the shared pro model — do NOT create a new instance here.
-# """
 
-# from app.core.gemini import pro
-# from app.core.supabase import db
-# from typing import AsyncGenerator
+"""step_generator.py — AI Step Generator Agent
 
+Provides streaming step suggestions for a project member using the shared
+`pro` Gemini model. Exposes:
+- `stream_steps_for_member(project_id, user_id)` — async generator yielding text chunks
+- `generate_steps_for_member(project_id, user_id)` — returns final text
 
-# async def stream_steps_for_member(project_id: str, user_id: str) -> AsyncGenerator[str, None]:
-#     """
-#     Streams personalized next steps for a team member.
-#     Frontend receives chunks and renders a live typing effect.
-#     """
-
-#     # 1. Fetch member's open tasks
-#     # TODO: query tasks where assigned_to = user_id and status != 'done'
-
-#     # 2. Fetch recent GitHub activity for this member
-#     # TODO: pull from ai_outputs github_snapshot filtered by contributor
-
-#     # 3. Fetch upcoming deadlines
-#     # TODO: query tasks where due_date within next 48h
-
-#     member_context = {
-#         "open_tasks": [],           # fill from step 1
-#         "recent_commits": [],       # fill from step 2
-#         "upcoming_deadlines": [],   # fill from step 3
-#         "stale_tasks": [],          # tasks not touched in 24h
-#     }
-
-#     prompt = f"""
-#     You are a project advisor for a student software developer.
-    
-#     Their current situation:
-#     {member_context}
-    
-#     Give them 3-5 specific, actionable next steps for today.
-#     Be direct and practical. Reference their actual tasks by name.
-#     Format each step as a numbered list item with a short title and one sentence of detail.
-#     """
-
-#     # Stream the response
-#     response = await pro.generate_content_async(prompt, stream=True)
-
-#     async for chunk in response:
-#         if chunk.text:
-#             yield chunk.text
-
-#     # TODO: after streaming, store final output in ai_outputs with type='steps'
-from dotenv import load_dotenv
-import os
-from typing import TypedDict
-
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langgraph.graph import StateGraph, END
-
-
-load_dotenv()
-
-
-llm = ChatGoogleGenerativeAI(
-    model="gemini-2.5-flash",
-    google_api_key=os.getenv("GOOGLE_API_KEY"),
-    temperature=0.7
-)
-
-
-class ProjectState(TypedDict, total=False):
-    project_name: str
-    project_description: str
-    steps: str
-
-
-def generate_steps(state: ProjectState):
-    prompt = f"""
-You are a project planning AI.
-
-Generate:
-1. Project phases
-2. Detailed implementation steps
-3. Team member responsibilities
-4. Timeline
-5. 3-5 specific actionable next steps for today
-
-Project Name:
-{state["project_name"]}
-
-Project Description:
-{state["project_description"]}
+The frontend calls `/api/agents/steps/{project_id}/{user_id}` to show a live typing effect.
 """
 
-    response = llm.invoke(prompt)
+from __future__ import annotations
 
-    return {
-        "steps": response.content
-    }
+import re
+from typing import AsyncGenerator
 
-
-graph = StateGraph(ProjectState)
-
-graph.add_node("StepGenerator", generate_steps)
-graph.set_entry_point("StepGenerator")
-graph.add_edge("StepGenerator", END)
-
-agent_app = graph.compile()
+from app.core.gemini import pro
+from app.core.supabase import db
 
 
-def main():
-    if not os.getenv("GOOGLE_API_KEY"):
-        print("Error: GOOGLE_API_KEY is missing. Add it to your .env file.")
-        return
+def _build_member_prompt(member_name: str, tasks: list[dict], recent_commits: list[dict], upcoming_deadlines: list[dict]) -> str:
+    tasks_text = "\n".join(f'- {t.get("title")}' for t in tasks)
+    commits_text = "\n".join(f'- {c.get("message")[:80]} (at {c.get("committed_at")})' for c in recent_commits)
+    deadlines_text = "\n".join(f'- {d.get("title")} due {d.get("due_date")}' for d in upcoming_deadlines)
 
-    project_name = input("Enter project name: ")
-    project_description = input("Enter project description: ")
+    return f"""
+You are a practical project advisor for a student developer named {member_name}.
 
-    result = agent_app.invoke({
-        "project_name": project_name,
-        "project_description": project_description
-    })
+Current open tasks:
+{tasks_text or '- (none)'}
 
-    print("\nGenerated Project Plan:\n")
-    print(result["steps"])
+Recent commits by the member:
+{commits_text or '- (none)'}
+
+Upcoming deadlines:
+{deadlines_text or '- (none)'}
+
+Produce 3 short, specific, actionable next steps the member should do today. Format as a numbered list with a short title and one sentence each.
+"""
 
 
-if __name__ == "__main__":
-    main()
+async def stream_steps_for_member(project_id: str, user_id: str) -> AsyncGenerator[str, None]:
+    """Stream step suggestions for a project member as text chunks.
+
+    Yields plain text chunks suitable for a `StreamingResponse`.
+    """
+    # 1) Fetch member info
+    user_res = db.table("users").select("id, name").eq("id", user_id).maybe_single().execute()
+    user = user_res.data or {"name": "Member"}
+
+    # 2) Fetch member's open tasks
+    tasks_res = db.table("tasks").select("id, title, status, due_date").eq("project_id", project_id).eq("assigned_to", user_id).neq("status", "done").execute()
+    tasks = tasks_res.data or []
+
+    # 3) Recent commits — try to read latest github_snapshot from ai_outputs
+    commits = []
+    snap_res = db.table("ai_outputs").select("content").eq("project_id", project_id).eq("type", "github_snapshot").order("created_at", desc=True).limit(1).execute()
+    snapshot = (snap_res.data or []) and (snap_res.data[0].get("content") or {})
+    if snapshot:
+        commits = [c for c in (snapshot.get("commits") or []) if (c.get("author") and (user.get("name") or '').lower() in (str(c.get("author", {}).get("login") or '') + ' ' + str(c.get("author", {}).get("name") or '')).lower())]
+
+    # 4) Upcoming deadlines
+    upcoming = []
+    for t in tasks:
+        if t.get("due_date"):
+            upcoming.append({"title": t.get("title"), "due_date": t.get("due_date")})
+
+    prompt = _build_member_prompt(user.get("name") or "Member", tasks, commits, upcoming)
+
+    resp = await pro.generate_content_async(prompt, stream=True)
+
+    async for chunk in resp:
+        text = getattr(chunk, "text", None) or getattr(chunk, "content", None) or ''
+        if text:
+            yield text
+
+
+async def generate_steps_for_member(project_id: str, user_id: str) -> str:
+    """Return the final generated steps as a single string."""
+    parts = []
+    async for chunk in stream_steps_for_member(project_id, user_id):
+        parts.append(chunk)
+    return "".join(parts)
+
+
+__all__ = ["stream_steps_for_member", "generate_steps_for_member"]

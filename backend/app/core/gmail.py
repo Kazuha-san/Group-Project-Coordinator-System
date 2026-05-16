@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import base64
+import logging
 import os
 from email.mime.text import MIMEText
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 
 async def _get_gmail_access_token() -> str:
@@ -49,12 +52,12 @@ async def _send_email(to_email: str, subject: str, body: str) -> None:
             )
 
         if response.status_code not in (200, 201):
-            print(f"[Gmail] Send failed ({response.status_code}): {response.text}")
+            logger.warning("Gmail send failed: status=%s", response.status_code)
         else:
-            print(f"[Gmail] Email sent to {to_email}")
+            logger.info("Gmail: message sent")
 
     except Exception as exc:
-        print(f"[Gmail] Notification skipped — {exc}")
+        logger.warning("Gmail notification skipped: %s", exc)
 
 
 async def _send_gmail_notification(
@@ -87,9 +90,9 @@ async def _send_gmail_notification(
             )
 
         if response.status_code not in (200, 201):
-            print(f"[Gmail] Send failed ({response.status_code}): {response.text}")
+            logger.warning("Gmail send failed: status=%s", response.status_code)
         else:
-            print(f"[Gmail] Email sent to {to_email} for task '{title}'")
+            logger.info("Gmail: task notification queued")
 
     except Exception as exc:
-        print(f"[Gmail] Notification skipped — {exc}")
+        logger.warning("Gmail notification skipped: %s", exc)

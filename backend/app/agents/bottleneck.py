@@ -108,25 +108,23 @@ def build_prompt():
     pct = round((project["done"] / project["total"]) * 100)
 
     members_text = "\n".join(
-        f'- {m["name"]}: {m["done"]}/{m["total"]} tasks done, '
-        f'{m["stuck"]} stuck in progress, last commit {m["last_commit_hours"]}h ago'
+        f'- {m.get("name")}: {m.get("done",0)}/{m.get("total",0)} tasks done, '
+        f'{m.get("stuck",0)} stuck in progress, last commit {m.get("last_commit_hours") or "N/A"}h ago'
         for m in members
     )
-
     tasks_text = "\n".join(
-        f'- "{t["title"]}" assigned to {t["assignee"]}, {t["days_overdue"]} days overdue'
+        f'- "{t.get("title")}" assigned to {t.get("assignee")}, {t.get("days_overdue")} days overdue'
         for t in overdue_tasks
     )
-
     conflicts_text = "\n".join(
-        f'- [{c["type"]}] raised by {c["raised_by"]}: "{c["description"]}"'
-        for c in conflicts
+        f'- [{c.get("type")} ] raised by {c.get("raised_by")}: "{c.get("description")}"'
+        for c in open_conflicts
     )
 
     return f"""
 Given this project state, identify the top bottlenecks and explain why each is a risk.
 
-PROJECT: {project["name"]} | Deadline: {project["deadline"]} ({project["days_left"]} days away) | Progress: {project["done"]}/{project["total"]} tasks ({pct}%)
+PROJECT: {project.get('name')} | Deadline: {project.get('deadline')} | Progress: {done}/{total} tasks ({pct}%)
 
 TEAM:
 {members_text}
@@ -142,51 +140,122 @@ Return a JSON array. Each item must have:
 - title       : short title under 8 words
 - description : 2 sentences explaining the risk
 - severity    : "high" or "medium" or "low"
-- category    : "commit_silence" or "overdue_task" or "low_velocity" or "conflict" or "deadline_risk" or "blocked_dependency"
+- category    : "commit_silence" | "overdue_task" | "low_velocity" | "conflict" | "deadline_risk" | "blocked_dependency"
 - member      : member name, or null if team-wide
 - action      : one specific thing the leader should do today
 """
 
 
-# ── RUN AGENT ──
-def run_bottleneck_agent():
-    print("=" * 50)
-    print(f"  BOTTLENECK AGENT — {project['name']}")
-    print("=" * 50)
-    print("Scanning project data...\n")
+# ── MAIN AGENT ────────────────────────────────────────────────────────────────
+async def run_bottleneck_agent(project_id: str) -> list[dict]:
+    """
+    Collects project state, calls Gemini to identify bottlenecks,
+    saves results to bottleneck_output.json, and returns the parsed list.
 
-    prompt   = build_prompt()
-    response = model.generate_content(prompt)
-    raw      = response.text.strip()
+    In production: swap mock data blocks with Supabase queries and
+    store the result in the ai_outputs table (type='bottleneck').
+    """
+    logger.info("BOTTLENECK AGENT — project %s", project.get("name"))
+    logger.debug("Scanning project data")
 
-    # parse JSON
-    bottlenecks = json.loads(raw)
+    # 1) Fetch project
+    project_res = db.table("projects").select("id, name, deadline").eq("id", project_id).maybe_single().execute()
+    project = project_res.data or {"id": project_id, "name": "Unknown", "deadline": None}
 
-    print(f"Found {len(bottlenecks)} bottleneck(s):\n")
-    print("-" * 50)
+    # 2) Fetch tasks for the project
+    tasks_res = db.table("tasks").select("id, title, assigned_to, status, due_date, created_at").eq("project_id", project_id).execute()
+    tasks = tasks_res.data or []
 
-    for b in bottlenecks:
-        severity = b["severity"].upper()
-        print(f"[{severity}]  {b['title']}")
-        if b.get("member"):
-            print(f"Member   : {b['member']}")
-        print(f"Category : {b['category']}")
-        print(f"Risk     : {b['description']}")
-        print(f"Action   : {b['action']}")
-        print("-" * 50)
+    done = len([t for t in tasks if (t.get("status") or "") in ("done", "completed")])
+    total = len(tasks)
+    project_stats = {"done": done, "total": total, "name": project.get("name"), "deadline": project.get("deadline")}
 
-    # save to file (simulates storing to Supabase ai_outputs table)
-    with open("bottleneck_output.json", "w") as f:
-        json.dump({
-            "project_id": "proj_001",
+    # 3) Overdue tasks
+    today = date.today()
+    overdue_tasks = []
+    for t in tasks:
+        due = t.get("due_date")
+        status = (t.get("status") or "")
+        if due:
+            try:
+                due_date = date.fromisoformat(due)
+                if due_date < today and status not in ("done", "completed"):
+                    days_overdue = (today - due_date).days
+                    overdue_tasks.append({"title": t.get("title"), "assignee": t.get("assigned_to"), "days_overdue": days_overdue})
+            except Exception:
+                continue
+
+    # 4) Members and simple stats
+    members_res = db.table("project_members").select("user_id, role, users(id, name)").eq("project_id", project_id).execute()
+    members_rows = members_res.data or []
+    members = []
+    for m in members_rows:
+        user = m.get("users") or {}
+        user_id = m.get("user_id")
+        user_tasks = [t for t in tasks if t.get("assigned_to") == user_id]
+        done_count = len([t for t in user_tasks if (t.get("status") or "") in ("done", "completed")])
+        total_count = len(user_tasks)
+        stuck = len([t for t in user_tasks if (t.get("status") or "") == "in_progress"])
+        members.append({"name": user.get("name"), "done": done_count, "total": total_count, "stuck": stuck, "last_commit_hours": None})
+
+    # 5) Open conflicts
+    conflicts_res = db.table("conflicts").select("type, raised_by, description").eq("project_id", project_id).neq("status", "resolved").execute()
+    open_conflicts = conflicts_res.data or []
+
+    prompt = _build_prompt({**project_stats, "name": project.get("name"), "deadline": project.get("deadline")}, members, overdue_tasks, open_conflicts)
+
+    response = await flash.generate_content_async(prompt)
+    raw = getattr(response, "text", getattr(response, "content", "")).strip()
+
+    # Strip accidental markdown fences if the model ignores the system prompt
+    if raw.startswith("``"):
+        raw = raw.split("\n", 1)[-1]
+        raw = raw.rsplit("```", 1)[0].strip()
+
+    # attempt to parse JSON safely
+    cleaned = _strip_code_fences(raw)
+    try:
+        bottlenecks: list[dict] = json.loads(cleaned)
+    except json.JSONDecodeError:
+        m = re.search(r"\[.*\]", cleaned, re.DOTALL)
+        if m:
+            try:
+                bottlenecks = json.loads(m.group(0))
+            except Exception:
+                logger.error("Unable to parse JSON array from model response")
+                logger.debug("Model response: %s", cleaned)
+                bottlenecks = []
+        else:
+            logger.error("No JSON array found in model response")
+            logger.debug("Model response: %s", cleaned)
+            bottlenecks = []
+
+    logger.info("Found %d bottleneck(s)", len(bottlenecks))
+    for idx, b in enumerate(bottlenecks, start=1):
+        severity = b.get("severity", "unknown").upper()
+        logger.info("[%s] %s", severity, b.get("title", "No title"))
+        logger.debug("bottleneck.%d details: category=%s, member=%s", idx, b.get("category"), b.get("member"))
+
+    # Persist the result into ai_outputs table
+    try:
+        db.table("ai_outputs").insert({
+            "id": str(uuid.uuid4()),
+            "project_id": project_id,
             "type": "bottleneck",
-            "content": bottlenecks
-        }, f, indent=2)
+            "content": bottlenecks,
+            "created_at": datetime.utcnow().isoformat(),
+        }).execute()
+    except Exception as exc:
+        logger.warning("Failed to insert ai_outputs row: %s", exc)
 
-    print(f"\nSaved to bottleneck_output.json")
-    print("(In production: insert this into Supabase ai_outputs table)")
+    return bottlenecks
 
 
-# ── ENTRY POINT ──
+# ── ENTRY POINT ───────────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    run_bottleneck_agent()
+    import sys
+    if len(sys.argv) <= 1:
+        print("Usage: python -m app.agents.bottleneck <project_id>")
+        sys.exit(2)
+    pid = sys.argv[1]
+    asyncio.run(run_bottleneck_agent(pid))
