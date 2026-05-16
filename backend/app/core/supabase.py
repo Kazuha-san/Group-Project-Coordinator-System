@@ -1,21 +1,46 @@
-"""
-supabase.py — Shared Supabase client
-Use the service key (not anon key) on the backend — it bypasses Row Level Security
-which is what you want for server-side agent operations.
+# ============================================================
+#  supabase.py — Connects your backend to Supabase
+# ============================================================
+#
+#  WHAT IS THIS FILE?
+#  This file creates ONE connection to your Supabase database.
+#  Every other file in your project will import 'supabase'
 
-Usage:
-    from app.core.supabase import db
+#
+#  HOW TO USE IN OTHER FILES:
+#      from database import supabase
+#      result = supabase.table("tasks").select("*").execute()
 
-    data = db.table("tasks").select("*").eq("project_id", project_id).execute()
-"""
 
+# Imports 
 import os
 from supabase import create_client, Client
 from dotenv import load_dotenv
 
+# Load .env file so we can read the secret keys
 load_dotenv()
+#  Read your keys from .env file
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+# print("SUPABASE_URL:", repr(SUPABASE_URL))
 
-db: Client = create_client(
-    supabase_url=os.environ["SUPABASE_URL"],
-    supabase_key=os.environ["SUPABASE_SERVICE_KEY"],  # Service key for backend
-)
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+# Safety check
+if not SUPABASE_URL:
+    raise ValueError("SUPABASE_URL is missing from your .env file")
+
+if not SUPABASE_SERVICE_ROLE_KEY:
+    raise ValueError("SUPABASE_SERVICE_ROLE_KEY is missing from your .env file")
+
+# Create the Supabase client
+supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+
+# Provide a compatibility alias used across the codebase
+# Some modules import `db` while others import `supabase`.
+db = supabase
+
+# 'supabase' / 'db' can now be used to access the database client, for example:
+#   supabase.table("users").select("*").execute()
+print("Supabase connected successfully!")
+
+
+

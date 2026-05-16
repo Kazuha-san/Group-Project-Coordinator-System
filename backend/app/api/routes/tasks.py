@@ -1,0 +1,143 @@
+"""
+tasks.py — FastAPI routes for task management.
+
+Routes:
+    POST  /api/tasks/create          — create task + send Gmail notification
+    PATCH /api/tasks/{task_id}/status — update task status
+
+Gmail uses OAuth2 refresh token flow via google-auth + httpx.
+"""
+
+import uuid
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from app.core.auth import get_current_user
+from app.core.gmail import _send_gmail_notification
+from app.core.supabase import db
+
+router = APIRouter()
+
+
+# ── Pydantic schemas ──────────────────────────────────────────────────────────
+
+class CreateTaskRequest(BaseModel):
+    project_id: str
+    assigned_to: str
+    title: str
+    description: Optional[str] = ""
+    due_date: str  # YYYY-MM-DD format
+
+
+class UpdateStatusRequest(BaseModel):
+    status: str  # "todo" | "in_progress" | "done"
+
+
+# ── Routes ────────────────────────────────────────────────────────────────────
+
+@router.post("/create")
+async def create_task(body: CreateTaskRequest):
+    """
+    Insert a new task into Supabase (status='todo') and send a Gmail
+    notification to the assigned user.
+    """
+    # 1. Validate status values aren't needed — we always set 'todo' on create.
+
+    # 2. Insert task
+    task_id = str(uuid.uuid4())
+    insert_result = db.table("tasks").insert({
+        "id":          task_id,
+        "project_id":  body.project_id,
+        "assigned_to": body.assigned_to,
+        "title":       body.title,
+        "description": body.description,
+        "status":      "todo",
+        "due_date":    body.due_date,
+    }).execute()
+
+    if not insert_result.data:
+        raise HTTPException(status_code=500, detail="Failed to insert task into database")
+
+    task = insert_result.data[0]
+
+    # 3. Fetch assigned user
+    user_result = (
+        db.table("users")
+        .select("name, email")
+        .eq("id", body.assigned_to)
+        .maybe_single()
+        .execute()
+    )
+    user = user_result.data or {}
+
+    # 4. Fetch project name
+    project_result = (
+        db.table("projects")
+        .select("name")
+        .eq("id", body.project_id)
+        .maybe_single()
+        .execute()
+    )
+    project_name = (project_result.data or {}).get("name", "Your Project")
+
+    # 5. Send Gmail notification (non-blocking — failure won't 500 the route)
+    if user.get("email"):
+        await _send_gmail_notification(
+            to_email=user["email"],
+            name=user.get("name", "Team Member"),
+            title=body.title,
+            description=body.description or "",
+            due_date=body.due_date,
+            project_name=project_name,
+        )
+
+    return task
+
+
+@router.patch("/{task_id}/status")
+async def update_task_status(
+    task_id: str,
+    body: UpdateStatusRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Update the status of an existing task."""
+    valid_statuses = {"todo", "in_progress", "done"}
+    if body.status not in valid_statuses:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid status '{body.status}'. Must be one of: {', '.join(valid_statuses)}",
+        )
+
+    task_result = (
+        db.table("tasks")
+        .select("id, assigned_to, project_id")
+        .eq("id", task_id)
+        .maybe_single()
+        .execute()
+    )
+    task = task_result.data or {}
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+
+    project_result = (
+        db.table("projects")
+        .select("leader_id")
+        .eq("id", task.get("project_id"))
+        .maybe_single()
+        .execute()
+    )
+    project = project_result.data or {}
+    current_user_id = current_user["user_id"]
+    if task.get("assigned_to") != current_user_id and project.get("leader_id") != current_user_id:
+        raise HTTPException(status_code=403, detail="You do not have permission to update this task")
+
+    result = (
+        db.table("tasks")
+        .update({"status": body.status})
+        .eq("id", task_id)
+        .execute()
+    )
+
+    return result.data[0]
