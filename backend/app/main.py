@@ -8,10 +8,16 @@ import os
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from app.api.routes import notifications
 
 load_dotenv()
 
+
+
 app = FastAPI(title="Project API", version="0.1.0")
+
+
+app.include_router(notifications.router, prefix="/api/notifications", tags=["Notifications"])
 
 # CORS — allows the React frontend to talk to this backend
 app.add_middleware(
