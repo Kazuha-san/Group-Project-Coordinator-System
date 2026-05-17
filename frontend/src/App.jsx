@@ -122,7 +122,7 @@ function AuthenticatedApp({ currentUserId, onSwitchToDesign }) {
   )
 }
 
-function LoginScreen({ onGoogleLogin, onGithubLogin, authError }) {
+function LoginScreen({ onGoogleLogin, onGithubLogin, authError, onBypass }) {
   return (
     <div className="bg-background text-on-surface font-body-md antialiased min-h-screen flex flex-col items-center justify-center relative overflow-hidden px-4">
       {/* Background Gradient Blobs for depth */}
@@ -213,6 +213,17 @@ function LoginScreen({ onGoogleLogin, onGithubLogin, authError }) {
               Continue with GitHub
             </button>
           </div>
+
+          {onBypass && (
+            <button
+              type="button"
+              onClick={onBypass}
+              className="w-full h-11 mt-1 rounded-lg border border-primary/20 bg-primary/5 hover:bg-primary/10 text-primary font-bold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-sm"
+            >
+              <span className="material-symbols-outlined text-[16px]">bolt</span>
+              Enter as Guest (Development Bypass)
+            </button>
+          )}
 
           {authError && (
             <p className="mt-4 rounded-xl border border-rose-500/30 bg-rose-50 p-4 text-sm text-rose-800 font-semibold shadow-sm">
@@ -310,6 +321,15 @@ export default function App() {
     await supabase.auth.signOut()
   }
 
+  const handleBypass = () => {
+    setAuthState({
+      status: 'authenticated',
+      userId: 'mock-dev-user-id',
+      token: 'mock-dev-token',
+      error: '',
+    })
+  }
+
   if (authState.status === 'loading') {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center px-4">
@@ -327,6 +347,7 @@ export default function App() {
         onGoogleLogin={() => handleLogin('google')}
         onGithubLogin={() => handleLogin('github')}
         authError={authState.error}
+        onBypass={handleBypass}
       />
     )
   }
