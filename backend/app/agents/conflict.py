@@ -11,7 +11,7 @@ import json
 import re
 from typing import Any
 
-from app.core.gemini import flash
+from app.core.gemini import client, flash_config
 from app.core.supabase import db
 
 
@@ -71,7 +71,11 @@ async def analyze_conflict(conflict: dict, project_context: dict) -> dict:
     }}
     """
 
-    response = await flash.generate_content_async(prompt)
+    response = await client.aio.models.generate_content(
+        model='gemini-2.5-flash',
+        contents=prompt,
+        config=flash_config
+    )
     parsed = _extract_json(response.text)
 
     if not isinstance(parsed, dict):

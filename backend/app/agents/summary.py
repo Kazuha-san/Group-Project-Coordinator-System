@@ -12,7 +12,7 @@ Usage:
     python summary_agent.py
 
 Requires:
-    pip install google-generativeai
+    pip install google-genai
     export GEMINI_API_KEY="your-key-here"
 """
 
@@ -23,7 +23,7 @@ import re
 from datetime import date, timedelta
 from typing import List
 
-from app.core.gemini import flash
+from app.core.gemini import client, flash_config
 from app.core.supabase import db
 import uuid
 
@@ -177,7 +177,11 @@ async def run_summary_agent(project_id: str) -> dict:
     }
 
     prompt = _build_summary_prompt(project, members, activity)
-    response = await flash.generate_content_async(prompt)
+    response = await client.aio.models.generate_content(
+        model='gemini-2.5-flash',
+        contents=prompt,
+        config=flash_config
+    )
     summary = _strip_fences(getattr(response, "text", getattr(response, "content", "")))
 
     logger.info("Generated summary (len=%d chars)", len(summary))

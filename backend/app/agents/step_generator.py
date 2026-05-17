@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 from typing import AsyncGenerator
 
-from app.core.gemini import pro
+from app.core.gemini import client, pro_config
 from app.core.supabase import db
 
 
@@ -80,7 +80,11 @@ async def stream_steps_for_member(project_id: str, user_id: str) -> AsyncGenerat
 
     prompt = _build_member_prompt(user.get("name") or "Member", tasks, commits, upcoming)
 
-    resp = await pro.generate_content_async(prompt, stream=True)
+    resp = await client.aio.models.generate_content_stream(
+        model='gemini-2.5-pro',
+        contents=prompt,
+        config=pro_config
+    )
 
     async for chunk in resp:
         text = getattr(chunk, "text", None) or getattr(chunk, "content", None) or ''

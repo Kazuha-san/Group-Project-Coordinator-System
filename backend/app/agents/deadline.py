@@ -23,7 +23,7 @@ import re
 from datetime import date, datetime
 from typing import List
 
-from app.core.gemini import flash
+from app.core.gemini import client, flash_config
 from app.core.supabase import db
 import uuid
 
@@ -80,7 +80,11 @@ def _strip_fences(text: str) -> str:
 
 async def _ask(prompt: str) -> str:
     """Call Gemini asynchronously and return stripped response text."""
-    response = await flash.generate_content_async(prompt)
+    response = await client.aio.models.generate_content(
+        model='gemini-2.5-flash',
+        contents=prompt,
+        config=flash_config
+    )
     return _strip_fences(getattr(response, "text", getattr(response, "content", "")))
 
 
