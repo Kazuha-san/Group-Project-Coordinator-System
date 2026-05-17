@@ -8,8 +8,45 @@ from app.agents.bottleneck import run_bottleneck_agent
 from app.agents.step_generator import stream_steps_for_member, generate_steps_for_member
 from app.agents.deadline import run_deadline_agent
 from app.agents.summary import run_summary_agent
+from app.core.scheduler import (
+    poll_project_bottlenecks,
+    poll_project_summaries,
+    poll_project_deadlines,
+    poll_all_projects
+)
+import os
+from fastapi import Header
 
 router = APIRouter()
+
+def verify_trigger_secret(x_trigger_secret: str):
+    expected = os.environ.get("TRIGGER_SECRET")
+    if not expected or x_trigger_secret != expected:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+@router.post("/trigger/bottleneck")
+async def trigger_bottleneck(x_trigger_secret: str = Header(None)):
+    verify_trigger_secret(x_trigger_secret)
+    await poll_project_bottlenecks()
+    return {"status": "triggered", "agent": "bottleneck"}
+
+@router.post("/trigger/summary")
+async def trigger_summary(x_trigger_secret: str = Header(None)):
+    verify_trigger_secret(x_trigger_secret)
+    await poll_project_summaries()
+    return {"status": "triggered", "agent": "summary"}
+
+@router.post("/trigger/deadline")
+async def trigger_deadline(x_trigger_secret: str = Header(None)):
+    verify_trigger_secret(x_trigger_secret)
+    await poll_project_deadlines()
+    return {"status": "triggered", "agent": "deadline"}
+
+@router.post("/trigger/github-poll")
+async def trigger_github_poll(x_trigger_secret: str = Header(None)):
+    verify_trigger_secret(x_trigger_secret)
+    await poll_all_projects()
+    return {"status": "triggered", "agent": "github-poll"}
 
 
 @router.get("/bottleneck/{project_id}")

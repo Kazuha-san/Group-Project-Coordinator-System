@@ -21,7 +21,7 @@ load_dotenv()
 
 # Environment
 ENV = os.environ.get("ENV", "development").lower()
-SCHEDULER_ENABLED = os.environ.get("SCHEDULER_ENABLED", "1").lower() in ("1", "true", "yes")
+SCHEDULER_ENABLED = os.environ.get("SCHEDULER_ENABLED", "0").lower() in ("1", "true", "yes")
 
 
 @asynccontextmanager
@@ -53,6 +53,8 @@ openapi_url = None if ENV == "production" else "/openapi.json"
 app = FastAPI(title=os.environ.get("APP_NAME", "Project API"), version=os.environ.get("APP_VERSION", "0.1.0"), lifespan=lifespan, docs_url=docs_url, redoc_url=redoc_url, openapi_url=openapi_url)
 
 # CORS — allows the React frontend to talk to this backend
+# Note: GitHub Actions agent trigger endpoints do NOT require CORS headers
+# because they are server-to-server calls via curl, not browser calls.
 frontend_origins = os.environ.get("FRONTEND_URL", "http://localhost:5173")
 if frontend_origins.strip() == "*":
     allow_origins = ["*"]
