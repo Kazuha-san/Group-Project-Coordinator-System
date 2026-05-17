@@ -22,6 +22,18 @@ export function useProjects(userId) {
     setLoading(true)
     setError(null)
 
+    if (userId === 'mock-dev-user-id') {
+      setProjects([{
+        id: 'demo-123',
+        name: 'Nexus Alpha',
+        description: 'AI-powered group coordination & project sync platform for high-performance student teams.',
+        created_at: '2026-05-01T08:00:00Z',
+        project_members: [{ role: 'leader', users: { id: 'mock-dev-user-id', name: 'Developer User' } }]
+      }])
+      setLoading(false)
+      return
+    }
+
     try {
       // Step 1: get all project_ids this user belongs to
       const { data: memberships, error: mErr } = await supabase

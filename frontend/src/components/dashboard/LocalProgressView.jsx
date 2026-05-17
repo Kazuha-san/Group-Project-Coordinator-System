@@ -59,7 +59,7 @@ export default function LocalProgressView({
       <header className="fixed top-0 left-0 w-full h-[64px] flex items-center justify-between px-6 z-10 glass-effect border-b border-surface-variant">
         <div className="flex items-center gap-3">
           <img
-            alt="ProjectSync Logo"
+            alt="Nexus Logo"
             className="w-8 h-8 rounded-lg object-cover"
             src="https://lh3.googleusercontent.com/aida/ADBb0ujbFg2pyWBSzqTbd3kyIMbw-Na50v2UmWyQmXNO90zR7Hbsgj5SNLg4iyaaagh2tecqFPJplfxuq5LoC4NsC7PetjF1mPtxli2bN2IET3Z1R557BvDvd09ehU4FXW7nJfpzN60Y3HFcKi_FMHJWxB1gx-_YiySWmhcaAxhG-Btz3Xz-b-LyTtP02C_Kn8jtQtjNyH1rzFcjCKRG_i7EOeSP60GeSorxfu4fONRtRTJOe60QmoTfrDl5iU2J"
           />

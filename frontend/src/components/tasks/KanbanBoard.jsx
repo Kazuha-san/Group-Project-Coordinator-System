@@ -136,7 +136,8 @@ export default function KanbanBoard({ projectId, currentUserId, embedMode = fals
 
   // Synchronize local tasks state
   useEffect(() => {
-    setLocalTasks(tasks)
+    console.log('KanbanBoard useEffect [tasks]: setting localTasks to:', tasks)
+    setLocalTasks(tasks || [])
   }, [tasks])
 
   // Fetch project members for filter bar and create modal
@@ -184,7 +185,9 @@ export default function KanbanBoard({ projectId, currentUserId, embedMode = fals
 
   // Client-side filtering
   const filteredTasks = useMemo(() => {
-    return localTasks.filter((task) => {
+    const list = Array.isArray(localTasks) ? localTasks : []
+    console.log('KanbanBoard filteredTasks useMemo: list is:', list)
+    return list.filter((task) => {
       if (filters.member !== 'all' && task.assigned_to !== filters.member) return false
       if (filters.status !== 'all' && task.status !== filters.status) return false
       if (!matchesDueFilter(task, filters.dueDate)) return false
@@ -194,8 +197,9 @@ export default function KanbanBoard({ projectId, currentUserId, embedMode = fals
 
   // Group filtered tasks by column
   const tasksByStatus = useMemo(() => {
+    const list = Array.isArray(filteredTasks) ? filteredTasks : []
     return COLUMNS.reduce((acc, col) => {
-      acc[col.id] = filteredTasks.filter((t) => t.status === col.id)
+      acc[col.id] = list.filter((t) => t.status === col.id)
       return acc
     }, {})
   }, [filteredTasks])
