@@ -3,31 +3,90 @@ main.py — FastAPI entry point
 Run with: uvicorn app.main:app --reload
 """
 
+import os
+from contextlib import asynccontextmanager
+
+from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-import os
-from dotenv import load_dotenv
+
+# Rate limiting (SlowAPI)
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from app.core.limiter import limiter
+
+from app.core.scheduler import poll_all_projects, scheduler
 
 load_dotenv()
 
-app = FastAPI(title="Project API", version="0.1.0")
+# Environment
+ENV = os.environ.get("ENV", "development").lower()
+SCHEDULER_ENABLED = os.environ.get("SCHEDULER_ENABLED", "0").lower() in ("1", "true", "yes")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Scheduler is optional for production; control via SCHEDULER_ENABLED env var
+    if SCHEDULER_ENABLED:
+        if not scheduler.running:
+            scheduler.add_job(poll_all_projects, "interval", minutes=15, id="github_poll_all_projects", replace_existing=True)
+            # Run bottleneck analysis every 6 hours across projects
+            from app.core.scheduler import poll_project_bottlenecks, poll_project_deadlines, poll_project_summaries
+            scheduler.add_job(poll_project_bottlenecks, "interval", hours=6, id="bottleneck_poll_all_projects", replace_existing=True)
+            # Run deadline checks once per day
+            scheduler.add_job(poll_project_deadlines, "interval", hours=24, id="deadline_poll_all_projects", replace_existing=True)
+            # Run daily summaries once per day
+            scheduler.add_job(poll_project_summaries, "interval", hours=24, id="summary_poll_all_projects", replace_existing=True)
+            scheduler.start()
+    try:
+        yield
+    finally:
+        if scheduler.running:
+            scheduler.shutdown(wait=False)
+
+
+# Configure docs visibility in production
+docs_url = None if ENV == "production" else "/docs"
+redoc_url = None if ENV == "production" else "/redoc"
+openapi_url = None if ENV == "production" else "/openapi.json"
+
+app = FastAPI(title=os.environ.get("APP_NAME", "Project API"), version=os.environ.get("APP_VERSION", "0.1.0"), lifespan=lifespan, docs_url=docs_url, redoc_url=redoc_url, openapi_url=openapi_url)
 
 # CORS — allows the React frontend to talk to this backend
+# Note: GitHub Actions agent trigger endpoints do NOT require CORS headers
+# because they are server-to-server calls via curl, not browser calls.
+frontend_origins = os.environ.get("FRONTEND_URL", "http://localhost:5173")
+if frontend_origins.strip() == "*":
+    allow_origins = ["*"]
+else:
+    allow_origins = [u.strip() for u in frontend_origins.split(",") if u.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[os.environ.get("FRONTEND_URL", "http://localhost:5173")],
+    allow_origins=allow_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# ── Routes (uncomment as your team builds each feature) ──────────────────────
-# from app.api.routes import tasks, projects, agents, conflicts, github
-# app.include_router(tasks.router,    prefix="/api/tasks",    tags=["Tasks"])
-# app.include_router(projects.router, prefix="/api/projects", tags=["Projects"])
-# app.include_router(agents.router,   prefix="/api/agents",   tags=["Agents"])
-# app.include_router(conflicts.router,prefix="/api/conflicts",tags=["Conflicts"])
-# app.include_router(github.router,   prefix="/api/github",   tags=["GitHub"])
+# Attach SlowAPI limiter and exception handler to the app
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+# Import route modules after limiter is available to avoid circular imports
+from app.api.routes import notifications
+from app.api.routes import conflicts, github, projects, tasks
+from app.api.routes import agents as agents_router
+from app.api.routes.users import router as user_router
+
+# Register routers after middleware so CORS is applied to all routes
+app.include_router(notifications.router, prefix="/api/notifications", tags=["Notifications"])
+app.include_router(conflicts.router, prefix="/api/conflicts", tags=["Conflicts"])
+app.include_router(tasks.router, prefix="/api/tasks", tags=["Tasks"])
+app.include_router(projects.router, prefix="/api/projects", tags=["Projects"])
+app.include_router(github.router, prefix="/api/github", tags=["GitHub"])
+app.include_router(user_router, prefix="/users", tags=["Users"])
+app.include_router(agents_router.router, prefix="/api/agents", tags=["Agents"])
 
 @app.get("/")
 def health_check():

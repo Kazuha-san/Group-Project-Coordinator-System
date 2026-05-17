@@ -1,0 +1,32 @@
+name: Agent Triggers
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'  # Every 6 hours
+    - cron: '0 8 * * *'    # Daily at 08:00 UTC
+  workflow_dispatch:
+
+jobs:
+  run-6-hourly:
+    if: github.event.schedule == '0 */6 * * *' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Bottleneck Agent
+        run: curl -s -X POST -H "X-Trigger-Secret: ${{ secrets.TRIGGER_SECRET }}" ${{ secrets.RENDER_URL }}/api/agents/trigger/bottleneck
+        continue-on-error: true
+      
+      - name: Trigger GitHub Poll Agent
+        run: curl -s -X POST -H "X-Trigger-Secret: ${{ secrets.TRIGGER_SECRET }}" ${{ secrets.RENDER_URL }}/api/agents/trigger/github-poll
+        continue-on-error: true
+
+  run-daily:
+    if: github.event.schedule == '0 8 * * *' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Summary Agent
+        run: curl -s -X POST -H "X-Trigger-Secret: ${{ secrets.TRIGGER_SECRET }}" ${{ secrets.RENDER_URL }}/api/agents/trigger/summary
+        continue-on-error: true
+        
+      - name: Trigger Deadline Agent
+        run: curl -s -X POST -H "X-Trigger-Secret: ${{ secrets.TRIGGER_SECRET }}" ${{ secrets.RENDER_URL }}/api/agents/trigger/deadline
+        continue-on-error: true

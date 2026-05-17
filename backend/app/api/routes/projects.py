@@ -1,0 +1,219 @@
+"""
+projects.py — FastAPI routes for project creation and team management.
+
+Routes:
+    POST   /api/projects/create
+    POST   /api/projects/{project_id}/members/add
+    PATCH  /api/projects/{project_id}/members/transfer-leader
+    DELETE /api/projects/{project_id}/members/{user_id}
+"""
+
+import uuid
+import httpx
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException, Query, Depends
+from app.core.auth import get_current_user
+from pydantic import BaseModel, Field
+
+from app.core.supabase import db
+
+router = APIRouter()
+
+
+# ── Pydantic schemas ──────────────────────────────────────────────────────────
+
+class CreateProjectRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    description: Optional[str] = Field(default="", max_length=1000)
+    github_repo_url: str = Field(min_length=1, max_length=300)
+    deadline: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")          # YYYY-MM-DD
+    leader_id: str         # UUID of the creating user
+
+
+class AddMemberRequest(BaseModel):
+    user_id: str
+
+
+class TransferLeaderRequest(BaseModel):
+    new_leader_id: str
+    current_leader_id: str
+
+
+# ── GitHub validation ─────────────────────────────────────────────────────────
+
+async def _validate_github_repo(repo_url: str) -> bool:
+    """Return True if the GitHub repo URL resolves to a real public/accessible repo."""
+    try:
+        parts = repo_url.rstrip("/").split("/")
+        if len(parts) < 2:
+            return False
+        owner, repo = parts[-2], parts[-1]
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                f"https://api.github.com/repos/{owner}/{repo}",
+                headers={"Accept": "application/vnd.github.v3+json"},
+            )
+        return resp.status_code == 200
+    except Exception:
+        return False
+
+
+# ── Routes ────────────────────────────────────────────────────────────────────
+
+@router.post("/create")
+async def create_project(body: CreateProjectRequest, current_user: dict = Depends(get_current_user)):
+    """Create a new project, validate the GitHub repo, and add the creator as leader."""
+
+    # 1. Validate GitHub repo URL
+    if not await _validate_github_repo(body.github_repo_url):
+        raise HTTPException(
+            status_code=400,
+            detail="GitHub repository not found or inaccessible. Please check the URL.",
+        )
+
+    project_id = str(uuid.uuid4())
+
+    # 2. Insert project
+    proj_result = db.table("projects").insert({
+        "id":             project_id,
+        "name":           body.name,
+        "description":    body.description,
+        "leader_id":      body.leader_id,
+        "github_repo_url": body.github_repo_url,
+        "deadline":       body.deadline,
+    }).execute()
+
+    if not proj_result.data:
+        raise HTTPException(status_code=500, detail="Failed to create project")
+
+    # 3. Add creator as leader in project_members
+    db.table("project_members").insert({
+        "project_id": project_id,
+        "user_id":    body.leader_id,
+        "role":       "leader",
+    }).execute()
+
+    return proj_result.data[0]
+
+
+@router.post("/{project_id}/members/add")
+async def add_member(project_id: str, body: AddMemberRequest):
+    """Add an existing user to a project as a member."""
+
+    # 1. Verify user exists
+    user_res = (
+        db.table("users")
+        .select("id, name")
+        .eq("id", body.user_id)
+        .maybe_single()
+        .execute()
+    )
+    if not user_res.data:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    # 2. Check not already a member
+    existing = (
+        db.table("project_members")
+        .select("user_id")
+        .eq("project_id", project_id)
+        .eq("user_id", body.user_id)
+        .maybe_single()
+        .execute()
+    )
+    if existing.data:
+        raise HTTPException(status_code=400, detail="User is already a member of this project")
+
+    # 3. Insert
+    db.table("project_members").insert({
+        "project_id": project_id,
+        "user_id":    body.user_id,
+        "role":       "member",
+    }).execute()
+
+    # 4. Return updated member list
+    members_res = (
+        db.table("project_members")
+        .select("role, joined_at, users(id, name, email, avatar_url, github_username)")
+        .eq("project_id", project_id)
+        .execute()
+    )
+    return members_res.data or []
+
+
+@router.patch("/{project_id}/members/transfer-leader")
+async def transfer_leader(project_id: str, body: TransferLeaderRequest):
+    """Transfer project leadership from one member to another."""
+
+    # 1. Verify current_leader_id is actually the leader
+    leader_check = (
+        db.table("project_members")
+        .select("role")
+        .eq("project_id", project_id)
+        .eq("user_id", body.current_leader_id)
+        .maybe_single()
+        .execute()
+    )
+    if not leader_check.data or leader_check.data.get("role") != "leader":
+        raise HTTPException(status_code=403, detail="Only the current leader can transfer leadership")
+
+    # 2. Demote old leader → member
+    db.table("project_members").update({"role": "member"}).eq(
+        "project_id", project_id
+    ).eq("user_id", body.current_leader_id).execute()
+
+    # 3. Promote new leader
+    db.table("project_members").update({"role": "leader"}).eq(
+        "project_id", project_id
+    ).eq("user_id", body.new_leader_id).execute()
+
+    # 4. Update projects table
+    db.table("projects").update({"leader_id": body.new_leader_id}).eq(
+        "id", project_id
+    ).execute()
+
+    return {"success": True, "new_leader_id": body.new_leader_id}
+
+
+@router.delete("/{project_id}/members/{user_id}")
+async def remove_member(
+    project_id: str,
+    user_id: str,
+    requester_id: str = Query(..., description="UUID of the user making this request"),
+):
+    """Remove a member from the project. Only the leader can do this."""
+
+    # 1. Verify requester is the leader
+    requester = (
+        db.table("project_members")
+        .select("role")
+        .eq("project_id", project_id)
+        .eq("user_id", requester_id)
+        .maybe_single()
+        .execute()
+    )
+    if not requester.data or requester.data.get("role") != "leader":
+        raise HTTPException(status_code=403, detail="Only the project leader can remove members")
+
+    # 2. Cannot remove yourself (the leader)
+    if user_id == requester_id:
+        raise HTTPException(status_code=400, detail="You cannot remove yourself as leader. Transfer leadership first.")
+
+    # 3. Cannot remove another leader (safety check)
+    target = (
+        db.table("project_members")
+        .select("role")
+        .eq("project_id", project_id)
+        .eq("user_id", user_id)
+        .maybe_single()
+        .execute()
+    )
+    if target.data and target.data.get("role") == "leader":
+        raise HTTPException(status_code=400, detail="Cannot remove the project leader")
+
+    # 4. Delete
+    db.table("project_members").delete().eq("project_id", project_id).eq(
+        "user_id", user_id
+    ).execute()
+
+    return {"success": True}
