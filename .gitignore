@@ -216,3 +216,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Repository-wide Python ignores (ensure nested/compiled files are ignored)
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+.pytest_cache/

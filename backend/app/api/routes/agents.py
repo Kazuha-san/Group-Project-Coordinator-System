@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse, JSONResponse
+from app.main import limiter
 
 from app.agents.bottleneck import run_bottleneck_agent
 from app.agents.step_generator import stream_steps_for_member, generate_steps_for_member
@@ -12,7 +13,8 @@ router = APIRouter()
 
 
 @router.get("/bottleneck/{project_id}")
-async def get_bottlenecks(project_id: str):
+@limiter.limit("5/minute")
+async def get_bottlenecks(request: Request, project_id: str):
     try:
         result = await run_bottleneck_agent(project_id)
         return JSONResponse(content={"bottlenecks": result})
@@ -21,7 +23,8 @@ async def get_bottlenecks(project_id: str):
 
 
 @router.get("/steps/{project_id}/{user_id}")
-async def stream_steps(project_id: str, user_id: str):
+@limiter.limit("5/minute")
+async def stream_steps(request: Request, project_id: str, user_id: str):
     async def streamer():
         try:
             async for chunk in stream_steps_for_member(project_id, user_id):
@@ -33,7 +36,8 @@ async def stream_steps(project_id: str, user_id: str):
 
 
 @router.get("/deadline/{project_id}")
-async def get_deadline(project_id: str):
+@limiter.limit("5/minute")
+async def get_deadline(request: Request, project_id: str):
     try:
         result = await run_deadline_agent(project_id)
         return JSONResponse(content=result)
@@ -42,7 +46,8 @@ async def get_deadline(project_id: str):
 
 
 @router.get("/summary/{project_id}")
-async def get_summary(project_id: str):
+@limiter.limit("5/minute")
+async def get_summary(request: Request, project_id: str):
     try:
         result = await run_summary_agent(project_id)
         return JSONResponse(content=result)

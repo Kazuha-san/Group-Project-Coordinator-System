@@ -10,7 +10,8 @@ from itertools import islice
 from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from app.main import limiter
 from github import Github
 from github.GithubException import GithubException
 
@@ -242,5 +243,6 @@ async def get_snapshot(project_id: str):
 
 
 @router.post("/poll/{project_id}")
-async def poll_snapshot(project_id: str):
+@limiter.limit("2/minute")
+async def poll_snapshot(request: Request, project_id: str):
     return refresh_project_snapshot(project_id, force=True)

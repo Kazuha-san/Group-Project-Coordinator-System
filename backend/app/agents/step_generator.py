@@ -60,7 +60,7 @@ async def stream_steps_for_member(project_id: str, user_id: str) -> AsyncGenerat
     # 3) Recent commits — try to read latest github_snapshot from ai_outputs
     commits = []
     snap_res = db.table("ai_outputs").select("content").eq("project_id", project_id).eq("type", "github_snapshot").order("created_at", desc=True).limit(1).execute()
-    snapshot = (snap_res.data or []) and (snap_res.data[0].get("content") or {})
+    snapshot = snap_res.data[0].get("content") or {} if snap_res.data else {}
     if snapshot:
         commits = [c for c in (snapshot.get("commits") or []) if (c.get("author") and (user.get("name") or '').lower() in (str(c.get("author", {}).get("login") or '') + ' ' + str(c.get("author", {}).get("name") or '')).lower())]
 

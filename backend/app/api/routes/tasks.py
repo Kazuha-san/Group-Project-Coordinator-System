@@ -38,7 +38,7 @@ class UpdateStatusRequest(BaseModel):
 # ── Routes ────────────────────────────────────────────────────────────────────
 
 @router.post("/create")
-async def create_task(body: CreateTaskRequest):
+async def create_task(body: CreateTaskRequest, current_user: dict = Depends(get_current_user)):
     """
     Insert a new task into Supabase (status='todo') and send a Gmail
     notification to the assigned user.

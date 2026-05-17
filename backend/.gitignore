@@ -18,3 +18,9 @@ build/
 # Misc
 .DS_Store
 *.log
+
+# Ensure compiled Python files and pytest cache are ignored
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+.pytest_cache/

@@ -9,10 +9,16 @@ from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.api.routes import notifications
-from app.api.routes import conflicts, github, projects, tasks
-from app.api.routes import agents as agents_router
-from app.api.routes.users import router as user_router
+
+# Rate limiting (SlowAPI)
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
+
+# Create limiter at module level so other modules can import it without
+# causing circular imports (routes are imported after limiter is defined).
+limiter = Limiter(key_func=get_remote_address)
+
 from app.core.scheduler import poll_all_projects, scheduler
 
 load_dotenv()
@@ -50,9 +56,6 @@ openapi_url = None if ENV == "production" else "/openapi.json"
 
 app = FastAPI(title=os.environ.get("APP_NAME", "Project API"), version=os.environ.get("APP_VERSION", "0.1.0"), lifespan=lifespan, docs_url=docs_url, redoc_url=redoc_url, openapi_url=openapi_url)
 
-
-app.include_router(notifications.router, prefix="/api/notifications", tags=["Notifications"])
-
 # CORS — allows the React frontend to talk to this backend
 frontend_origins = os.environ.get("FRONTEND_URL", "http://localhost:5173")
 if frontend_origins.strip() == "*":
@@ -68,6 +71,18 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Attach SlowAPI limiter and exception handler to the app
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+# Import route modules after limiter is available to avoid circular imports
+from app.api.routes import notifications
+from app.api.routes import conflicts, github, projects, tasks
+from app.api.routes import agents as agents_router
+from app.api.routes.users import router as user_router
+
+# Register routers after middleware so CORS is applied to all routes
+app.include_router(notifications.router, prefix="/api/notifications", tags=["Notifications"])
 app.include_router(conflicts.router, prefix="/api/conflicts", tags=["Conflicts"])
 app.include_router(tasks.router, prefix="/api/tasks", tags=["Tasks"])
 app.include_router(projects.router, prefix="/api/projects", tags=["Projects"])

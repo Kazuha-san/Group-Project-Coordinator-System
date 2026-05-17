@@ -68,31 +68,20 @@ async def _send_gmail_notification(
     due_date: str,
     project_name: str,
 ) -> None:
+    subject = f"[{project_name}] New Task Assigned: {title}"
+    body = (
+        f"Hi {name},\n\n"
+        f"You have been assigned a new task:\n\n"
+        f"Task:        {title}\n"
+        f"Description: {description or 'N/A'}\n"
+        f"Due Date:    {due_date}\n\n"
+        f"Log in to the dashboard to view and update your task.\n\n"
+        f"— Project Team"
+    )
+
+    # Delegate actual send to the shared helper to avoid duplicating token
+    # exchange and HTTP send logic.
     try:
-        access_token = await _get_gmail_access_token()
-        subject = f"[{project_name}] New Task Assigned: {title}"
-        body = (
-            f"Hi {name},\n\n"
-            f"You have been assigned a new task:\n\n"
-            f"Task:        {title}\n"
-            f"Description: {description or 'N/A'}\n"
-            f"Due Date:    {due_date}\n\n"
-            f"Log in to the dashboard to view and update your task.\n\n"
-            f"— Project Team"
-        )
-        raw = _build_raw_message(to_email, subject, body)
-
-        async with httpx.AsyncClient() as client:
-            response = await client.post(
-                "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
-                headers={"Authorization": f"Bearer {access_token}"},
-                json={"raw": raw},
-            )
-
-        if response.status_code not in (200, 201):
-            logger.warning("Gmail send failed: status=%s", response.status_code)
-        else:
-            logger.info("Gmail: task notification queued")
-
+        await _send_email(to_email, subject, body)
     except Exception as exc:
         logger.warning("Gmail notification skipped: %s", exc)

@@ -12,7 +12,8 @@ import uuid
 import httpx
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Depends
+from app.core.auth import get_current_user
 from pydantic import BaseModel, Field
 
 from app.core.supabase import db
@@ -61,7 +62,7 @@ async def _validate_github_repo(repo_url: str) -> bool:
 # ── Routes ────────────────────────────────────────────────────────────────────
 
 @router.post("/create")
-async def create_project(body: CreateProjectRequest):
+async def create_project(body: CreateProjectRequest, current_user: dict = Depends(get_current_user)):
     """Create a new project, validate the GitHub repo, and add the creator as leader."""
 
     # 1. Validate GitHub repo URL
