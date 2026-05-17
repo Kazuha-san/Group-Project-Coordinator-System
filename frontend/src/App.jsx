@@ -32,6 +32,18 @@ function AuthenticatedApp({ currentUserId, onSwitchToDesign }) {
             >
               Go to Design Showcase
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                const url = new URL(window.location.href)
+                url.searchParams.set('project_id', 'demo-project-id')
+                window.location.href = url.toString()
+              }}
+              className="w-full mt-3 bg-gradient-to-r from-secondary to-secondary-dim text-on-secondary font-label-md text-label-md py-3 px-6 rounded-lg hover:scale-[1.02] active:scale-[0.98] transition-transform shadow-md border border-secondary/15 flex items-center justify-center gap-1.5"
+            >
+              <span className="material-symbols-outlined text-[18px]">bolt</span>
+              Enter Full Screen Demo (Mock Data)
+            </button>
           </div>
         </div>
       </div>
