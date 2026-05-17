@@ -135,7 +135,7 @@ export default function DashboardPage() {
           <div className="space-y-12">
             {ledProjects.length > 0 && (
               <div>
-                <h2 className="text-xl font-bold text-on-surface mb-4">Your projects</h2>
+                <h2 className="text-xl font-bold text-on-surface mb-4">Your Projects</h2>
                 <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
                   {ledProjects.map((project) => (
                     <ProjectCard
@@ -151,7 +151,7 @@ export default function DashboardPage() {
             
             {assignedProjects.length > 0 && (
               <div>
-                <h2 className="text-xl font-bold text-on-surface mb-4">Projects assigned to you</h2>
+                <h2 className="text-xl font-bold text-on-surface mb-4">Assigned Projects</h2>
                 <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
                   {assignedProjects.map((project) => (
                     <ProjectCard
