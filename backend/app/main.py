@@ -17,19 +17,25 @@ from app.core.scheduler import poll_all_projects, scheduler
 
 load_dotenv()
 
+# Environment
+ENV = os.environ.get("ENV", "development").lower()
+SCHEDULER_ENABLED = os.environ.get("SCHEDULER_ENABLED", "1").lower() in ("1", "true", "yes")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if not scheduler.running:
-        scheduler.add_job(poll_all_projects, "interval", minutes=15, id="github_poll_all_projects", replace_existing=True)
-        # Run bottleneck analysis every 6 hours across projects
-        from app.core.scheduler import poll_project_bottlenecks, poll_project_deadlines, poll_project_summaries
-        scheduler.add_job(poll_project_bottlenecks, "interval", hours=6, id="bottleneck_poll_all_projects", replace_existing=True)
-        # Run deadline checks once per day
-        scheduler.add_job(poll_project_deadlines, "interval", hours=24, id="deadline_poll_all_projects", replace_existing=True)
-        # Run daily summaries once per day
-        scheduler.add_job(poll_project_summaries, "interval", hours=24, id="summary_poll_all_projects", replace_existing=True)
-        scheduler.start()
+    # Scheduler is optional for production; control via SCHEDULER_ENABLED env var
+    if SCHEDULER_ENABLED:
+        if not scheduler.running:
+            scheduler.add_job(poll_all_projects, "interval", minutes=15, id="github_poll_all_projects", replace_existing=True)
+            # Run bottleneck analysis every 6 hours across projects
+            from app.core.scheduler import poll_project_bottlenecks, poll_project_deadlines, poll_project_summaries
+            scheduler.add_job(poll_project_bottlenecks, "interval", hours=6, id="bottleneck_poll_all_projects", replace_existing=True)
+            # Run deadline checks once per day
+            scheduler.add_job(poll_project_deadlines, "interval", hours=24, id="deadline_poll_all_projects", replace_existing=True)
+            # Run daily summaries once per day
+            scheduler.add_job(poll_project_summaries, "interval", hours=24, id="summary_poll_all_projects", replace_existing=True)
+            scheduler.start()
     try:
         yield
     finally:
@@ -37,15 +43,26 @@ async def lifespan(app: FastAPI):
             scheduler.shutdown(wait=False)
 
 
-app = FastAPI(title="Project API", version="0.1.0", lifespan=lifespan)
+# Configure docs visibility in production
+docs_url = None if ENV == "production" else "/docs"
+redoc_url = None if ENV == "production" else "/redoc"
+openapi_url = None if ENV == "production" else "/openapi.json"
+
+app = FastAPI(title=os.environ.get("APP_NAME", "Project API"), version=os.environ.get("APP_VERSION", "0.1.0"), lifespan=lifespan, docs_url=docs_url, redoc_url=redoc_url, openapi_url=openapi_url)
 
 
 app.include_router(notifications.router, prefix="/api/notifications", tags=["Notifications"])
 
 # CORS — allows the React frontend to talk to this backend
+frontend_origins = os.environ.get("FRONTEND_URL", "http://localhost:5173")
+if frontend_origins.strip() == "*":
+    allow_origins = ["*"]
+else:
+    allow_origins = [u.strip() for u in frontend_origins.split(",") if u.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[os.environ.get("FRONTEND_URL", "http://localhost:5173")],
+    allow_origins=allow_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

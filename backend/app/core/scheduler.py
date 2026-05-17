@@ -51,15 +51,16 @@ async def poll_project_deadlines() -> None:
         except Exception:
             continue
 
-    async def poll_project_summaries() -> None:
-        """Run the summary agent for every project (scheduled job)."""
-        from app.agents.summary import run_summary_agent
 
-        result = db.table("projects").select("id").execute()
-        projects = result.data or []
+async def poll_project_summaries() -> None:
+    """Run the summary agent for every project (scheduled job)."""
+    from app.agents.summary import run_summary_agent
 
-        for project in projects:
-            try:
-                await run_summary_agent(project["id"])
-            except Exception:
-                continue
+    result = db.table("projects").select("id").execute()
+    projects = result.data or []
+
+    for project in projects:
+        try:
+            await run_summary_agent(project["id"])
+        except Exception:
+            continue

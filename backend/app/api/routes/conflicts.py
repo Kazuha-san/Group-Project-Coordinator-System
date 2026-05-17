@@ -105,11 +105,14 @@ def _get_tasks(task_ids: list[str]) -> dict[str, dict]:
 
 
 def _get_latest_ai_outputs(project_id: str) -> dict[str, dict]:
+    # Fetch both legacy `conflict_suggestion` rows and summary-style AI outputs
+    # (some deployments restrict allowed `type` values in the DB). This
+    # ensures we can find AI outputs created under either type.
     result = (
         db.table("ai_outputs")
-        .select("id, content, created_at")
+        .select("id, content, created_at, type")
         .eq("project_id", project_id)
-        .eq("type", "conflict_suggestion")
+        .in_("type", ["conflict_suggestion", "summary"]) 
         .order("created_at", desc=True)
         .execute()
     )
@@ -302,13 +305,18 @@ async def raise_conflict(body: RaiseConflictRequest):
         "generated_at": _utc_now_iso(),
     }
 
+    # Some Supabase/Postgres schemas limit the allowed `type` values via a
+    # check constraint. To be compatible, store conflict suggestions using
+    # the more general `summary` type while keeping the payload keyed by
+    # `conflict_id` so callers can find it. This avoids DB constraint errors
+    # on deployments that don't include `conflict_suggestion` in the enum.
     ai_insert = (
         db.table("ai_outputs")
         .insert(
             {
                 "id": str(uuid.uuid4()),
                 "project_id": body.project_id,
-                "type": "conflict_suggestion",
+                "type": "summary",
                 "content": ai_output_payload,
             }
         )
@@ -366,9 +374,9 @@ async def get_conflict_detail(conflict_id: str, user_id: Optional[str] = Query(d
 
     ai_result = (
         db.table("ai_outputs")
-        .select("id, content, created_at")
+        .select("id, content, created_at, type")
         .eq("project_id", conflict.get("project_id"))
-        .eq("type", "conflict_suggestion")
+        .in_("type", ["conflict_suggestion", "summary"])
         .execute()
     )
     ai_suggestion = None
