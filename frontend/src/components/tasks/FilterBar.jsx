@@ -12,14 +12,14 @@ export default function FilterBar({ members, filters, onFilterChange, onClear })
     filters.member !== 'all' || filters.status !== 'all' || filters.dueDate !== 'all'
 
   const selectClass =
-    'bg-slate-800 border border-slate-700/60 text-slate-300 text-xs rounded-lg px-3 py-2 ' +
-    'focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500/50 ' +
-    'hover:border-slate-600 transition-colors duration-150 cursor-pointer'
+    'bg-surface-container-low border border-surface-container text-on-surface text-xs font-semibold rounded-lg px-3 py-2 ' +
+    'focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary ' +
+    'hover:border-outline transition-colors duration-150 cursor-pointer shadow-sm'
 
   return (
     <div className="flex flex-wrap items-center gap-3">
       {/* Filter label */}
-      <span className="text-xs font-medium text-slate-500 uppercase tracking-wider hidden sm:block">
+      <span className="text-xs font-bold text-outline uppercase tracking-wider hidden sm:block">
         Filter
       </span>
 
@@ -70,7 +70,7 @@ export default function FilterBar({ members, filters, onFilterChange, onClear })
           type="button"
           id="clear-filters-btn"
           onClick={onClear}
-          className="text-xs text-indigo-400 hover:text-indigo-300 border border-indigo-500/30 hover:border-indigo-400/50 bg-indigo-500/5 hover:bg-indigo-500/10 rounded-lg px-3 py-2 transition-all duration-150 font-medium"
+          className="text-xs text-primary hover:text-primary-fixed-dim border border-primary/20 hover:border-primary/40 bg-primary/5 hover:bg-primary/10 rounded-lg px-3 py-2 transition-all duration-150 font-bold shadow-sm"
         >
           ✕ Clear Filters
         </button>
@@ -78,7 +78,7 @@ export default function FilterBar({ members, filters, onFilterChange, onClear })
 
       {/* Active filter indicator */}
       {hasActiveFilter && (
-        <span className="text-xs text-slate-500">
+        <span className="text-xs text-outline font-medium">
           Showing filtered results
         </span>
       )}
