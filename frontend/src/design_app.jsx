@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import backendApi from './lib/api.js'
 import { uiTemplates } from './lib/uiTemplates.js'
 import './design_index.css'
@@ -27,15 +27,41 @@ function Panel({ title, description, children }) {
   )
 }
 
-export default function DesignApp() {
+export default function DesignApp({ currentUserId = '', sessionToken = '', onLogout, onSwitchToLive }) {
   const [activeTab, setActiveTab] = useState('projects')
-  const [selectedTemplateId, setSelectedTemplateId] = useState(uiTemplates[0]?.id || '')
-  const [token, setToken] = useState(localStorage.getItem('api_bearer_token') || '')
+
+  // URL Routable templates
+  const initialTemplate = useMemo(() => {
+    const params = new URLSearchParams(window.location.search)
+    return params.get('template') || uiTemplates[0]?.id || ''
+  }, [])
+
+  const [selectedTemplateId, setSelectedTemplateId] = useState(initialTemplate)
+  const [token, setToken] = useState(sessionToken || localStorage.getItem('api_bearer_token') || '')
   const [projectId, setProjectId] = useState('')
-  const [userId, setUserId] = useState('')
+  const [userId, setUserId] = useState(currentUserId || '')
   const [taskId, setTaskId] = useState('')
   const [conflictId, setConflictId] = useState('')
   const [requesterId, setRequesterId] = useState('')
+
+  useEffect(() => {
+    if (sessionToken) {
+      setToken(sessionToken)
+    }
+  }, [sessionToken])
+
+  useEffect(() => {
+    if (currentUserId) {
+      setUserId(currentUserId)
+    }
+  }, [currentUserId])
+
+  const handleTemplateChange = (id) => {
+    setSelectedTemplateId(id)
+    const url = new URL(window.location.href)
+    url.searchParams.set('template', id)
+    window.history.replaceState({}, '', url.toString())
+  }
   const [responseText, setResponseText] = useState('Run any feature action to view the backend response.')
   const [loadingAction, setLoadingAction] = useState('')
 
@@ -133,8 +159,51 @@ export default function DesignApp() {
         <h1>Feature-Bound Frontend</h1>
         <p className="subtle">Design source stays in ui_design templates while actions run real backend logic.</p>
 
+        <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
+          {onSwitchToLive && (
+            <button
+              type="button"
+              onClick={onSwitchToLive}
+              style={{
+                background: 'linear-gradient(90deg, #10b981, #059669)',
+                color: '#fff',
+                fontSize: '12px',
+                fontWeight: '600',
+                padding: '8px 12px',
+                borderRadius: '8px',
+                border: 'none',
+                cursor: 'pointer',
+                flex: 1,
+                marginTop: 0
+              }}
+            >
+              📊 Live Monitor
+            </button>
+          )}
+          {onLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              style={{
+                background: 'linear-gradient(90deg, #ef4444, #dc2626)',
+                color: '#fff',
+                fontSize: '12px',
+                fontWeight: '600',
+                padding: '8px 12px',
+                borderRadius: '8px',
+                border: 'none',
+                cursor: 'pointer',
+                flex: 1,
+                marginTop: 0
+              }}
+            >
+              🚪 Sign Out
+            </button>
+          )}
+        </div>
+
         <label className="field-label" htmlFor="templateSelect">Design template preview</label>
-        <select id="templateSelect" value={selectedTemplateId} onChange={(event) => setSelectedTemplateId(event.target.value)}>
+        <select id="templateSelect" value={selectedTemplateId} onChange={(event) => handleTemplateChange(event.target.value)}>
           {uiTemplates.map((item) => (
             <option key={item.id} value={item.id}>
               {item.title}

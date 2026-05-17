@@ -3,12 +3,13 @@ import { useProgress } from './hooks/useProgress.js'
 import GlobalProgressView from './components/dashboard/GlobalProgressView.jsx'
 import LocalProgressView from './components/dashboard/LocalProgressView.jsx'
 import { supabase } from './lib/supabase.js'
+import DesignApp from './design_app.jsx'
 
 /**
  * App.jsx — Top-level auth gate and progress dashboard wrapper.
  * Pass ?project_id=<uuid> in the URL during development.
  */
-function AuthenticatedApp({ currentUserId }) {
+function AuthenticatedApp({ currentUserId, onSwitchToDesign }) {
   const params = new URLSearchParams(window.location.search)
   const projectId = params.get('project_id') || ''
   const initialConflictId = params.get('conflict_id') || ''
@@ -23,6 +24,15 @@ function AuthenticatedApp({ currentUserId }) {
           <p className="text-sm text-slate-500">
             Append <span className="bg-slate-800 px-1 rounded text-slate-300">?project_id=YOUR_UUID</span> to the URL to load a project.
           </p>
+          <div style={{ marginTop: 20 }}>
+            <button
+              type="button"
+              onClick={onSwitchToDesign}
+              className="rounded-full border border-cyan-500 bg-cyan-950/40 px-4 py-2 text-sm font-medium text-cyan-300 shadow-lg transition-colors hover:bg-cyan-900"
+            >
+              Go to Design Showcase
+            </button>
+          </div>
         </div>
       </div>
     )
@@ -56,7 +66,14 @@ function AuthenticatedApp({ currentUserId }) {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
-      <div className="fixed right-4 top-4 z-20">
+      <div className="fixed right-4 top-4 z-20 flex gap-2">
+        <button
+          type="button"
+          onClick={onSwitchToDesign}
+          className="rounded-full border border-cyan-500 bg-cyan-950/40 px-4 py-2 text-sm font-medium text-cyan-300 shadow-lg transition-colors hover:bg-cyan-900"
+        >
+          Design Showcase
+        </button>
         <button
           type="button"
           onClick={handleLogout}
@@ -143,24 +160,27 @@ function LoginScreen({ onGoogleLogin, onGithubLogin, authError }) {
 }
 
 export default function App() {
-  const [authState, setAuthState] = useState({ status: 'loading', userId: '', error: '' })
+  const [authState, setAuthState] = useState({ status: 'loading', userId: '', token: '', error: '' })
+  const [viewMode, setViewMode] = useState('design') // default to the full UI designs dashboard
 
   useEffect(() => {
     let isMounted = true
 
     const syncUser = async () => {
+      const { data: { session } } = await supabase.auth.getSession()
       const { data, error } = await supabase.auth.getUser()
 
       if (!isMounted) return
 
       if (error) {
-        setAuthState({ status: 'unauthenticated', userId: '', error: error.message || 'Failed to load session' })
+        setAuthState({ status: 'unauthenticated', userId: '', token: '', error: error.message || 'Failed to load session' })
         return
       }
 
       setAuthState({
         status: data.user ? 'authenticated' : 'unauthenticated',
         userId: data.user?.id || '',
+        token: session?.access_token || '',
         error: '',
       })
     }
@@ -175,6 +195,7 @@ export default function App() {
       setAuthState({
         status: session?.user ? 'authenticated' : 'unauthenticated',
         userId: session?.user?.id || '',
+        token: session?.access_token || '',
         error: '',
       })
     })
@@ -202,6 +223,10 @@ export default function App() {
     }
   }
 
+  const handleLogout = async () => {
+    await supabase.auth.signOut()
+  }
+
   if (authState.status === 'loading') {
     return (
       <div className="min-h-screen bg-slate-950 flex items-center justify-center px-4">
@@ -223,5 +248,21 @@ export default function App() {
     )
   }
 
-  return <AuthenticatedApp currentUserId={authState.userId} />
+  if (viewMode === 'design') {
+    return (
+      <DesignApp
+        currentUserId={authState.userId}
+        sessionToken={authState.token}
+        onLogout={handleLogout}
+        onSwitchToLive={() => setViewMode('live')}
+      />
+    )
+  }
+
+  return (
+    <AuthenticatedApp
+      currentUserId={authState.userId}
+      onSwitchToDesign={() => setViewMode('design')}
+    />
+  )
 }
