@@ -1,14 +1,13 @@
 import { useState, useEffect, useCallback } from 'react'
-import { supabase } from '../lib/supabase.js'
+import { useAuth } from '../contexts/AuthContext.jsx'
+
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 
 /**
- * useProject — fetches a single project with all its members.
- *
- * @param {string} projectId    — UUID of the project
- * @param {string} currentUserId — UUID of the logged-in user
- * @returns {{ project, members, isLeader, loading, error, refetch }}
+ * useProject — fetches a single project with all its members via secure backend.
  */
 export function useProject(projectId, currentUserId) {
+  const { session } = useAuth()
   const [project, setProject] = useState(null)
   const [members, setMembers] = useState([])
   const [isLeader, setIsLeader] = useState(false)
@@ -22,15 +21,17 @@ export function useProject(projectId, currentUserId) {
     setError(null)
 
     try {
-      const { data, error: sbError } = await supabase
-        .from('projects')
-        .select(
-          '*, project_members(role, joined_at, users(id, name, email, avatar_url, github_username))'
-        )
-        .eq('id', projectId)
-        .single()
+      const res = await fetch(`${API_URL}/api/projects/${projectId}`, {
+        headers: {
+          'Authorization': `Bearer ${session?.access_token}`,
+        },
+      })
 
-      if (sbError) throw sbError
+      if (!res.ok) {
+        throw new Error('Failed to load project')
+      }
+
+      const data = await res.json()
 
       // Flatten project_members into a clean member list
       const memberList = (data.project_members || []).map((pm) => ({
@@ -47,7 +48,7 @@ export function useProject(projectId, currentUserId) {
     } finally {
       setLoading(false)
     }
-  }, [projectId, currentUserId])
+  }, [projectId, currentUserId, session])
 
   useEffect(() => {
     fetchProject()

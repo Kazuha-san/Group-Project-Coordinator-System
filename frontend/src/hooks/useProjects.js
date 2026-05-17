@@ -1,13 +1,13 @@
 import { useState, useEffect, useCallback } from 'react'
-import { supabase } from '../lib/supabase.js'
+import { useAuth } from '../contexts/AuthContext.jsx'
+
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 
 /**
- * useProjects — fetches all projects the current user belongs to.
- *
- * @param {string} userId  — UUID of the current user
- * @returns {{ projects, loading, error, refetch }}
+ * useProjects — fetches all projects the current user belongs to via secure backend.
  */
-export function useProjects(userId) {
+export function useProjects() {
+  const { userId, session } = useAuth()
   const [projects, setProjects] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -23,39 +23,24 @@ export function useProjects(userId) {
     setError(null)
 
     try {
-      // Step 1: get all project_ids this user belongs to
-      const { data: memberships, error: mErr } = await supabase
-        .from('project_members')
-        .select('project_id, role')
-        .eq('user_id', userId)
+      const res = await fetch(`${API_URL}/api/projects`, {
+        headers: {
+          'Authorization': `Bearer ${session?.access_token}`,
+        },
+      })
 
-      if (mErr) throw mErr
-
-      if (!memberships?.length) {
-        setProjects([])
-        setLoading(false)
-        return
+      if (!res.ok) {
+        throw new Error('Failed to load projects')
       }
 
-      const projectIds = memberships.map((m) => m.project_id)
-
-      // Step 2: fetch full project data with members
-      const { data, error: pErr } = await supabase
-        .from('projects')
-        .select(
-          '*, project_members(role, users(id, name, avatar_url))'
-        )
-        .in('id', projectIds)
-        .order('created_at', { ascending: false })
-
-      if (pErr) throw pErr
+      const data = await res.json()
       setProjects(data || [])
     } catch (err) {
       setError(err.message || 'Failed to load projects')
     } finally {
       setLoading(false)
     }
-  }, [userId])
+  }, [userId, session])
 
   useEffect(() => {
     fetchProjects()
