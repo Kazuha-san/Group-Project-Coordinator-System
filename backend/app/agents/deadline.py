@@ -84,16 +84,23 @@ async def generate_milestones(project_id: str) -> list[dict]:
     logger.info("DEADLINE AGENT — Generating Milestones for project %s", project_id)
 
     # 1) Fetch project
-    project_res = db.table("projects").select("id, name, deadline, total_tasks, done_tasks, member_count, created_at").eq("id", project_id).maybe_single().execute()
+    project_res = db.table("projects").select("id, name, deadline, created_at").eq("id", project_id).maybe_single().execute()
     project_row = project_res.data or {}
+
+    # Compute task counts from the tasks table
+    tasks_res = db.table("tasks").select("id, status").eq("project_id", project_id).execute()
+    tasks_data = tasks_res.data or []
+
+    # Compute member count from project_members table
+    members_count_res = db.table("project_members").select("user_id").eq("project_id", project_id).execute()
 
     project_stats = {
         "id": project_row.get("id", project_id),
         "name": project_row.get("name", "Unknown"),
         "deadline": project_row.get("deadline"),
-        "total_tasks": project_row.get("total_tasks") or 0,
-        "done_tasks": project_row.get("done_tasks") or 0,
-        "member_count": project_row.get("member_count") or 0,
+        "total_tasks": len(tasks_data),
+        "done_tasks": sum(1 for t in tasks_data if t.get("status") in ("done", "completed")),
+        "member_count": len(members_count_res.data or []),
         "created_at": project_row.get("created_at"),
     }
 
@@ -188,14 +195,18 @@ async def check_daily_progress(project_id: str, milestones: list[dict]) -> dict:
 
     today = date.today().isoformat()
     # Fetch project stats
-    project_res = db.table("projects").select("id, name, deadline, total_tasks, done_tasks, created_at").eq("id", project_id).maybe_single().execute()
+    project_res = db.table("projects").select("id, name, deadline, created_at").eq("id", project_id).maybe_single().execute()
     project_row = project_res.data or {}
+
+    tasks_res = db.table("tasks").select("id, status").eq("project_id", project_id).execute()
+    tasks_data = tasks_res.data or []
+
     project_stats = {
         "id": project_row.get("id", project_id),
         "name": project_row.get("name", "Unknown"),
         "deadline": project_row.get("deadline"),
-        "total_tasks": project_row.get("total_tasks") or 0,
-        "done_tasks": project_row.get("done_tasks") or 0,
+        "total_tasks": len(tasks_data),
+        "done_tasks": sum(1 for t in tasks_data if t.get("status") in ("done", "completed")),
         "created_at": project_row.get("created_at"),
     }
 

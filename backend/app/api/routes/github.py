@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException, Request
-from app.main import limiter
+from app.core.limiter import limiter
 from github import Github
 from github.GithubException import GithubException
 

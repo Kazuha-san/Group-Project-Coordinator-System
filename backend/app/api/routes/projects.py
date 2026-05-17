@@ -26,7 +26,7 @@ router = APIRouter()
 class CreateProjectRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     description: Optional[str] = Field(default="", max_length=1000)
-    github_repo_url: Optional[str] = Field(default="", max_length=300)
+    github_repo_url: str = Field(min_length=1, max_length=300)
     deadline: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")          # YYYY-MM-DD
     leader_id: str         # UUID of the creating user
 

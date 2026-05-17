@@ -11,13 +11,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 # Rate limiting (SlowAPI)
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-
-# Create limiter at module level so other modules can import it without
-# causing circular imports (routes are imported after limiter is defined).
-limiter = Limiter(key_func=get_remote_address)
+from app.core.limiter import limiter
 
 from app.core.scheduler import poll_all_projects, scheduler
 

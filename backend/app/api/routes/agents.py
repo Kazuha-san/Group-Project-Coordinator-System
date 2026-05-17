@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse, JSONResponse
-from app.main import limiter
+from app.core.limiter import limiter
 
 from app.agents.bottleneck import run_bottleneck_agent
 from app.agents.step_generator import stream_steps_for_member, generate_steps_for_member
