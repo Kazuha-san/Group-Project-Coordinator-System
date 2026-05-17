@@ -37,6 +37,20 @@ class UpdateStatusRequest(BaseModel):
 
 # ── Routes ────────────────────────────────────────────────────────────────────
 
+@router.get("/project/{project_id}")
+async def get_project_tasks(project_id: str, current_user: dict = Depends(get_current_user)):
+    """Fetch all tasks for a given project."""
+    tasks_res = (
+        db.table("tasks")
+        .select("*, users(id, name, avatar_url)")
+        .eq("project_id", project_id)
+        .order("created_at", desc=False)
+        .execute()
+    )
+    
+    return tasks_res.data or []
+
+
 @router.post("/create")
 async def create_task(body: CreateTaskRequest, current_user: dict = Depends(get_current_user)):
     """

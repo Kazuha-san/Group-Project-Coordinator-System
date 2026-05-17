@@ -1,13 +1,17 @@
 import { useState, useEffect, useCallback } from 'react'
+import { useAuth } from '../contexts/AuthContext.jsx'
 import { supabase } from '../lib/supabase.js'
 
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+
 /**
- * useTasks — fetches tasks for a project and subscribes to realtime changes.
+ * useTasks — fetches tasks for a project via secure backend and subscribes to realtime changes.
  *
  * @param {string} projectId  — Supabase UUID of the project
  * @returns {{ tasks, loading, error, refetch }}
  */
 export function useTasks(projectId) {
+  const { session } = useAuth()
   const [tasks, setTasks] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -23,20 +27,24 @@ export function useTasks(projectId) {
     setError(null)
 
     try {
-      const { data, error: sbError } = await supabase
-        .from('tasks')
-        .select('*, users(id, name, avatar_url)')
-        .eq('project_id', projectId)
-        .order('created_at', { ascending: true })
+      const res = await fetch(`${API_URL}/api/tasks/project/${projectId}`, {
+        headers: {
+          'Authorization': `Bearer ${session?.access_token}`,
+        },
+      })
 
-      if (sbError) throw sbError
+      if (!res.ok) {
+        throw new Error('Failed to load tasks')
+      }
+
+      const data = await res.json()
       setTasks(data || [])
     } catch (err) {
       setError(err.message || 'Failed to load tasks')
     } finally {
       setLoading(false)
     }
-  }, [projectId])
+  }, [projectId, session])
 
   useEffect(() => {
     if (!projectId) return
