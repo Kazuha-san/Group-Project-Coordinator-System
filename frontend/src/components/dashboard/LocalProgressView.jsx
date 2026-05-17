@@ -1,7 +1,9 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { ResponsiveContainer, RadialBarChart, RadialBar, PolarAngleAxis, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Cell } from 'recharts'
 import GithubPanel from './GithubPanel.jsx'
 import ConflictWorkspace from '../conflicts/ConflictWorkspace.jsx'
+import KanbanBoard from '../tasks/KanbanBoard.jsx'
+import TeamPanel from '../team/TeamPanel.jsx'
 
 function ProgressRing({ value, label, color = '#4648d4' }) {
   return (
@@ -36,6 +38,8 @@ export default function LocalProgressView({
   heatmap,
   onRefresh,
 }) {
+  const [activeTab, setActiveTab] = useState('overview')
+  
   const currentMember = memberStats.find((entry) => entry.user.id === currentUserId) || memberStats[0] || null
   const teamScores = memberStats.map((entry) => ({
     name: entry.user.name,
@@ -66,9 +70,57 @@ export default function LocalProgressView({
             </span>
           </div>
         </div>
+
+        {/* Dynamic Navigation Tabs inside the Header */}
+        <nav className="flex items-center gap-1.5 bg-surface-container-low p-1 rounded-full border border-surface-container/60">
+          <button
+            type="button"
+            onClick={() => setActiveTab('overview')}
+            className={`rounded-full px-4 py-1.5 text-xs font-semibold tracking-wide transition-all ${
+              activeTab === 'overview'
+                ? 'bg-primary text-on-primary shadow-sm scale-105'
+                : 'text-outline hover:text-on-surface'
+            }`}
+          >
+            📊 Overview
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('tasks')}
+            className={`rounded-full px-4 py-1.5 text-xs font-semibold tracking-wide transition-all ${
+              activeTab === 'tasks'
+                ? 'bg-primary text-on-primary shadow-sm scale-105'
+                : 'text-outline hover:text-on-surface'
+            }`}
+          >
+            📋 Tasks (Kanban)
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('team')}
+            className={`rounded-full px-4 py-1.5 text-xs font-semibold tracking-wide transition-all ${
+              activeTab === 'team'
+                ? 'bg-primary text-on-primary shadow-sm scale-105'
+                : 'text-outline hover:text-on-surface'
+            }`}
+          >
+            👥 Team
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('conflicts')}
+            className={`rounded-full px-4 py-1.5 text-xs font-semibold tracking-wide transition-all ${
+              activeTab === 'conflicts'
+                ? 'bg-primary text-on-primary shadow-sm scale-105'
+                : 'text-outline hover:text-on-surface'
+            }`}
+          >
+            ⚔️ Conflicts
+          </button>
+        </nav>
         
         <div className="flex items-center gap-4 mr-36">
-          <span className="font-headline-md text-sm text-on-surface truncate max-w-[200px]">
+          <span className="font-headline-md text-sm text-on-surface truncate max-w-[140px] hidden sm:inline">
             {project?.name || 'Project Dashboard'}
           </span>
           <button
@@ -82,122 +134,154 @@ export default function LocalProgressView({
       </header>
 
       <main className="mx-auto max-w-7xl space-y-6 px-4 pt-24 pb-12 sm:px-6 z-10 relative">
-        <section className="grid gap-6 lg:grid-cols-[0.85fr,1.15fr]">
-          <div className="rounded-xl border border-surface-container bg-surface-container-lowest p-6 soft-shadow flex flex-col justify-between">
-            <div className="flex flex-col items-center text-center">
-              <ProgressRing value={currentMember?.combinedScore || 0} label="Your score" color="#4648d4" />
-              <div className="mt-4 space-y-1">
-                <h2 className="text-xl font-semibold text-on-surface">{currentMember?.user.name || 'You'}</h2>
-                <p className="text-sm text-outline">{currentMember?.user.github_username || 'No GitHub username linked'}</p>
-              </div>
-            </div>
+        {activeTab === 'overview' && (
+          <>
+            <section className="grid gap-6 lg:grid-cols-[0.85fr,1.15fr]">
+              <div className="rounded-xl border border-surface-container bg-surface-container-lowest p-6 soft-shadow flex flex-col justify-between">
+                <div className="flex flex-col items-center text-center">
+                  <ProgressRing value={currentMember?.combinedScore || 0} label="Your score" color="#4648d4" />
+                  <div className="mt-4 space-y-1">
+                    <h2 className="text-xl font-semibold text-on-surface">{currentMember?.user.name || 'You'}</h2>
+                    <p className="text-sm text-outline">{currentMember?.user.github_username || 'No GitHub username linked'}</p>
+                  </div>
+                </div>
 
-            <div className="mt-6 grid grid-cols-3 gap-3 text-sm">
-              <div className="rounded-lg bg-surface-container-low p-4 text-center border border-surface-container">
-                <div className="text-xs text-outline font-semibold uppercase">Tasks</div>
-                <div className="mt-1 text-2xl font-semibold text-on-surface">{currentMember?.taskProgress.percentage || 0}%</div>
-              </div>
-              <div className="rounded-lg bg-surface-container-low p-4 text-center border border-surface-container">
-                <div className="text-xs text-outline font-semibold uppercase">Commits</div>
-                <div className="mt-1 text-2xl font-semibold text-on-surface">{currentMember?.githubScore.commits || 0}</div>
-              </div>
-              <div className="rounded-lg bg-surface-container-low p-4 text-center border border-surface-container">
-                <div className="text-xs text-outline font-semibold uppercase">Combined</div>
-                <div className="mt-1 text-2xl font-semibold text-on-surface">{currentMember?.combinedScore || 0}%</div>
-              </div>
-            </div>
+                <div className="mt-6 grid grid-cols-3 gap-3 text-sm">
+                  <div className="rounded-lg bg-surface-container-low p-4 text-center border border-surface-container">
+                    <div className="text-xs text-outline font-semibold uppercase">Tasks</div>
+                    <div className="mt-1 text-2xl font-semibold text-on-surface">{currentMember?.taskProgress.percentage || 0}%</div>
+                  </div>
+                  <div className="rounded-lg bg-surface-container-low p-4 text-center border border-surface-container">
+                    <div className="text-xs text-outline font-semibold uppercase">Commits</div>
+                    <div className="mt-1 text-2xl font-semibold text-on-surface">{currentMember?.githubScore.commits || 0}</div>
+                  </div>
+                  <div className="rounded-lg bg-surface-container-low p-4 text-center border border-surface-container">
+                    <div className="text-xs text-outline font-semibold uppercase">Combined</div>
+                    <div className="mt-1 text-2xl font-semibold text-on-surface">{currentMember?.combinedScore || 0}%</div>
+                  </div>
+                </div>
 
-            <div className={`mt-6 rounded-lg border p-4 ${deadlineHealth.isAtRisk ? 'border-error bg-error-container/30' : 'border-surface-container bg-surface-container-low'}`}>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-outline font-semibold">Deadline health</span>
-                <span className={deadlineHealth.isAtRisk ? 'text-error font-semibold' : 'text-secondary font-semibold'}>
-                  {deadlineHealth.daysRemaining} days left
-                </span>
-              </div>
-              <div className="mt-3 h-2 overflow-hidden rounded-full bg-surface-container">
-                <div className={`h-full rounded-full ${deadlineHealth.isAtRisk ? 'bg-error' : 'bg-primary'}`} style={{ width: `${projectProgress}%` }} />
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-surface-container bg-surface-container-lowest p-6 soft-shadow">
-            <div className="mb-4 flex items-center justify-between">
-              <div>
-                <h2 className="font-headline-lg text-on-surface">Your open work</h2>
-                <p className="text-body-md text-on-surface-variant">Only todo and in-progress tasks assigned to you.</p>
-              </div>
-              <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-medium text-primary">
-                {todoTasks.length + inProgressTasks.length} open
-              </span>
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-2">
-              <div className="rounded-lg border border-surface-container bg-surface-container-low p-4">
-                <h3 className="text-sm font-semibold text-on-surface">To do</h3>
-                <div className="mt-3 space-y-3">
-                  {todoTasks.length > 0 ? todoTasks.map((task) => (
-                    <div key={task.id} className="rounded-lg border border-surface-container bg-surface-container-lowest p-3 soft-shadow">
-                      <p className="text-sm font-medium text-on-surface">{task.title}</p>
-                      <p className="mt-1 text-xs text-outline">Due {task.due_date || 'soon'}</p>
-                    </div>
-                  )) : (
-                    <p className="rounded-lg border border-dashed border-outline-variant px-3 py-5 text-center text-xs text-outline">No todo tasks assigned.</p>
-                  )}
+                <div className={`mt-6 rounded-lg border p-4 ${deadlineHealth.isAtRisk ? 'border-error bg-error-container/30' : 'border-surface-container bg-surface-container-low'}`}>
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-outline font-semibold">Deadline health</span>
+                    <span className={deadlineHealth.isAtRisk ? 'text-error font-semibold' : 'text-secondary font-semibold'}>
+                      {deadlineHealth.daysRemaining} days left
+                    </span>
+                  </div>
+                  <div className="mt-3 h-2 overflow-hidden rounded-full bg-surface-container">
+                    <div className={`h-full rounded-full ${deadlineHealth.isAtRisk ? 'bg-error' : 'bg-primary'}`} style={{ width: `${projectProgress}%` }} />
+                  </div>
                 </div>
               </div>
 
-              <div className="rounded-lg border border-surface-container bg-surface-container-low p-4">
-                <h3 className="text-sm font-semibold text-on-surface">In progress</h3>
-                <div className="mt-3 space-y-3">
-                  {inProgressTasks.length > 0 ? inProgressTasks.map((task) => (
-                    <div key={task.id} className="rounded-lg border border-surface-container bg-surface-container-lowest p-3 soft-shadow">
-                      <p className="text-sm font-medium text-on-surface">{task.title}</p>
-                      <p className="mt-1 text-xs text-outline">Due {task.due_date || 'soon'}</p>
+              <div className="rounded-xl border border-surface-container bg-surface-container-lowest p-6 soft-shadow">
+                <div className="mb-4 flex items-center justify-between">
+                  <div>
+                    <h2 className="font-headline-lg text-on-surface">Your open work</h2>
+                    <p className="text-body-md text-on-surface-variant">Only todo and in-progress tasks assigned to you.</p>
+                  </div>
+                  <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-medium text-primary">
+                    {todoTasks.length + inProgressTasks.length} open
+                  </span>
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="rounded-lg border border-surface-container bg-surface-container-low p-4">
+                    <h3 className="text-sm font-semibold text-on-surface">To do</h3>
+                    <div className="mt-3 space-y-3">
+                      {todoTasks.length > 0 ? todoTasks.map((task) => (
+                        <div key={task.id} className="rounded-lg border border-surface-container bg-surface-container-lowest p-3 soft-shadow">
+                          <p className="text-sm font-medium text-on-surface">{task.title}</p>
+                          <p className="mt-1 text-xs text-outline">Due {task.due_date || 'soon'}</p>
+                        </div>
+                      )) : (
+                        <p className="rounded-lg border border-dashed border-outline-variant px-3 py-5 text-center text-xs text-outline">No todo tasks assigned.</p>
+                      )}
                     </div>
-                  )) : (
-                    <p className="rounded-lg border border-dashed border-outline-variant px-3 py-5 text-center text-xs text-outline">No in-progress tasks assigned.</p>
-                  )}
+                  </div>
+
+                  <div className="rounded-lg border border-surface-container bg-surface-container-low p-4">
+                    <h3 className="text-sm font-semibold text-on-surface">In progress</h3>
+                    <div className="mt-3 space-y-3">
+                      {inProgressTasks.length > 0 ? inProgressTasks.map((task) => (
+                        <div key={task.id} className="rounded-lg border border-surface-container bg-surface-container-lowest p-3 soft-shadow">
+                          <p className="text-sm font-medium text-on-surface">{task.title}</p>
+                          <p className="mt-1 text-xs text-outline">Due {task.due_date || 'soon'}</p>
+                        </div>
+                      )) : (
+                        <p className="rounded-lg border border-dashed border-outline-variant px-3 py-5 text-center text-xs text-outline">No in-progress tasks assigned.</p>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
+            </section>
+
+            <section className="grid gap-6 lg:grid-cols-[1fr,0.9fr]">
+              <div className="rounded-xl border border-surface-container bg-surface-container-lowest p-6 soft-shadow">
+                <div className="mb-4">
+                  <h2 className="font-headline-lg text-on-surface">Team comparison</h2>
+                  <p className="text-body-md text-on-surface-variant">Your combined score is highlighted against the team.</p>
+                </div>
+                <div className="h-72">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={teamScores} margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
+                      <CartesianGrid stroke="rgba(118,117,134,0.1)" vertical={false} />
+                      <XAxis dataKey="name" tick={{ fill: '#767586', fontSize: 11 }} axisLine={false} tickLine={false} />
+                      <YAxis tick={{ fill: '#767586', fontSize: 11 }} axisLine={false} tickLine={false} />
+                      <Tooltip contentStyle={{ background: '#ffffff', border: '1px solid #eceef0', borderRadius: 8, color: '#191c1e' }} />
+                      <Bar dataKey="score" radius={[10, 10, 0, 0]}>
+                        {teamScores.map((entry) => (
+                          <Cell key={entry.name} fill={entry.highlighted ? '#ba1a1a' : '#4648d4'} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              <GithubPanel projectId={project?.id} githubSnapshot={githubSnapshot} heatmap={heatmap} onRefresh={onRefresh} />
+            </section>
+          </>
+        )}
+
+        {activeTab === 'tasks' && (
+          <div className="rounded-2xl border border-surface-container bg-surface-container-lowest p-6 soft-shadow">
+            <KanbanBoard projectId={projectId} currentUserId={currentUserId} embedMode={true} />
           </div>
-        </section>
+        )}
 
-        <section className="grid gap-6 lg:grid-cols-[1fr,0.9fr]">
-          <div className="rounded-xl border border-surface-container bg-surface-container-lowest p-6 soft-shadow">
-            <div className="mb-4">
-              <h2 className="font-headline-lg text-on-surface">Team comparison</h2>
-              <p className="text-body-md text-on-surface-variant">Your combined score is highlighted against the team.</p>
-            </div>
-            <div className="h-72">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={teamScores} margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
-                  <CartesianGrid stroke="rgba(118,117,134,0.1)" vertical={false} />
-                  <XAxis dataKey="name" tick={{ fill: '#767586', fontSize: 11 }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fill: '#767586', fontSize: 11 }} axisLine={false} tickLine={false} />
-                  <Tooltip contentStyle={{ background: '#ffffff', border: '1px solid #eceef0', borderRadius: 8, color: '#191c1e' }} />
-                  <Bar dataKey="score" radius={[10, 10, 0, 0]}>
-                    {teamScores.map((entry) => (
-                      <Cell key={entry.name} fill={entry.highlighted ? '#ba1a1a' : '#4648d4'} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+        {activeTab === 'team' && (
+          <div className="rounded-2xl border border-surface-container bg-surface-container-lowest p-6 soft-shadow">
+            <h2 className="text-lg font-bold text-on-surface flex items-center gap-2 mb-2">
+              👥 Team Coordinator
+            </h2>
+            <p className="text-xs text-outline font-medium mb-6">
+              View team members, assign project roles, and invite new students.
+            </p>
+            <TeamPanel
+              projectId={projectId}
+              members={members}
+              isLeader={isLeader}
+              currentUserId={currentUserId}
+              onRefetch={onRefresh}
+            />
           </div>
+        )}
 
-          <GithubPanel projectId={project?.id} githubSnapshot={githubSnapshot} heatmap={heatmap} onRefresh={onRefresh} />
-        </section>
-
-        <ConflictWorkspace
-          projectId={projectId}
-          projectName={project?.name}
-          currentUserId={currentUserId}
-          isLeader={isLeader}
-          members={members}
-          tasks={tasks}
-          initialConflictId={initialConflictId}
-        />
+        {activeTab === 'conflicts' && (
+          <div className="rounded-2xl border border-surface-container bg-surface-container-lowest p-6 soft-shadow">
+            <ConflictWorkspace
+              projectId={projectId}
+              projectName={project?.name}
+              currentUserId={currentUserId}
+              isLeader={isLeader}
+              members={members}
+              tasks={tasks}
+              initialConflictId={initialConflictId}
+            />
+          </div>
+        )}
       </main>
     </div>
   )
