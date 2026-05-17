@@ -61,6 +61,21 @@ if frontend_origins.strip() == "*":
 else:
     allow_origins = [u.strip() for u in frontend_origins.split(",") if u.strip()]
 
+# Always permit local development origins for a seamless offline/hybrid dev experience
+dev_origins = [
+    "http://localhost:5173",
+    "http://localhost:5173/",
+    "http://localhost:5174",
+    "http://localhost:5174/",
+    "http://127.0.0.1:5173",
+    "http://127.0.0.1:5173/",
+    "http://127.0.0.1:5174",
+    "http://127.0.0.1:5174/",
+]
+for origin in dev_origins:
+    if origin not in allow_origins:
+        allow_origins.append(origin)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allow_origins,
