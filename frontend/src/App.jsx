@@ -147,9 +147,14 @@ function LoginScreen({ onGoogleLogin, onGithubLogin, authError }) {
         </a>
       </header>
 
-      <main className="w-full max-w-[420px] z-10 flex flex-col items-center pt-20 pb-10">
+      <main className="w-full max-w-[420px] z-10 flex flex-col items-center pt-16 pb-10">
         {/* Hero Copy */}
         <div className="text-center mb-8 flex flex-col items-center">
+          {/* Big project name Nexus in the middle */}
+          <div className="text-6xl sm:text-7xl font-black tracking-tighter bg-gradient-to-r from-primary via-primary-fixed-dim to-secondary bg-clip-text text-transparent mb-6 drop-shadow-sm select-none">
+            Nexus
+          </div>
+
           <div className="flex items-center gap-3 mb-4">
             <div className="h-px w-8 bg-outline-variant"></div>
             <span className="font-label-md text-outline uppercase tracking-widest text-[10px]">
@@ -157,69 +162,24 @@ function LoginScreen({ onGoogleLogin, onGithubLogin, authError }) {
             </span>
             <div className="h-px w-8 bg-outline-variant"></div>
           </div>
-          <h1 className="font-headline-xl text-[30px] mb-3 text-on-surface">Do your best work with your team</h1>
-          <p className="text-[13px] text-on-surface-variant max-w-[280px]">
+          <h1 className="font-headline-xl text-[26px] mb-3 text-on-surface leading-tight font-extrabold">Do your best work with your team</h1>
+          <p className="text-[13px] text-on-surface-variant max-w-[280px] font-medium">
             AI-powered group project coordinator for student teams.
           </p>
-
-          {/* Social Proof */}
-          <div className="mt-6 flex items-center gap-3">
-            <div className="flex -space-x-3">
-              <img
-                alt="Avatar 1"
-                className="w-8 h-8 rounded-full border-2 border-background object-cover"
-                src="https://lh3.googleusercontent.com/aida-public/AB6AXuCE_AIn8e3Wc2qtX3xYePo7PoCK9NWI2V0OS6LPJ53WxwE9-2DlzUlIiaGeLOfkPipzrVlWOZPtUF5-cAly2hM_cu5DX759xif9TZOH9uRI3j9Y6z6O-N9rVPrqv_dwESpZs6skOcGnQSIBCNmmTx5p_IuRafZexLgypkFz7od2-J1_f2I8_CL_89DwzU7olfSmQvST4x83LuuoCLVuVaunOqzRvM1LBTqdDhierSEz55ctV2_OI5-fZkBL4Lv6Cy2SKWEW0QH8Ct8W"
-              />
-              <img
-                alt="Avatar 2"
-                className="w-8 h-8 rounded-full border-2 border-background object-cover"
-                src="https://lh3.googleusercontent.com/aida-public/AB6AXuARAJ71Hnw8LoUZ2kNNid0nHnk9rEqCEUOm4btqHT-Z2dVLV9J5c4RpLuOb6uzi5MKHERgoUDnE6z3UvcTVGaA57xuJuNUz1jnH3UIbn8eHAjQcu2lUyX7wLUSQXYjgFiUUMeJqS3YOTO2CXWpjoFzbHDPN7840ElyjeRG1h1kihbNRVeGofOCee1roJOc4xBGikmOo3BorI4r4qEGcOquLnj3dSejN9vPH3XBiZV89-GR-ePcRa7tEPgRQGvW4IVPMo9i-qhaCMMzV"
-              />
-              <img
-                alt="Avatar 3"
-                className="w-8 h-8 rounded-full border-2 border-background object-cover"
-                src="https://lh3.googleusercontent.com/aida-public/AB6AXuDhaPY5Gpsst74N71T8E1VrB0K0mVd5EgL4oWD9HC3nmsTW5OWkF5lbW0OKQzw_GXJwW6pwdCRS1jzqlXUxL6wyud8FVkb_u0Bv3YAlGY1rLbz9wYFik8G3RSs31S_QLQBOl3cqLXXoxx9lPo8pqwzwxCc2CKuRgimsHcIj9uB4oD8RTQ_11KFGOBngdjtBic0o16Kx0XEhCInLyjN-BIc-1Wetqb-ItLh2_4K3dHBR4Gu5KF6yAANqumiyDvMtYTqt5p_a3GKSPQS9"
-              />
-              <img
-                alt="Avatar 4"
-                className="w-8 h-8 rounded-full border-2 border-background object-cover"
-                src="https://lh3.googleusercontent.com/aida-public/AB6AXuB3TFX52SPRET0zK3XZtO8116eX6y6g6kOkeUUME_zflYHwF30wOjN4wnshnb03t9yQJYgiRe7vUVRnPKmR5g6XEYxSyr06tJxzk7f1ThHaddBDJhT0cSp3Wtx_r1uCwRzLRh4AlASYHlp56SWbD4DeU94WY1khhq2VCqY7eO1u0C86nPtOeh_rDudhvxOaBs77HPWS5nlGNzCJe8DfeNtdkW81tQNyKOXp6hBi-yUS9_u0hfF-Hux6tlI93Ux4thJo8B5h46fGwDzj"
-              />
-            </div>
-            <span className="text-xs font-medium text-on-surface-variant">2,400+ students</span>
-          </div>
         </div>
 
         {/* Auth Bento Card */}
-        <div className="w-full bg-surface-container-lowest rounded-xl p-6 soft-shadow border border-surface-container flex flex-col gap-5">
-          <div className="flex flex-col gap-2">
-            <input
-              aria-label="Email Address"
-              className="w-full h-12 px-4 rounded-lg bg-surface-container-low border border-outline-variant/50 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary text-sm placeholder:text-outline transition-all"
-              placeholder="Enter your email address"
-              type="email"
-              disabled
-            />
-            <button
-              type="button"
-              className="w-full h-12 rounded-lg bg-surface-variant text-outline font-semibold text-sm flex items-center justify-center transition-transform hover:scale-[1.02] cursor-not-allowed"
-              disabled
-            >
-              Continue with email
-            </button>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="flex-1 h-px bg-surface-container-high"></div>
-            <span className="text-xs text-outline font-medium uppercase">or</span>
-            <div className="flex-1 h-px bg-surface-container-high"></div>
+        <div className="w-full bg-surface-container-lowest rounded-2xl p-6 soft-shadow border border-surface-container flex flex-col gap-4">
+          <div className="text-center mb-2">
+            <h2 className="text-sm font-bold text-on-surface">Sign in to your account</h2>
+            <p className="text-xs text-outline font-medium mt-0.5">Choose your preferred login provider</p>
           </div>
 
           <div className="flex flex-col gap-3">
             <button
               type="button"
               onClick={onGoogleLogin}
-              className="w-full h-12 rounded-lg bg-surface-container-lowest border border-outline-variant/50 text-on-surface font-semibold text-sm flex items-center justify-center gap-2 hover:bg-surface-container-low transition-colors"
+              className="w-full h-12 rounded-lg bg-surface-container-lowest border border-outline-variant/50 text-on-surface font-bold text-sm flex items-center justify-center gap-2 hover:bg-surface-container-low transition-colors shadow-sm"
             >
               <svg fill="none" height="18" viewBox="0 0 18 18" width="18" xmlns="http://www.w3.org/2000/svg">
                 <path
@@ -245,7 +205,7 @@ function LoginScreen({ onGoogleLogin, onGithubLogin, authError }) {
             <button
               type="button"
               onClick={onGithubLogin}
-              className="w-full h-12 rounded-lg bg-surface-container-lowest border border-outline-variant/50 text-on-surface font-semibold text-sm flex items-center justify-center gap-2 hover:bg-surface-container-low transition-colors"
+              className="w-full h-12 rounded-lg bg-surface-container-lowest border border-outline-variant/50 text-on-surface font-bold text-sm flex items-center justify-center gap-2 hover:bg-surface-container-low transition-colors shadow-sm"
             >
               <svg className="w-5 h-5 text-on-surface" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
                 <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/>
@@ -255,18 +215,18 @@ function LoginScreen({ onGoogleLogin, onGithubLogin, authError }) {
           </div>
 
           {authError && (
-            <p className="mt-4 rounded-xl border border-rose-500/30 bg-rose-50 p-4 text-sm text-rose-800">
+            <p className="mt-4 rounded-xl border border-rose-500/30 bg-rose-50 p-4 text-sm text-rose-800 font-semibold shadow-sm">
               {authError}
             </p>
           )}
 
-          <p className="text-[11px] text-outline text-center leading-relaxed mt-2">
+          <p className="text-[11px] text-outline text-center leading-relaxed mt-2 font-medium">
             By continuing, you agree to our{' '}
-            <a className="underline hover:text-on-surface-variant" href="#">
+            <a className="underline hover:text-on-surface-variant font-bold" href="#">
               Terms
             </a>{' '}
             and{' '}
-            <a className="underline hover:text-on-surface-variant" href="#">
+            <a className="underline hover:text-on-surface-variant font-bold" href="#">
               Privacy Policy
             </a>
           </p>
