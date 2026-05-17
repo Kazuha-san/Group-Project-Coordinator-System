@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
-import { supabase } from '../../lib/supabase'
-import api from '../../lib/api'
+import { supabase } from '../../lib/supabase.js'
+import api from '../../lib/api.js'
 
 /**
  * CreateTaskModal — modal form for creating a new task.

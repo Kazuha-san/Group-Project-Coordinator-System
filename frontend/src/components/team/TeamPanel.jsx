@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import InviteMemberModal from './InviteMemberModal'
+import InviteMemberModal from './InviteMemberModal.jsx'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
-import backendApi from './lib/api'
-import { uiTemplates } from './lib/uiTemplates'
+import backendApi from './lib/api.js'
+import { uiTemplates } from './lib/uiTemplates.js'
 import './design_index.css'
 
 const tabKeys = ['projects', 'tasks', 'conflicts', 'github', 'agents', 'notifications', 'users']

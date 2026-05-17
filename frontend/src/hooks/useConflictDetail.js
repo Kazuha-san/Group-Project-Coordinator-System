@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { conflicts } from '../lib/api'
+import { conflicts } from '../lib/api.js'
 
 export function useConflictDetail(conflictId, userId) {
   const [conflict, setConflict] = useState(null)

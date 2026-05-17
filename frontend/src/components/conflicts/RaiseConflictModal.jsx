@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { conflicts } from '../../lib/api'
+import { conflicts } from '../../lib/api.js'
 
 const DEFAULT_FORM = {
   type: 'task_conflict',

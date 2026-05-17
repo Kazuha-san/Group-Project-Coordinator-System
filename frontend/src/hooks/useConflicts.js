@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { conflicts } from '../lib/api'
+import { conflicts } from '../lib/api.js'
 
 const STATUS_ORDER = {
   open: 0,

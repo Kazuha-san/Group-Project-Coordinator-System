@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { github as githubApi } from '../lib/api'
+import { github as githubApi } from '../lib/api.js'
 import {
   calcDeadlineHealth,
   calcMemberCombinedScore,
@@ -7,8 +7,8 @@ import {
   calcMemberTaskProgress,
   calcProjectProgress,
 } from '../lib/progress'
-import { useProject } from './useProject'
-import { useTasks } from './useTasks'
+import { useProject } from './useProject.js'
+import { useTasks } from './useTasks.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 

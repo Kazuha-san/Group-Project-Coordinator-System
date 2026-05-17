@@ -1,6 +1,6 @@
 import { ResponsiveContainer, RadialBarChart, RadialBar, PolarAngleAxis, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Cell, AreaChart, Area } from 'recharts'
-import GithubPanel from './GithubPanel'
-import ConflictWorkspace from '../conflicts/ConflictWorkspace'
+import GithubPanel from './GithubPanel.jsx'
+import ConflictWorkspace from '../conflicts/ConflictWorkspace.jsx'
 
 function ProgressRing({ value, label, color = '#38bdf8' }) {
   return (

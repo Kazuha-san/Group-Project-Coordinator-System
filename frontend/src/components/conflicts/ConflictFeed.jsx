@@ -1,4 +1,4 @@
-import ConflictStatusBadge from './ConflictStatusBadge'
+import ConflictStatusBadge from './ConflictStatusBadge.jsx'
 
 const SEVERITY_CONFIG = {
   serious: 'bg-red-100 text-red-700 border border-red-200',

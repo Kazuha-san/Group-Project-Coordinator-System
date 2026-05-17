@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { supabase } from '../../lib/supabase'
+import { supabase } from '../../lib/supabase.js'
 
 /**
  * ProjectCard — shown in the main dashboard, lists all user projects.

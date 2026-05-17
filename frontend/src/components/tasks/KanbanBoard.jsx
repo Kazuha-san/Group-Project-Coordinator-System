@@ -8,13 +8,13 @@ import {
   closestCenter,
 } from '@dnd-kit/core'
 import { useDroppable } from '@dnd-kit/core'
-import { supabase } from '../../lib/supabase'
-import { useTasks } from '../../hooks/useTasks'
-import { tasks as tasksApi } from '../../lib/api'
-import TaskCard from './TaskCard'
-import CreateTaskModal from './CreateTaskModal'
-import FilterBar from './FilterBar'
-import RaiseConflictModal from '../conflicts/RaiseConflictModal'
+import { supabase } from '../../lib/supabase.js'
+import { useTasks } from '../../hooks/useTasks.js'
+import { tasks as tasksApi } from '../../lib/api.js'
+import TaskCard from './TaskCard.jsx'
+import CreateTaskModal from './CreateTaskModal.jsx'
+import FilterBar from './FilterBar.jsx'
+import RaiseConflictModal from '../conflicts/RaiseConflictModal.jsx'
 
 // ── Column configuration ──────────────────────────────────────────────────────
 

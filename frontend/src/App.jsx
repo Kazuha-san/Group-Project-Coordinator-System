@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { useProgress } from './hooks/useProgress'
-import GlobalProgressView from './components/dashboard/GlobalProgressView'
-import LocalProgressView from './components/dashboard/LocalProgressView'
-import { supabase } from './lib/supabase'
+import { useProgress } from './hooks/useProgress.js'
+import GlobalProgressView from './components/dashboard/GlobalProgressView.jsx'
+import LocalProgressView from './components/dashboard/LocalProgressView.jsx'
+import { supabase } from './lib/supabase.js'
 
 /**
  * App.jsx — Top-level auth gate and progress dashboard wrapper.
