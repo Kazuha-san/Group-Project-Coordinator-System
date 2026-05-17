@@ -36,7 +36,7 @@ Student group projects lack a centralized system to track tasks, monitor contrib
 | Database | Supabase (PostgreSQL) | Auth, users, projects, tasks, conflicts, AI outputs (JSONB) |
 | GitHub Integration | GitHub REST API | Commit tracking, PRs, issues, contributor stats |
 | Google Integration | Google OAuth + Drive + Gmail APIs | Login, doc tracking, email notifications |
-| Hosting | Vercel (Frontend) + Railway (Backend) | Fast free-tier deployment |
+| Hosting | Vercel (Frontend) + Render (Backend) | Fast free-tier deployment |
 
 ---
 

@@ -12,11 +12,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Trigger Bottleneck Agent
-        run: curl -s -X POST -H "X-Trigger-Secret: ${{ secrets.TRIGGER_SECRET }}" ${{ secrets.RAILWAY_URL }}/api/agents/trigger/bottleneck
+        run: curl -s -X POST -H "X-Trigger-Secret: ${{ secrets.TRIGGER_SECRET }}" ${{ secrets.RENDER_URL }}/api/agents/trigger/bottleneck
         continue-on-error: true
       
       - name: Trigger GitHub Poll Agent
-        run: curl -s -X POST -H "X-Trigger-Secret: ${{ secrets.TRIGGER_SECRET }}" ${{ secrets.RAILWAY_URL }}/api/agents/trigger/github-poll
+        run: curl -s -X POST -H "X-Trigger-Secret: ${{ secrets.TRIGGER_SECRET }}" ${{ secrets.RENDER_URL }}/api/agents/trigger/github-poll
         continue-on-error: true
 
   run-daily:
@@ -24,9 +24,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Trigger Summary Agent
-        run: curl -s -X POST -H "X-Trigger-Secret: ${{ secrets.TRIGGER_SECRET }}" ${{ secrets.RAILWAY_URL }}/api/agents/trigger/summary
+        run: curl -s -X POST -H "X-Trigger-Secret: ${{ secrets.TRIGGER_SECRET }}" ${{ secrets.RENDER_URL }}/api/agents/trigger/summary
         continue-on-error: true
         
       - name: Trigger Deadline Agent
-        run: curl -s -X POST -H "X-Trigger-Secret: ${{ secrets.TRIGGER_SECRET }}" ${{ secrets.RAILWAY_URL }}/api/agents/trigger/deadline
+        run: curl -s -X POST -H "X-Trigger-Secret: ${{ secrets.TRIGGER_SECRET }}" ${{ secrets.RENDER_URL }}/api/agents/trigger/deadline
         continue-on-error: true
