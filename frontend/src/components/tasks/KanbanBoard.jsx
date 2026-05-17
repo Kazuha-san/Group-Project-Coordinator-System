@@ -170,6 +170,7 @@ export default function KanbanBoard({ projectId, currentUserId, embedMode = fals
     const list = Array.isArray(localTasks) ? localTasks : []
     console.log('KanbanBoard filteredTasks useMemo: list is:', list)
     return list.filter((task) => {
+      if (!task) return false
       if (filters.member !== 'all' && task.assigned_to !== filters.member) return false
       if (filters.status !== 'all' && task.status !== filters.status) return false
       if (!matchesDueFilter(task, filters.dueDate)) return false
@@ -181,12 +182,15 @@ export default function KanbanBoard({ projectId, currentUserId, embedMode = fals
   const tasksByStatus = useMemo(() => {
     const list = Array.isArray(filteredTasks) ? filteredTasks : []
     return COLUMNS.reduce((acc, col) => {
-      acc[col.id] = list.filter((t) => t.status === col.id)
+      acc[col.id] = list.filter((t) => t && t.status === col.id)
       return acc
     }, {})
   }, [filteredTasks])
 
-  const activeTask = useMemo(() => localTasks.find((t) => t.id === activeId), [localTasks, activeId])
+  const activeTask = useMemo(() => {
+    const list = Array.isArray(localTasks) ? localTasks : []
+    return list.find((t) => t && t.id === activeId)
+  }, [localTasks, activeId])
 
   // Update task status in Supabase (Realtime will sync the UI automatically)
   const updateTaskStatus = useCallback(async (taskId, newStatus) => {

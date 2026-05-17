@@ -10,26 +10,13 @@ import { supabase } from '../../lib/supabase.js'
  *   onClick()     — navigate to this project's dashboard
  */
 export default function ProjectCard({ project, currentUserId, onClick }) {
-  const [taskStats, setTaskStats] = useState({ total: 0, done: 0 })
-
-  // Fetch task progress
-  useEffect(() => {
-    async function fetchTasks() {
-      const { data } = await supabase
-        .from('tasks')
-        .select('status')
-        .eq('project_id', project.id)
-      if (data) {
-        setTaskStats({ total: data.length, done: data.filter((t) => t.status === 'done').length })
-      }
-    }
-    fetchTasks()
-  }, [project.id])
+  const total = project.total_tasks ?? 0
+  const done = project.done_tasks ?? 0
 
   const members = project.project_members || []
   const memberCount = members.length
   const isLeader = project.leader_id === currentUserId
-  const progress = taskStats.total > 0 ? Math.round((taskStats.done / taskStats.total) * 100) : 0
+  const progress = total > 0 ? Math.round((done / total) * 100) : 0
 
   // Deadline urgency
   const deadlineDays = project.deadline
@@ -96,12 +83,12 @@ export default function ProjectCard({ project, currentUserId, onClick }) {
       </p>
 
       {/* Progress bar */}
-      {taskStats.total > 0 && (
+      {total > 0 && (
         <div className="mb-4">
           <div className="flex items-center justify-between mb-1">
             <span className="text-xs text-outline font-semibold">Progress</span>
             <span className="text-xs text-on-surface-variant font-semibold">
-              {taskStats.done}/{taskStats.total} tasks
+              {done}/{total} tasks
             </span>
           </div>
           <div className="h-1.5 bg-surface-container rounded-full overflow-hidden">

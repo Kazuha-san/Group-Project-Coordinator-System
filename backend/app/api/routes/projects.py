@@ -88,7 +88,31 @@ async def get_user_projects(current_user: dict = Depends(get_current_user)):
         .execute()
     )
     
-    return projects_res.data or []
+    # 3. Dynamically count task stats to bypass RLS securely
+    tasks_res = (
+        db.table("tasks")
+        .select("project_id, status")
+        .in_("project_id", project_ids)
+        .execute()
+    )
+    
+    tasks_by_project = {}
+    for t in (tasks_res.data or []):
+        p_id = t["project_id"]
+        tasks_by_project.setdefault(p_id, []).append(t)
+        
+    enriched_projects = []
+    for p in (projects_res.data or []):
+        p_tasks = tasks_by_project.get(p["id"], [])
+        total = len(p_tasks)
+        done = len([t for t in p_tasks if t["status"] in ("done", "completed")])
+        enriched_projects.append({
+            **p,
+            "total_tasks": total,
+            "done_tasks": done,
+        })
+        
+    return enriched_projects
 
 
 @router.get("/{project_id}")

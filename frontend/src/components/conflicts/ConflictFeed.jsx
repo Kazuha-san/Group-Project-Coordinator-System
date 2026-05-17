@@ -88,10 +88,10 @@ export default function ConflictFeed({
           </div>
         ) : (
           <div className="space-y-3">
-            {conflicts.map((conflict) => {
-              const raisedBy = conflict.raised_by_user
-              const against = conflict.against_user
-              const task = conflict.task
+            {conflicts.filter(Boolean).map((conflict) => {
+              const raisedBy = conflict.raised_by_user || null
+              const against = conflict.against_user || null
+              const task = conflict.task || null
               const canOpenDetail = isLeader && onSelectConflict
               const isSelected = selectedConflictId === conflict.id
 
@@ -103,7 +103,7 @@ export default function ConflictFeed({
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="min-w-0 space-y-3">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${SEVERITY_CONFIG[conflict.severity] || SEVERITY_CONFIG.minor}`}>
+                        <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${SEVERITY_CONFIG[conflict.severity || 'minor'] || SEVERITY_CONFIG.minor}`}>
                           {conflict.severity === 'serious' ? 'Serious' : 'Minor'}
                         </span>
                         <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-600">
