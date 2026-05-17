@@ -14,7 +14,7 @@ from datetime import date
 from typing import List
 import uuid
 
-from app.core.gemini import flash
+from app.core.gemini import client, flash_config
 from app.core.supabase import db
 
 logger = logging.getLogger(__name__)
@@ -127,7 +127,11 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
     prompt = _build_prompt({"done": done, "total": total, "name": project.get("name"), "deadline": project.get("deadline")}, members, overdue_tasks, open_conflicts)
 
     # 6) Call Gemini
-    response = await flash.generate_content_async(prompt)
+    response = await client.aio.models.generate_content(
+        model='gemini-2.5-flash',
+        contents=prompt,
+        config=flash_config
+    )
     raw = getattr(response, "text", getattr(response, "content", ""))
     cleaned = _strip_code_fences(raw)
 
