@@ -5,7 +5,7 @@ export default function Sidebar({ projectName, isLeader, userProfile, active, on
 
   const leaderItems = [
     { id: 'dashboard', label: 'Dashboard', icon: '📊' },
-    { id: 'kanban', label: 'Tasks', icon: '📋' },
+    { id: 'kanban', label: 'Task Manager', icon: '📋' },
     { id: 'github', label: 'GitHub', icon: '🔗' },
     { id: 'conflicts', label: 'Conflicts', icon: '⚔️' },
     { id: 'ai', label: 'AI Insights', icon: '🧠' },
@@ -15,7 +15,7 @@ export default function Sidebar({ projectName, isLeader, userProfile, active, on
 
   const memberItems = [
     { id: 'dashboard', label: 'Dashboard', icon: '📊' },
-    { id: 'kanban', label: 'Kanban', icon: '📋' },
+    { id: 'kanban', label: 'Tasks', icon: '📋' },
     { id: 'timeline', label: 'Timeline', icon: '📅' },
     { id: 'conflicts', label: 'Conflict Feed', icon: '⚔️' },
     { id: 'github', label: 'GitHub', icon: '🔗' },
