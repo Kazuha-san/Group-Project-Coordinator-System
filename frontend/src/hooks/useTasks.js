@@ -84,20 +84,24 @@ export function useTasks(projectId) {
 
     fetchTasks()
 
+    // Demo projects use local mock data, so there is no live task table to subscribe to.
+    if (projectId.startsWith('demo')) return
+
     // Realtime subscription — re-fetches on any change to tasks in this project
-    const channel = supabase
-      .channel(`tasks:project:${projectId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'tasks',
-          filter: `project_id=eq.${projectId}`,
-        },
-        () => fetchTasks()
-      )
-      .subscribe()
+    const channel = supabase.channel(`tasks:project:${projectId}`)
+
+    channel.on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'tasks',
+        filter: `project_id=eq.${projectId}`,
+      },
+      () => fetchTasks()
+    )
+
+    channel.subscribe()
 
     return () => {
       supabase.removeChannel(channel)

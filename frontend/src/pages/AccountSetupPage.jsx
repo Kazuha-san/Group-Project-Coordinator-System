@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext.jsx'
+import { useToast } from '../components/ui/ToastProvider.jsx'
 
 export default function AccountSetupPage() {
   const { userProfile, updateProfile, signOut } = useAuth()
+  const { addToast } = useToast()
   const navigate = useNavigate()
   const [githubUsername, setGithubUsername] = useState('')
   const [displayName, setDisplayName] = useState(userProfile?.name || '')
@@ -26,9 +28,11 @@ export default function AccountSetupPage() {
         data.name = displayName.trim()
       }
       await updateProfile(data)
+      addToast('Profile updated successfully', 'success')
       navigate('/dashboard', { replace: true })
     } catch (err) {
       setError(err.message || 'Failed to update profile')
+      addToast(err.message || 'Failed to update profile', 'error')
     } finally {
       setSubmitting(false)
     }

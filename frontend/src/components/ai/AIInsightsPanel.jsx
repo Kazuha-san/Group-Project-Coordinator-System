@@ -1,7 +1,5 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { agents } from '../../lib/api.js'
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 
 const SEVERITY_COLORS = {
   high: 'bg-error-container text-error border border-error/20',
@@ -28,6 +26,13 @@ function BottleneckPanel({ projectId }) {
     if (!projectId) return
     setLoading(true); setError(null)
     try {
+      if (projectId.startsWith('demo')) {
+        setBottlenecks([
+          { severity: 'medium', title: 'Task handoff delay', description: 'One member is carrying multiple in-progress items. Rebalance before the deadline.' },
+          { severity: 'low', title: 'Docs review pending', description: 'A short review pass on the latest changes will reduce merge risk.' },
+        ])
+        return
+      }
       const data = await agents.getBottlenecks(projectId)
       setBottlenecks(data?.bottlenecks || data || [])
     } catch (err) { setError(err.message || 'Failed to load') }
@@ -72,73 +77,6 @@ function BottleneckPanel({ projectId }) {
   )
 }
 
-function StepGeneratorPanel({ projectId, userId }) {
-  const [steps, setSteps] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState(null)
-  const abortRef = useRef(null)
-
-  const fetch_ = useCallback(async () => {
-    if (!projectId || !userId) return
-    setLoading(true); setError(null); setSteps('')
-    if (abortRef.current) abortRef.current.abort()
-    const ctrl = new AbortController()
-    abortRef.current = ctrl
-    try {
-      const res = await fetch(`${API_URL}/api/agents/steps/${projectId}/${userId}`, { signal: ctrl.signal })
-      if (!res.ok) throw new Error(`Server error: ${res.status}`)
-      const reader = res.body?.getReader()
-      if (!reader) { setSteps(await res.text()); return }
-      const decoder = new TextDecoder()
-      let acc = ''
-      const timeout = setTimeout(() => ctrl.abort(), 30000)
-      try {
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          acc += decoder.decode(value, { stream: true })
-          setSteps(acc)
-        }
-      } catch (e) {
-        if (!acc) throw e
-      } finally { clearTimeout(timeout) }
-    } catch (err) {
-      if (err.name === 'AbortError') {
-        if (!steps) setError('Request timed out — try again in a moment.')
-      } else {
-        setError(err.message || 'Failed to generate steps')
-      }
-    } finally { setLoading(false) }
-  }, [projectId, userId])
-
-  useEffect(() => { fetch_(); return () => { if (abortRef.current) abortRef.current.abort() } }, [fetch_])
-
-  return (
-    <div className="rounded-xl border border-surface-container bg-surface-container-lowest p-5 soft-shadow">
-      <div className="flex items-center justify-between mb-4">
-        <div>
-          <h3 className="text-sm font-bold text-on-surface">⚡ Step Generator</h3>
-          <p className="text-xs text-outline mt-0.5">Personalized next steps</p>
-        </div>
-        <button type="button" onClick={fetch_} disabled={loading}
-          className="text-xs font-semibold text-primary border border-primary/20 bg-primary/5 hover:bg-primary/10 rounded-lg px-3 py-1.5 transition-all disabled:opacity-50">
-          {loading ? 'Generating…' : 'Refresh Steps'}
-        </button>
-      </div>
-      {loading && !steps ? (
-        <div className="space-y-2"><SkeletonBlock lines={2} /><div className="flex items-center gap-2 mt-2"><div className="h-2 w-2 rounded-full bg-primary animate-pulse" /><span className="text-xs text-outline animate-pulse">AI is thinking…</span></div></div>
-      ) : error && !steps ? (
-        <div className="rounded-lg border border-error/20 bg-error-container px-4 py-3 text-xs text-error font-medium">{error}</div>
-      ) : !steps ? (
-        <div className="rounded-lg border border-dashed border-outline-variant px-4 py-6 text-center text-xs text-outline">Click "Refresh Steps" to get AI suggestions.</div>
-      ) : (
-        <div className="rounded-lg border border-primary/10 bg-primary/5 p-4">
-          <pre className="text-sm text-on-surface whitespace-pre-wrap font-sans leading-relaxed">{steps}{loading && <span className="inline-block w-1.5 h-4 bg-primary animate-pulse ml-0.5 align-middle rounded-sm" />}</pre>
-        </div>
-      )}
-    </div>
-  )
-}
 
 function SummaryPanel({ projectId }) {
   const [summaries, setSummaries] = useState([])
@@ -150,6 +88,13 @@ function SummaryPanel({ projectId }) {
     if (!projectId) return
     setLoading(true); setError(null)
     try {
+      if (projectId.startsWith('demo')) {
+        setSummaries([
+          { title: 'Today', summary: 'Task progress is steady. Focus on finishing the in-progress work and reviewing the open task.' },
+          { title: 'Yesterday', summary: 'A teammate completed a task and the project maintained momentum with no major blockers.' },
+        ])
+        return
+      }
       const data = await agents.triggerSummary(projectId)
       const list = Array.isArray(data) ? data : data?.summaries ? data.summaries : [data]
       setSummaries(list.slice(0, 7))
@@ -207,7 +152,6 @@ export default function AIInsightsPanel({ projectId, userId }) {
         <p className="text-xs text-outline font-medium mt-0.5">Powered by Nexus AI</p>
       </div>
       <BottleneckPanel projectId={projectId} />
-      <StepGeneratorPanel projectId={projectId} userId={userId} />
       <SummaryPanel projectId={projectId} />
     </div>
   )

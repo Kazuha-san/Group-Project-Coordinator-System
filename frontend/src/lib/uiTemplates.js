@@ -11,7 +11,7 @@ const titleMap = {
   drawer_task_detail: 'Task Detail Drawer',
   github_activity_luminous: 'GitHub Activity',
   global_components_style_guide_luminous: 'Global Style Guide',
-  kanban_board_luminous: 'Kanban Board',
+  kanban_board_luminous: 'Task Manager',
   leader_dashboard_luminous: 'Leader Dashboard',
   member_dashboard_luminous: 'Member Dashboard',
   modal_assign_a_task: 'Assign Task Modal',

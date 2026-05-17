@@ -93,7 +93,7 @@ export default function LocalProgressView({
                 : 'text-outline hover:text-on-surface'
             }`}
           >
-            📋 Tasks (Kanban)
+            📋 Task Manager
           </button>
           <button
             type="button"

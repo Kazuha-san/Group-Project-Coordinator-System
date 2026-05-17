@@ -22,13 +22,19 @@ export function useProjects(userId) {
     setLoading(true)
     setError(null)
 
-    if (userId === 'mock-dev-user-id') {
+    if (userId === 'mock-dev-user-id' || userId === 'member-2') {
+      const leaderId = 'mock-dev-user-id'
       setProjects([{
         id: 'demo-123',
         name: 'Nexus Alpha',
         description: 'AI-powered group coordination & project sync platform for high-performance student teams.',
         created_at: '2026-05-01T08:00:00Z',
-        project_members: [{ role: 'leader', users: { id: 'mock-dev-user-id', name: 'Developer User' } }]
+        leader_id: leaderId,
+        project_members: [
+          { role: 'leader', users: { id: leaderId, name: 'Alex Rivera', avatar_url: '', github_username: 'alexr' } },
+          { role: 'member', users: { id: 'member-2', name: 'Sarah Chen', avatar_url: '', github_username: 'sarahc' } },
+          { role: 'member', users: { id: 'member-3', name: 'Marcus Vance', avatar_url: '', github_username: 'marcusv' } },
+        ]
       }])
       setLoading(false)
       return

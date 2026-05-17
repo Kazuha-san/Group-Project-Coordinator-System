@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useToast } from '../ui/ToastProvider.jsx'
 
 /**
  * CreateTaskModal — modal form for creating a new task.
@@ -10,6 +11,7 @@ import { useState, useEffect } from 'react'
  *   onSuccess() — called after successful creation (triggers refetch)
  */
 export default function CreateTaskModal({ projectId, members, onClose, onSuccess }) {
+  const { addToast } = useToast()
   const [form, setForm] = useState({
     title: '',
     description: '',
@@ -49,6 +51,12 @@ export default function CreateTaskModal({ projectId, members, onClose, onSuccess
 
     setSubmitting(true)
     try {
+      if (projectId?.startsWith('demo')) {
+        addToast('Task created', 'success')
+        onSuccess?.()
+        onClose()
+        return
+      }
       const response = await fetch(
         `${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/api/tasks/create`,
         {
@@ -69,10 +77,12 @@ export default function CreateTaskModal({ projectId, members, onClose, onSuccess
         throw new Error(data.detail || `Server error: ${response.status}`)
       }
 
+      addToast('Task created', 'success')
       onSuccess()
       onClose()
     } catch (err) {
       setServerError(err.message || 'Failed to create task. Please try again.')
+      addToast(err.message || 'Failed to create task', 'error')
     } finally {
       setSubmitting(false)
     }

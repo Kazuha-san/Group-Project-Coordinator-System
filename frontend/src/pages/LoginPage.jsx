@@ -1,17 +1,19 @@
 import { useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext.jsx'
+import { useToast } from '../components/ui/ToastProvider.jsx'
 import { supabase } from '../lib/supabase.js'
 
 export default function LoginPage() {
-  const { user, isLoading, developerBypass } = useAuth()
+  const { user, userProfile, isLoading } = useAuth()
+  const { addToast } = useToast()
   const navigate = useNavigate()
 
   useEffect(() => {
     if (!isLoading && user) {
-      navigate('/dashboard', { replace: true })
+      navigate(userProfile?.role === 'teammate' ? '/member' : '/dashboard', { replace: true })
     }
-  }, [user, isLoading, navigate])
+  }, [user, userProfile, isLoading, navigate])
 
   const handleLogin = async (provider) => {
     const { error } = await supabase.auth.signInWithOAuth({
@@ -22,6 +24,7 @@ export default function LoginPage() {
     })
     if (error) {
       console.error('Login error:', error.message)
+      addToast(`Sign-in failed: ${error.message}`, 'error')
     }
   }
 
@@ -113,18 +116,15 @@ export default function LoginPage() {
               Continue with GitHub
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (developerBypass) {
-                  developerBypass()
-                  navigate('/dashboard')
-                }
-              }}
-              className="w-full h-12 rounded-lg bg-surface-container-lowest border border-outline-variant/50 text-outline font-bold text-sm flex items-center justify-center gap-2 hover:bg-surface-container-low transition-colors shadow-sm"
-            >
-              Developer Bypass
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => navigate('/demo-access')}
+                className="w-full h-12 rounded-lg bg-surface-container-lowest border border-outline-variant/50 text-outline font-bold text-sm flex items-center justify-center gap-2 hover:bg-surface-container-low transition-colors shadow-sm"
+              >
+                Developer Bypass
+              </button>
+            </div>
           </div>
 
           <p className="text-[11px] text-outline text-center leading-relaxed mt-2 font-medium">

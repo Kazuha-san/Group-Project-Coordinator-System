@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase.js'
+import { useToast } from '../ui/ToastProvider.jsx'
 
 /**
  * InviteMemberModal — search users by email or GitHub username and add them.
@@ -10,6 +11,7 @@ import { supabase } from '../../lib/supabase.js'
  *   onSuccess() — called after successful add (triggers team refetch)
  */
 export default function InviteMemberModal({ projectId, onClose, onSuccess }) {
+  const { addToast } = useToast()
   const [query, setQuery] = useState('')
   const [result, setResult] = useState(null)   // found user | null
   const [notFound, setNotFound] = useState(false)
@@ -61,6 +63,12 @@ export default function InviteMemberModal({ projectId, onClose, onSuccess }) {
     setAdding(true)
     setAddError(null)
     try {
+      if (projectId?.startsWith('demo')) {
+        addToast(`Added ${result.name || 'team member'}`, 'success')
+        onSuccess()
+        onClose()
+        return
+      }
       const res = await fetch(
         `${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/api/projects/${projectId}/members/add`,
         {
@@ -71,10 +79,12 @@ export default function InviteMemberModal({ projectId, onClose, onSuccess }) {
       )
       const data = await res.json()
       if (!res.ok) throw new Error(data.detail || `Error ${res.status}`)
+      addToast(`Added ${result.name || 'team member'}`, 'success')
       onSuccess()
       onClose()
     } catch (err) {
       setAddError(err.message || 'Failed to add member. Please try again.')
+      addToast(err.message || 'Failed to add member', 'error')
     } finally {
       setAdding(false)
     }

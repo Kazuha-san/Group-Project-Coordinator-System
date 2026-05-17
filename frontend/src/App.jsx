@@ -2,8 +2,10 @@ import { Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './contexts/AuthContext.jsx'
 import { ToastProvider } from './components/ui/ToastProvider.jsx'
 import LoginPage from './pages/LoginPage.jsx'
+import DemoAccessPage from './pages/DemoAccessPage.jsx'
 import AccountSetupPage from './pages/AccountSetupPage.jsx'
 import DashboardPage from './pages/DashboardPage.jsx'
+import MemberDashboardPage from './pages/MemberDashboardPage.jsx'
 import ProjectPage from './pages/ProjectPage.jsx'
 
 function AuthSpinner() {
@@ -34,8 +36,8 @@ function ProtectedRoute({ children }) {
   if (isLoading || profileLoading) return <AuthSpinner />
   if (!user) return <Navigate to="/" replace />
 
-  // If user has no github_username, redirect to setup
-  if (userProfile && !userProfile.github_username) {
+  // If user has no profile yet, or has not completed setup, redirect to setup
+  if (!userProfile || !userProfile.github_username) {
     return <Navigate to="/setup" replace />
   }
 
@@ -49,7 +51,7 @@ function SetupRoute({ children }) {
   if (isLoading || profileLoading) return <AuthSpinner />
   if (!user) return <Navigate to="/" replace />
 
-  // If user already has github_username, go to dashboard
+  // If user already completed setup, go to dashboard
   if (userProfile?.github_username) {
     return <Navigate to="/dashboard" replace />
   }
@@ -61,6 +63,8 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<LoginPage />} />
+
+      <Route path="/demo-access" element={<DemoAccessPage />} />
 
       <Route
         path="/setup"
@@ -76,6 +80,15 @@ function AppRoutes() {
         element={
           <ProtectedRoute>
             <DashboardPage />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/member"
+        element={
+          <ProtectedRoute>
+            <MemberDashboardPage />
           </ProtectedRoute>
         }
       />

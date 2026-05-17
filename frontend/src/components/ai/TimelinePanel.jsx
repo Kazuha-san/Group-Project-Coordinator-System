@@ -17,6 +17,24 @@ function daysUntil(dateStr) {
   return Math.ceil((new Date(dateStr) - new Date()) / (1000 * 60 * 60 * 24))
 }
 
+function parseMilestoneContent(content) {
+  if (!content) return []
+  if (Array.isArray(content)) return content
+  if (typeof content === 'string') {
+    try {
+      const parsed = JSON.parse(content)
+      if (Array.isArray(parsed)) return parsed
+      if (parsed && Array.isArray(parsed.milestones)) return parsed.milestones
+    } catch {
+      return []
+    }
+  }
+  if (typeof content === 'object' && Array.isArray(content.milestones)) {
+    return content.milestones
+  }
+  return []
+}
+
 export default function TimelinePanel({ projectId, deadline }) {
   const [milestones, setMilestones] = useState([])
   const [loading, setLoading] = useState(true)
@@ -37,9 +55,7 @@ export default function TimelinePanel({ projectId, deadline }) {
       if (sbErr) throw sbErr
 
       if (data && data.length > 0) {
-        const content = data[0].content
-        const list = Array.isArray(content) ? content : content?.milestones || []
-        setMilestones(list)
+        setMilestones(parseMilestoneContent(data[0].content))
       } else {
         setMilestones([])
       }

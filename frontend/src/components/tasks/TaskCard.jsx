@@ -25,9 +25,9 @@ function isOverdue(dateStr) {
 
 /**
  * TaskCard — individual draggable task card.
- * @param {{ task: object, isDragging: boolean }} props
+ * @param {{ task: object, isDragging: boolean, currentUserId?: string, isLeader?: boolean }} props
  */
-export default function TaskCard({ task, isDragging, onRaiseConflict }) {
+export default function TaskCard({ task, isDragging, onRaiseConflict, currentUserId, isLeader = false }) {
   const { attributes, listeners, setNodeRef, transform } = useDraggable({
     id: task.id,
     data: { status: task.status },
@@ -102,17 +102,19 @@ export default function TaskCard({ task, isDragging, onRaiseConflict }) {
       )}
 
       {/* Raise Conflict — stub */}
-      <button
-        type="button"
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => {
-          e.stopPropagation()
-          onRaiseConflict?.(task)
-        }}
-        className="w-full text-xs text-tertiary font-bold border border-tertiary/20 bg-tertiary/5 hover:bg-tertiary/10 rounded-lg py-1.5 transition-all duration-150 flex items-center justify-center gap-1"
-      >
-        ⚡ Raise Conflict
-      </button>
+      {task.assigned_to === currentUserId && !isLeader && (
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            onRaiseConflict?.(task)
+          }}
+          className="w-full text-xs text-tertiary font-bold border border-tertiary/20 bg-tertiary/5 hover:bg-tertiary/10 rounded-lg py-1.5 transition-all duration-150 flex items-center justify-center gap-1"
+        >
+          ⚡ Raise Conflict
+        </button>
+      )}
     </div>
   )
 }

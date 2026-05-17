@@ -89,7 +89,7 @@ export default function GlobalProgressView({
                 : 'text-outline hover:text-on-surface'
             }`}
           >
-            📋 Tasks (Kanban)
+            📋 Task Manager
           </button>
           <button
             type="button"

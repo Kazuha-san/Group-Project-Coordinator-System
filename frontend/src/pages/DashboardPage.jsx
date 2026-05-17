@@ -35,7 +35,7 @@ export default function DashboardPage() {
       <div className="absolute bottom-[-10%] right-[-10%] w-[30%] h-[40%] rounded-full bg-secondary-fixed opacity-15 blur-[100px] z-0" />
 
       {/* Header */}
-      <header className="fixed top-0 left-0 w-full h-[64px] flex items-center justify-between px-6 z-10 glass-effect border-b border-surface-variant">
+      <header className="fixed top-0 left-0 w-full h-[64px] flex items-center justify-between px-6 z-50 glass-effect border-b border-surface-variant">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-primary to-primary-container flex items-center justify-center text-white text-sm font-bold">
             N
@@ -81,7 +81,7 @@ export default function DashboardPage() {
       </header>
 
       {/* Content */}
-      <main className="mx-auto max-w-6xl px-4 sm:px-6 pt-24 pb-12 z-10 relative">
+      <main className="mx-auto max-w-6xl px-4 sm:px-6 pt-24 pb-12 relative z-0">
         <div className="mb-8">
           <h1 className="font-headline-xl text-[28px] text-on-surface mb-1">
             Welcome back{userProfile?.name ? `, ${userProfile.name.split(' ')[0]}` : ''} 👋

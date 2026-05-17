@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useToast } from '../ui/ToastProvider.jsx'
 
 const GITHUB_REGEX = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(\/)?$/
 
@@ -11,6 +12,7 @@ const GITHUB_REGEX = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(\/)?$/
  *   onSuccess(project) — called with the newly created project
  */
 export default function CreateProjectModal({ currentUserId, onClose, onSuccess }) {
+  const { addToast } = useToast()
   const [form, setForm] = useState({
     name: '',
     description: '',
@@ -53,6 +55,12 @@ export default function CreateProjectModal({ currentUserId, onClose, onSuccess }
 
     setSubmitting(true)
     try {
+      if (import.meta.env.DEV || currentUserId?.startsWith?.('mock') || currentUserId === 'mock-dev-user-id') {
+        addToast('Project created', 'success')
+        onSuccess({ ...form, leader_id: currentUserId, id: `demo-project-${Date.now()}` })
+        onClose()
+        return
+      }
       const res = await fetch(
         `${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/api/projects/create`,
         {
@@ -63,10 +71,12 @@ export default function CreateProjectModal({ currentUserId, onClose, onSuccess }
       )
       const data = await res.json()
       if (!res.ok) throw new Error(data.detail || `Error ${res.status}`)
+      addToast('Project created', 'success')
       onSuccess(data)
       onClose()
     } catch (err) {
       setServerError(err.message || 'Failed to create project. Please try again.')
+      addToast(err.message || 'Failed to create project', 'error')
     } finally {
       setSubmitting(false)
     }

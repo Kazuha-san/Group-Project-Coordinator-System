@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import InviteMemberModal from './InviteMemberModal.jsx'
+import { useToast } from '../ui/ToastProvider.jsx'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 
@@ -14,6 +15,7 @@ const API = import.meta.env.VITE_API_URL || 'http://localhost:8000'
  *   onRefetch()   — trigger re-fetch of project data
  */
 export default function TeamPanel({ projectId, members, isLeader, currentUserId, onRefetch }) {
+  const { addToast } = useToast()
   const [showInvite, setShowInvite] = useState(false)
   const [actionError, setActionError] = useState(null)
   const [loadingId, setLoadingId] = useState(null) // member id currently being acted on
@@ -23,6 +25,11 @@ export default function TeamPanel({ projectId, members, isLeader, currentUserId,
     setLoadingId(newLeaderId)
     setActionError(null)
     try {
+      if (projectId?.startsWith('demo')) {
+        addToast('Leader updated', 'success')
+        onRefetch()
+        return
+      }
       const res = await fetch(`${API}/api/projects/${projectId}/members/transfer-leader`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -30,9 +37,11 @@ export default function TeamPanel({ projectId, members, isLeader, currentUserId,
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.detail || `Error ${res.status}`)
+      addToast('Leadership transferred', 'success')
       onRefetch()
     } catch (err) {
       setActionError(err.message)
+      addToast(err.message || 'Failed to transfer leader', 'error')
     } finally {
       setLoadingId(null)
     }
@@ -44,15 +53,22 @@ export default function TeamPanel({ projectId, members, isLeader, currentUserId,
     setLoadingId(userId)
     setActionError(null)
     try {
+      if (projectId?.startsWith('demo')) {
+        addToast(`Removed ${member?.name || 'member'}`, 'success')
+        onRefetch()
+        return
+      }
       const res = await fetch(
         `${API}/api/projects/${projectId}/members/${userId}?requester_id=${currentUserId}`,
         { method: 'DELETE' }
       )
       const data = await res.json()
       if (!res.ok) throw new Error(data.detail || `Error ${res.status}`)
+      addToast(`Removed ${member?.name || 'member'}`, 'success')
       onRefetch()
     } catch (err) {
       setActionError(err.message)
+      addToast(err.message || 'Failed to remove member', 'error')
     } finally {
       setLoadingId(null)
     }
