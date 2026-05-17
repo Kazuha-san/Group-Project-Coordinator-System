@@ -173,7 +173,13 @@ export default function App() {
       if (!isMounted) return
 
       if (error) {
-        setAuthState({ status: 'unauthenticated', userId: '', token: '', error: error.message || 'Failed to load session' })
+        const isMissingSession = error.message?.includes('Auth session') || error.name === 'AuthSessionMissingError'
+        setAuthState({
+          status: 'unauthenticated',
+          userId: '',
+          token: '',
+          error: isMissingSession ? '' : (error.message || 'Failed to load session')
+        })
         return
       }
 
