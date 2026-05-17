@@ -63,12 +63,7 @@ export default function InviteMemberModal({ projectId, onClose, onSuccess }) {
     setAdding(true)
     setAddError(null)
     try {
-      if (projectId?.startsWith('demo')) {
-        addToast(`Added ${result.name || 'team member'}`, 'success')
-        onSuccess()
-        onClose()
-        return
-      }
+
       const res = await fetch(
         `${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/api/projects/${projectId}/members/add`,
         {

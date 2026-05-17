@@ -151,31 +151,6 @@ export default function KanbanBoard({ projectId, currentUserId, embedMode = fals
   useEffect(() => {
     if (!projectId) return
 
-    if (projectId.startsWith('demo')) {
-      const mockMembers = [
-        {
-          id: 'mock-dev-user-id',
-          name: 'Alex Rivera (You)',
-          avatar_url: '',
-          github_username: 'Kazuha-san',
-        },
-        {
-          id: 'member-2',
-          name: 'Sarah Chen',
-          avatar_url: '',
-          github_username: 'sarahchen',
-        },
-        {
-          id: 'member-3',
-          name: 'Marcus Vance',
-          avatar_url: '',
-          github_username: 'marcusv',
-        },
-      ]
-      setMembers(mockMembers)
-      return
-    }
-
     supabase
       .from('project_members')
       .select('user_id, users(id, name, avatar_url)')
@@ -215,13 +190,7 @@ export default function KanbanBoard({ projectId, currentUserId, embedMode = fals
 
   // Update task status in Supabase (Realtime will sync the UI automatically)
   const updateTaskStatus = useCallback(async (taskId, newStatus) => {
-    if (projectId.startsWith('demo')) {
-      // Instantly update task locally for high-fidelity interactive simulation!
-      setLocalTasks((prev) =>
-        prev.map((t) => (t.id === taskId ? { ...t, status: newStatus } : t))
-      )
-      return
-    }
+
     try {
       await tasksApi.updateStatus(taskId, newStatus)
     } catch (err) {

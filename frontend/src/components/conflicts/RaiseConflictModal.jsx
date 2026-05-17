@@ -84,15 +84,6 @@ export default function RaiseConflictModal({
 
     setSubmitting(true)
     try {
-      if (projectId?.startsWith('demo')) {
-        setSuccessMessage('Your report has been submitted. Your leader will review it shortly.')
-        addToast('Conflict report submitted', 'success')
-        onSuccess?.()
-        window.setTimeout(() => {
-          onClose()
-        }, 900)
-        return
-      }
       const payload = {
         project_id: projectId,
         raised_by: currentUserId,

@@ -51,12 +51,6 @@ export default function CreateTaskModal({ projectId, members, onClose, onSuccess
 
     setSubmitting(true)
     try {
-      if (projectId?.startsWith('demo')) {
-        addToast('Task created', 'success')
-        onSuccess?.()
-        onClose()
-        return
-      }
       const response = await fetch(
         `${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/api/tasks/create`,
         {

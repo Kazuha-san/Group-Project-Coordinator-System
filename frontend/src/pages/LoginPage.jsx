@@ -5,7 +5,7 @@ import { useToast } from '../components/ui/ToastProvider.jsx'
 import { supabase } from '../lib/supabase.js'
 
 export default function LoginPage() {
-  const { user, userProfile, isLoading } = useAuth()
+  const { user, userProfile, isLoading, developerBypass } = useAuth()
   const { addToast } = useToast()
   const navigate = useNavigate()
 
@@ -119,7 +119,10 @@ export default function LoginPage() {
             <div className="relative">
               <button
                 type="button"
-                onClick={() => navigate('/demo-access')}
+                onClick={() => {
+                  developerBypass()
+                  navigate('/dashboard')
+                }}
                 className="w-full h-12 rounded-lg bg-surface-container-lowest border border-outline-variant/50 text-outline font-bold text-sm flex items-center justify-center gap-2 hover:bg-surface-container-low transition-colors shadow-sm"
               >
                 Developer Bypass
@@ -138,3 +141,4 @@ export default function LoginPage() {
     </div>
   )
 }
+

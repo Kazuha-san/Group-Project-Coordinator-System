@@ -26,13 +26,6 @@ function BottleneckPanel({ projectId }) {
     if (!projectId) return
     setLoading(true); setError(null)
     try {
-      if (projectId.startsWith('demo')) {
-        setBottlenecks([
-          { severity: 'medium', title: 'Task handoff delay', description: 'One member is carrying multiple in-progress items. Rebalance before the deadline.' },
-          { severity: 'low', title: 'Docs review pending', description: 'A short review pass on the latest changes will reduce merge risk.' },
-        ])
-        return
-      }
       const data = await agents.getBottlenecks(projectId)
       setBottlenecks(data?.bottlenecks || data || [])
     } catch (err) { setError(err.message || 'Failed to load') }
@@ -88,13 +81,7 @@ function SummaryPanel({ projectId }) {
     if (!projectId) return
     setLoading(true); setError(null)
     try {
-      if (projectId.startsWith('demo')) {
-        setSummaries([
-          { title: 'Today', summary: 'Task progress is steady. Focus on finishing the in-progress work and reviewing the open task.' },
-          { title: 'Yesterday', summary: 'A teammate completed a task and the project maintained momentum with no major blockers.' },
-        ])
-        return
-      }
+
       const data = await agents.triggerSummary(projectId)
       const list = Array.isArray(data) ? data : data?.summaries ? data.summaries : [data]
       setSummaries(list.slice(0, 7))

@@ -55,12 +55,6 @@ export default function CreateProjectModal({ currentUserId, onClose, onSuccess }
 
     setSubmitting(true)
     try {
-      if (import.meta.env.DEV || currentUserId?.startsWith?.('mock') || currentUserId === 'mock-dev-user-id') {
-        addToast('Project created', 'success')
-        onSuccess({ ...form, leader_id: currentUserId, id: `demo-project-${Date.now()}` })
-        onClose()
-        return
-      }
       const res = await fetch(
         `${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/api/projects/create`,
         {

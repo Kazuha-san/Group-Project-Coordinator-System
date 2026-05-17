@@ -25,11 +25,7 @@ export default function TeamPanel({ projectId, members, isLeader, currentUserId,
     setLoadingId(newLeaderId)
     setActionError(null)
     try {
-      if (projectId?.startsWith('demo')) {
-        addToast('Leader updated', 'success')
-        onRefetch()
-        return
-      }
+
       const res = await fetch(`${API}/api/projects/${projectId}/members/transfer-leader`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -53,11 +49,7 @@ export default function TeamPanel({ projectId, members, isLeader, currentUserId,
     setLoadingId(userId)
     setActionError(null)
     try {
-      if (projectId?.startsWith('demo')) {
-        addToast(`Removed ${member?.name || 'member'}`, 'success')
-        onRefetch()
-        return
-      }
+
       const res = await fetch(
         `${API}/api/projects/${projectId}/members/${userId}?requester_id=${currentUserId}`,
         { method: 'DELETE' }

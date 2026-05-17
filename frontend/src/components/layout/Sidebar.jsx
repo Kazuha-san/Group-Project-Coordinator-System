@@ -21,8 +21,6 @@ export default function Sidebar({ projectName, isLeader, userProfile, active, on
     { id: 'github', label: 'GitHub', icon: '🔗' },
   ]
 
-  const items = isLeader ? leaderItems : memberItems
-
   return (
     <aside className="fixed left-0 top-0 bottom-0 w-64 bg-white border-r border-surface-container z-50 flex flex-col">
       <div className="px-5 py-6 flex items-start gap-3">
@@ -45,19 +43,35 @@ export default function Sidebar({ projectName, isLeader, userProfile, active, on
       </div>
 
       <nav className="flex-1 overflow-auto px-2 py-4">
-        <ul className="space-y-1">
-          {items.map((it) => (
-            <li key={it.id}>
-              <button
-                onClick={() => onSelect(it.id)}
-                className={`w-full flex items-center gap-3 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${active === it.id ? 'bg-primary/10 text-primary shadow-inner' : 'text-on-surface hover:bg-surface-container-low'}`}
-              >
-                <span className="w-6 text-center text-lg">{it.icon}</span>
-                <span className="truncate">{it.label}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        {isLeader ? (
+          <ul className="space-y-1">
+            {leaderItems.map((it) => (
+              <li key={it.id}>
+                <button
+                  onClick={() => onSelect(it.id)}
+                  className={`w-full flex items-center gap-3 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${active === it.id ? 'bg-primary/10 text-primary shadow-inner' : 'text-on-surface hover:bg-surface-container-low'}`}
+                >
+                  <span className="w-6 text-center text-lg">{it.icon}</span>
+                  <span className="truncate">{it.label}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <ul className="space-y-1">
+            {memberItems.map((it) => (
+              <li key={it.id}>
+                <button
+                  onClick={() => onSelect(it.id)}
+                  className={`w-full flex items-center gap-3 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${active === it.id ? 'bg-primary/10 text-primary shadow-inner' : 'text-on-surface hover:bg-surface-container-low'}`}
+                >
+                  <span className="w-6 text-center text-lg">{it.icon}</span>
+                  <span className="truncate">{it.label}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </nav>
 
       <div className="px-4 py-4 border-t border-surface-container">
