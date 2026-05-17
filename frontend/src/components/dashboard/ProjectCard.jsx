@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { supabase } from '../../lib/supabase'
+import { supabase } from '../../lib/supabase.js'
 
 /**
  * ProjectCard — shown in the main dashboard, lists all user projects.
@@ -56,17 +56,17 @@ export default function ProjectCard({ project, currentUserId, onClick }) {
       type="button"
       id={`project-card-${project.id}`}
       onClick={onClick}
-      className="w-full text-left bg-slate-900 border border-slate-700/40 hover:border-indigo-500/40 rounded-xl p-5 transition-all duration-200 hover:shadow-xl hover:shadow-black/20 hover:-translate-y-0.5 group"
+      className="w-full text-left bg-surface-container-lowest border border-surface-container hover:border-primary rounded-xl p-5 transition-all duration-200 hover:shadow-xl soft-shadow hover:-translate-y-0.5 group"
     >
       {/* Header row */}
       <div className="flex items-start justify-between gap-3 mb-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <h3 className="text-sm font-semibold text-slate-100 group-hover:text-indigo-300 transition-colors truncate">
+            <h3 className="text-sm font-bold text-on-surface group-hover:text-primary transition-colors truncate">
               {project.name}
             </h3>
             {isLeader && (
-              <span className="flex-shrink-0 text-xs font-medium px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-400 border border-amber-400/20">
+              <span className="flex-shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
                 👑 Leader
               </span>
             )}
@@ -80,7 +80,7 @@ export default function ProjectCard({ project, currentUserId, onClick }) {
             target="_blank"
             rel="noreferrer"
             onClick={(e) => e.stopPropagation()}
-            className="flex-shrink-0 text-slate-500 hover:text-slate-300 transition-colors"
+            className="flex-shrink-0 text-outline hover:text-primary transition-colors"
             title="Open GitHub repo"
           >
             <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
@@ -91,7 +91,7 @@ export default function ProjectCard({ project, currentUserId, onClick }) {
       </div>
 
       {/* Description */}
-      <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed mb-4">
+      <p className="text-xs text-on-surface-variant line-clamp-2 leading-relaxed mb-4">
         {project.description}
       </p>
 
@@ -99,14 +99,14 @@ export default function ProjectCard({ project, currentUserId, onClick }) {
       {taskStats.total > 0 && (
         <div className="mb-4">
           <div className="flex items-center justify-between mb-1">
-            <span className="text-xs text-slate-500">Progress</span>
-            <span className="text-xs text-slate-400 font-medium">
+            <span className="text-xs text-outline font-semibold">Progress</span>
+            <span className="text-xs text-on-surface-variant font-semibold">
               {taskStats.done}/{taskStats.total} tasks
             </span>
           </div>
-          <div className="h-1.5 bg-slate-800 rounded-full overflow-hidden">
+          <div className="h-1.5 bg-surface-container rounded-full overflow-hidden">
             <div
-              className="h-full bg-gradient-to-r from-indigo-500 to-indigo-400 rounded-full transition-all duration-500"
+              className="h-full bg-gradient-to-r from-primary to-secondary rounded-full transition-all duration-500"
               style={{ width: `${progress}%` }}
             />
           </div>
@@ -118,30 +118,30 @@ export default function ProjectCard({ project, currentUserId, onClick }) {
         {/* Leader avatar */}
         <div className="flex items-center gap-2">
           {leaderAvatar ? (
-            <img src={leaderAvatar} alt={leaderName} className="w-6 h-6 rounded-full ring-1 ring-slate-600" />
+            <img src={leaderAvatar} alt={leaderName} className="w-6 h-6 rounded-lg border border-outline-variant" />
           ) : (
-            <div className="w-6 h-6 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-xs font-bold text-white ring-1 ring-slate-600">
+            <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-[10px] font-bold text-white">
               {leaderName.charAt(0).toUpperCase()}
             </div>
           )}
-          <span className="text-xs text-slate-500 truncate max-w-[100px]">{leaderName}</span>
+          <span className="text-xs text-on-surface-variant font-medium truncate max-w-[100px]">{leaderName}</span>
         </div>
 
         <div className="flex items-center gap-3">
           {/* Member count */}
-          <span className="text-xs text-slate-500">
+          <span className="text-xs text-on-surface-variant font-medium">
             👥 {memberCount} member{memberCount !== 1 ? 's' : ''}
           </span>
 
           {/* Deadline */}
           {project.deadline && (
             <span
-              className={`text-xs font-medium px-2 py-0.5 rounded-full ${
+              className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
                 isOverdue
-                  ? 'bg-red-900/50 text-red-400'
+                  ? 'bg-error-container text-error'
                   : isUrgent
-                  ? 'bg-orange-900/50 text-orange-400'
-                  : 'bg-slate-800 text-slate-500'
+                  ? 'bg-tertiary-fixed text-on-tertiary-fixed'
+                  : 'bg-surface-container-low text-outline border border-surface-container'
               }`}
             >
               {isOverdue ? '⚠ Overdue' : isUrgent ? `⏰ ${deadlineDays}d left` : `📅 ${formatDeadline(project.deadline)}`}

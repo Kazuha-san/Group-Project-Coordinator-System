@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { github as githubApi } from '../lib/api'
+import { github as githubApi } from '../lib/api.js'
 import {
   calcDeadlineHealth,
   calcMemberCombinedScore,
@@ -7,8 +7,8 @@ import {
   calcMemberTaskProgress,
   calcProjectProgress,
 } from '../lib/progress'
-import { useProject } from './useProject'
-import { useTasks } from './useTasks'
+import { useProject } from './useProject.js'
+import { useTasks } from './useTasks.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -129,6 +129,34 @@ export function useProgress(projectId, currentUserId) {
 
     setGithubLoading(true)
     setGithubError(null)
+
+    if (projectId.startsWith('demo')) {
+      const mockSnapshot = {
+        commits: [
+          {
+            sha: 'sha-1',
+            message: 'feat: launch primary Luminous UI theme layout',
+            committed_at: '2026-05-17T12:00:00Z',
+            author: { login: 'Kazuha-san', name: 'Alex Rivera' },
+          },
+          {
+            sha: 'sha-2',
+            message: 'docs: detail coordinator design tokens and widgets',
+            committed_at: '2026-05-16T14:30:00Z',
+            author: { login: 'Kazuha-san', name: 'Alex Rivera' },
+          },
+          {
+            sha: 'sha-3',
+            message: 'refactor: optimize dynamic layout query responsiveness',
+            committed_at: '2026-05-15T09:15:00Z',
+            author: { login: 'sarahchen', name: 'Sarah Chen' },
+          },
+        ],
+      }
+      setGithubSnapshot(mockSnapshot)
+      setGithubLoading(false)
+      return
+    }
 
     try {
       const snapshot = await githubApi.getSnapshot(projectId)

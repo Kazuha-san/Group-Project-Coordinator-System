@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { conflicts } from '../../lib/api'
+import { conflicts } from '../../lib/api.js'
+import { useToast } from '../ui/ToastProvider.jsx'
 
 const DEFAULT_FORM = {
   type: 'task_conflict',
@@ -23,6 +24,7 @@ export default function RaiseConflictModal({
   onClose,
   onSuccess,
 }) {
+  const { addToast } = useToast()
   const [form, setForm] = useState(DEFAULT_FORM)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState(null)
@@ -82,6 +84,15 @@ export default function RaiseConflictModal({
 
     setSubmitting(true)
     try {
+      if (projectId?.startsWith('demo')) {
+        setSuccessMessage('Your report has been submitted. Your leader will review it shortly.')
+        addToast('Conflict report submitted', 'success')
+        onSuccess?.()
+        window.setTimeout(() => {
+          onClose()
+        }, 900)
+        return
+      }
       const payload = {
         project_id: projectId,
         raised_by: currentUserId,
@@ -94,12 +105,14 @@ export default function RaiseConflictModal({
 
       await conflicts.raise(payload)
       setSuccessMessage('Your report has been submitted. Your leader will review it shortly.')
+      addToast('Conflict report submitted', 'success')
       onSuccess?.()
       window.setTimeout(() => {
         onClose()
       }, 900)
     } catch (err) {
       setError(err.message || 'Failed to submit conflict report')
+      addToast(err.message || 'Failed to submit conflict report', 'error')
     } finally {
       setSubmitting(false)
     }
@@ -109,7 +122,7 @@ export default function RaiseConflictModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 px-4 py-6 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 py-6 backdrop-blur-sm"
       onClick={(event) => event.target === event.currentTarget && onClose()}
     >
       <div className="w-full max-w-2xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl shadow-slate-950/20">

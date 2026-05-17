@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { useConflicts } from '../../hooks/useConflicts'
-import ConflictFeed from './ConflictFeed'
-import ConflictDetail from './ConflictDetail'
-import RaiseConflictModal from './RaiseConflictModal'
+import { useConflicts } from '../../hooks/useConflicts.js'
+import ConflictFeed from './ConflictFeed.jsx'
+import ConflictDetail from './ConflictDetail.jsx'
+import RaiseConflictModal from './RaiseConflictModal.jsx'
 
 export default function ConflictWorkspace({
   projectId,

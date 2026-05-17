@@ -1,227 +1,119 @@
-import { useEffect, useState } from 'react'
-import { useProgress } from './hooks/useProgress'
-import GlobalProgressView from './components/dashboard/GlobalProgressView'
-import LocalProgressView from './components/dashboard/LocalProgressView'
-import { supabase } from './lib/supabase'
+import { Routes, Route, Navigate } from 'react-router-dom'
+import { AuthProvider, useAuth } from './contexts/AuthContext.jsx'
+import { ToastProvider } from './components/ui/ToastProvider.jsx'
+import LoginPage from './pages/LoginPage.jsx'
+import DemoAccessPage from './pages/DemoAccessPage.jsx'
+import AccountSetupPage from './pages/AccountSetupPage.jsx'
+import DashboardPage from './pages/DashboardPage.jsx'
+import MemberDashboardPage from './pages/MemberDashboardPage.jsx'
+import ProjectPage from './pages/ProjectPage.jsx'
 
-/**
- * App.jsx — Top-level auth gate and progress dashboard wrapper.
- * Pass ?project_id=<uuid> in the URL during development.
- */
-function AuthenticatedApp({ currentUserId }) {
-  const params = new URLSearchParams(window.location.search)
-  const projectId = params.get('project_id') || ''
-  const initialConflictId = params.get('conflict_id') || ''
-  const progress = useProgress(projectId, currentUserId)
-
-  if (!projectId) {
-    return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center px-4">
-        <div className="text-center space-y-3 max-w-md">
-          <div className="text-4xl">📈</div>
-          <h1 className="text-xl font-semibold text-slate-200">The project</h1>
-          <p className="text-sm text-slate-500">
-            Append <span className="bg-slate-800 px-1 rounded text-slate-300">?project_id=YOUR_UUID</span> to the URL to load a project.
-          </p>
-        </div>
-      </div>
-    )
-  }
-
-  const handleLogout = async () => {
-    await supabase.auth.signOut()
-  }
-
-  if (progress.loading) {
-    return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center px-4">
-        <div className="flex flex-col items-center gap-3 text-center">
-          <div className="h-12 w-12 rounded-full border-2 border-cyan-400/40 border-t-cyan-300 animate-spin" />
-          <p className="text-sm text-slate-400">Loading progress dashboard…</p>
-        </div>
-      </div>
-    )
-  }
-
-  if (progress.error) {
-    return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center px-4">
-        <div className="max-w-lg w-full rounded-2xl border border-rose-500/30 bg-rose-950/40 p-6 text-center">
-          <p className="text-sm font-semibold text-rose-300 mb-1">Failed to load the project</p>
-          <p className="text-xs text-rose-200/70">{progress.error}</p>
-        </div>
-      </div>
-    )
-  }
-
+function AuthSpinner() {
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <div className="fixed right-4 top-4 z-20">
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="rounded-full border border-slate-700 bg-slate-900/90 px-4 py-2 text-sm font-medium text-slate-200 shadow-lg shadow-black/20 transition-colors hover:bg-slate-800"
-        >
-          Log out
-        </button>
+    <div className="min-h-screen bg-background flex items-center justify-center px-4">
+      <div className="flex flex-col items-center gap-4 text-center">
+        <div className="relative">
+          <div className="h-14 w-14 rounded-full border-[3px] border-primary/15 border-t-primary animate-spin" />
+          <div className="absolute inset-0 flex items-center justify-center">
+            <div className="w-6 h-6 rounded-md bg-gradient-to-br from-primary to-primary-container flex items-center justify-center text-white text-[10px] font-bold">
+              N
+            </div>
+          </div>
+        </div>
+        <div>
+          <p className="text-sm font-bold text-on-surface">Loading Nexus</p>
+          <p className="text-xs text-outline mt-0.5">Preparing your workspace…</p>
+        </div>
       </div>
-      {progress.isLeader || !currentUserId ? (
-        <GlobalProgressView
-          project={progress.project}
-          members={progress.members}
-          projectId={projectId}
-          tasks={progress.tasks}
-          projectProgress={progress.projectProgress}
-          memberStats={progress.memberStats}
-          deadlineHealth={progress.deadlineHealth}
-          githubSnapshot={progress.githubSnapshot}
-          activityTimeline={progress.activityTimeline}
-          activitySeries={progress.activitySeries}
-          heatmap={progress.heatmap}
-          currentUserId={currentUserId}
-          isLeader={progress.isLeader || !currentUserId}
-          initialConflictId={initialConflictId}
-          onRefresh={progress.refetch}
-        />
-      ) : (
-        <LocalProgressView
-          project={progress.project}
-          members={progress.members}
-          projectId={projectId}
-          currentUserId={currentUserId}
-          isLeader={progress.isLeader}
-          initialConflictId={initialConflictId}
-          tasks={progress.tasks}
-          projectProgress={progress.projectProgress}
-          memberStats={progress.memberStats}
-          deadlineHealth={progress.deadlineHealth}
-          githubSnapshot={progress.githubSnapshot}
-          activitySeries={progress.activitySeries}
-          heatmap={progress.heatmap}
-          onRefresh={progress.refetch}
-        />
-      )}
     </div>
   )
 }
 
-function LoginScreen({ onGoogleLogin, onGithubLogin, authError }) {
+// Protected route wrapper — redirects to login if not authenticated
+function ProtectedRoute({ children }) {
+  const { user, userProfile, isLoading, profileLoading } = useAuth()
+
+  if (isLoading || profileLoading) return <AuthSpinner />
+  if (!user) return <Navigate to="/" replace />
+
+  // If user has no profile yet, or has not completed setup, redirect to setup
+  if (!userProfile || !userProfile.github_username) {
+    return <Navigate to="/setup" replace />
+  }
+
+  return children
+}
+
+// Setup route — only accessible when logged in but missing github_username
+function SetupRoute({ children }) {
+  const { user, userProfile, isLoading, profileLoading } = useAuth()
+
+  if (isLoading || profileLoading) return <AuthSpinner />
+  if (!user) return <Navigate to="/" replace />
+
+  // If user already completed setup, go to dashboard
+  if (userProfile?.github_username) {
+    return <Navigate to="/dashboard" replace />
+  }
+
+  return children
+}
+
+function AppRoutes() {
   return (
-    <div className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(56,189,248,0.18),_transparent_32%),linear-gradient(180deg,_#020617_0%,_#0f172a_100%)] flex items-center justify-center px-4 text-slate-100">
-      <div className="w-full max-w-md rounded-3xl border border-white/10 bg-slate-950/80 p-8 shadow-2xl shadow-black/30 backdrop-blur-xl">
-        <div className="mb-6 space-y-2 text-center">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-cyan-400/15 text-2xl">📈</div>
-          <h1 className="text-2xl font-semibold text-slate-50">Sign in to continue</h1>
-          <p className="text-sm text-slate-400">Use your Google or GitHub account to open the coordinator dashboard.</p>
-        </div>
+    <Routes>
+      <Route path="/" element={<LoginPage />} />
 
-        <div className="space-y-3">
-          <button
-            type="button"
-            onClick={onGoogleLogin}
-            className="w-full rounded-2xl bg-white px-4 py-3 text-sm font-semibold text-slate-900 transition-colors hover:bg-slate-100"
-          >
-            Continue with Google
-          </button>
-          <button
-            type="button"
-            onClick={onGithubLogin}
-            className="w-full rounded-2xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm font-semibold text-slate-100 transition-colors hover:bg-slate-800"
-          >
-            Continue with GitHub
-          </button>
-        </div>
+      <Route path="/demo-access" element={<DemoAccessPage />} />
 
-        {authError && (
-          <p className="mt-4 rounded-2xl border border-rose-500/30 bg-rose-950/40 px-4 py-3 text-sm text-rose-200">
-            {authError}
-          </p>
-        )}
-      </div>
-    </div>
+      <Route
+        path="/setup"
+        element={
+          <SetupRoute>
+            <AccountSetupPage />
+          </SetupRoute>
+        }
+      />
+
+      <Route
+        path="/dashboard"
+        element={
+          <ProtectedRoute>
+            <DashboardPage />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/member"
+        element={
+          <ProtectedRoute>
+            <MemberDashboardPage />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/project/:projectId"
+        element={
+          <ProtectedRoute>
+            <ProjectPage />
+          </ProtectedRoute>
+        }
+      />
+
+      {/* Fallback — redirect unknown routes to login */}
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   )
 }
 
 export default function App() {
-  const [authState, setAuthState] = useState({ status: 'loading', userId: '', error: '' })
-
-  useEffect(() => {
-    let isMounted = true
-
-    const syncUser = async () => {
-      const { data, error } = await supabase.auth.getUser()
-
-      if (!isMounted) return
-
-      if (error) {
-        setAuthState({ status: 'unauthenticated', userId: '', error: error.message || 'Failed to load session' })
-        return
-      }
-
-      setAuthState({
-        status: data.user ? 'authenticated' : 'unauthenticated',
-        userId: data.user?.id || '',
-        error: '',
-      })
-    }
-
-    syncUser()
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!isMounted) return
-
-      setAuthState({
-        status: session?.user ? 'authenticated' : 'unauthenticated',
-        userId: session?.user?.id || '',
-        error: '',
-      })
-    })
-
-    return () => {
-      isMounted = false
-      subscription.unsubscribe()
-    }
-  }, [])
-
-  const handleLogin = async (provider) => {
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider,
-      options: {
-        redirectTo: `${window.location.origin}${window.location.pathname}${window.location.search}`,
-      },
-    })
-
-    if (error) {
-      setAuthState((current) => ({
-        ...current,
-        status: 'unauthenticated',
-        error: error.message || 'Failed to start sign-in',
-      }))
-    }
-  }
-
-  if (authState.status === 'loading') {
-    return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center px-4">
-        <div className="flex flex-col items-center gap-3 text-center">
-          <div className="h-12 w-12 rounded-full border-2 border-cyan-400/40 border-t-cyan-300 animate-spin" />
-          <p className="text-sm text-slate-400">Checking your session…</p>
-        </div>
-      </div>
-    )
-  }
-
-  if (!authState.userId) {
-    return (
-      <LoginScreen
-        onGoogleLogin={() => handleLogin('google')}
-        onGithubLogin={() => handleLogin('github')}
-        authError={authState.error}
-      />
-    )
-  }
-
-  return <AuthenticatedApp currentUserId={authState.userId} />
+  return (
+    <AuthProvider>
+      <ToastProvider>
+        <AppRoutes />
+      </ToastProvider>
+    </AuthProvider>
+  )
 }

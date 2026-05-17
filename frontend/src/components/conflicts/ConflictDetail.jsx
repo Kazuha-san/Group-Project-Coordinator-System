@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { conflicts } from '../../lib/api'
-import { useConflictDetail } from '../../hooks/useConflictDetail'
-import ConflictStatusBadge from './ConflictStatusBadge'
+import { conflicts } from '../../lib/api.js'
+import { useConflictDetail } from '../../hooks/useConflictDetail.js'
+import ConflictStatusBadge from './ConflictStatusBadge.jsx'
 
 const ACTION_OPTIONS = [
   { value: 'task_reassigned', label: 'Reassign Task' },

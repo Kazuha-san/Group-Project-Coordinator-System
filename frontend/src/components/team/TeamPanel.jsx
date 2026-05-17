@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import InviteMemberModal from './InviteMemberModal'
+import InviteMemberModal from './InviteMemberModal.jsx'
+import { useToast } from '../ui/ToastProvider.jsx'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 
@@ -14,6 +15,7 @@ const API = import.meta.env.VITE_API_URL || 'http://localhost:8000'
  *   onRefetch()   — trigger re-fetch of project data
  */
 export default function TeamPanel({ projectId, members, isLeader, currentUserId, onRefetch }) {
+  const { addToast } = useToast()
   const [showInvite, setShowInvite] = useState(false)
   const [actionError, setActionError] = useState(null)
   const [loadingId, setLoadingId] = useState(null) // member id currently being acted on
@@ -23,6 +25,11 @@ export default function TeamPanel({ projectId, members, isLeader, currentUserId,
     setLoadingId(newLeaderId)
     setActionError(null)
     try {
+      if (projectId?.startsWith('demo')) {
+        addToast('Leader updated', 'success')
+        onRefetch()
+        return
+      }
       const res = await fetch(`${API}/api/projects/${projectId}/members/transfer-leader`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -30,9 +37,11 @@ export default function TeamPanel({ projectId, members, isLeader, currentUserId,
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.detail || `Error ${res.status}`)
+      addToast('Leadership transferred', 'success')
       onRefetch()
     } catch (err) {
       setActionError(err.message)
+      addToast(err.message || 'Failed to transfer leader', 'error')
     } finally {
       setLoadingId(null)
     }
@@ -44,27 +53,34 @@ export default function TeamPanel({ projectId, members, isLeader, currentUserId,
     setLoadingId(userId)
     setActionError(null)
     try {
+      if (projectId?.startsWith('demo')) {
+        addToast(`Removed ${member?.name || 'member'}`, 'success')
+        onRefetch()
+        return
+      }
       const res = await fetch(
         `${API}/api/projects/${projectId}/members/${userId}?requester_id=${currentUserId}`,
         { method: 'DELETE' }
       )
       const data = await res.json()
       if (!res.ok) throw new Error(data.detail || `Error ${res.status}`)
+      addToast(`Removed ${member?.name || 'member'}`, 'success')
       onRefetch()
     } catch (err) {
       setActionError(err.message)
+      addToast(err.message || 'Failed to remove member', 'error')
     } finally {
       setLoadingId(null)
     }
   }
 
   return (
-    <div className="bg-slate-900 border border-slate-700/40 rounded-xl overflow-hidden">
+    <div className="bg-surface-container-lowest border border-surface-container rounded-xl overflow-hidden soft-shadow">
       {/* Panel header */}
-      <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+      <div className="flex items-center justify-between px-5 py-4 border-b border-surface-container">
         <div>
-          <h2 className="text-sm font-semibold text-slate-100">Team Members</h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <h2 className="text-sm font-bold text-on-surface">Team Members</h2>
+          <p className="text-xs text-outline mt-0.5 font-medium">
             {members.length} member{members.length !== 1 ? 's' : ''}
           </p>
         </div>
@@ -73,7 +89,7 @@ export default function TeamPanel({ projectId, members, isLeader, currentUserId,
             id="invite-member-btn"
             type="button"
             onClick={() => setShowInvite(true)}
-            className="flex items-center gap-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg px-3 py-2 transition-all"
+            className="flex items-center gap-2 text-xs font-semibold text-on-primary bg-primary hover:bg-primary-fixed-dim rounded-lg px-3 py-2 transition-all shadow-sm"
           >
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
@@ -85,9 +101,9 @@ export default function TeamPanel({ projectId, members, isLeader, currentUserId,
 
       {/* Error banner */}
       {actionError && (
-        <div className="mx-5 mt-4 bg-red-950/60 border border-red-500/30 rounded-lg px-4 py-3 text-xs text-red-400 flex items-center justify-between">
+        <div className="mx-5 mt-4 bg-error-container border border-error/30 rounded-lg px-4 py-3 text-xs text-error font-medium flex items-center justify-between">
           <span>{actionError}</span>
-          <button onClick={() => setActionError(null)} className="ml-3 text-red-500 hover:text-red-300">✕</button>
+          <button onClick={() => setActionError(null)} className="ml-3 text-error hover:scale-105">✕</button>
         </div>
       )}
 
@@ -95,11 +111,11 @@ export default function TeamPanel({ projectId, members, isLeader, currentUserId,
       {members.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-center px-5">
           <div className="text-3xl mb-3">👥</div>
-          <p className="text-sm text-slate-400 mb-1">No members yet</p>
-          <p className="text-xs text-slate-600">Invite your teammates to get started</p>
+          <p className="text-sm text-on-surface-variant font-semibold mb-1">No members yet</p>
+          <p className="text-xs text-outline font-medium">Invite your teammates to get started</p>
         </div>
       ) : (
-        <ul className="divide-y divide-slate-800">
+        <ul className="divide-y divide-surface-container">
           {members.map((member) => {
             const isCurrentUser = member.id === currentUserId
             const memberIsLeader = member.role === 'leader'
@@ -109,17 +125,17 @@ export default function TeamPanel({ projectId, members, isLeader, currentUserId,
             return (
               <li
                 key={member.id}
-                className="flex items-center gap-4 px-5 py-4 hover:bg-slate-800/30 transition-colors"
+                className="flex items-center gap-4 px-5 py-4 hover:bg-surface-container-low transition-colors"
               >
                 {/* Avatar */}
                 {member.avatar_url ? (
                   <img
                     src={member.avatar_url}
                     alt={member.name}
-                    className="w-10 h-10 rounded-full ring-2 ring-slate-700 object-cover flex-shrink-0"
+                    className="w-10 h-10 rounded-lg border border-outline-variant object-cover flex-shrink-0"
                   />
                 ) : (
-                  <div className="w-10 h-10 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-sm font-bold text-white ring-2 ring-slate-700 flex-shrink-0">
+                  <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-sm font-bold text-white flex-shrink-0">
                     {avatarLetter}
                   </div>
                 )}
@@ -127,31 +143,31 @@ export default function TeamPanel({ projectId, members, isLeader, currentUserId,
                 {/* Info */}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-medium text-slate-200 truncate">
+                    <span className="text-sm font-semibold text-on-surface truncate">
                       {member.name}
                       {isCurrentUser && (
-                        <span className="ml-1.5 text-xs text-slate-500">(you)</span>
+                        <span className="ml-1.5 text-xs text-outline">(you)</span>
                       )}
                     </span>
                     {/* Role badge */}
                     <span
-                      className={`flex-shrink-0 text-xs font-medium px-2 py-0.5 rounded-full ${
+                      className={`flex-shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full ${
                         memberIsLeader
-                          ? 'bg-amber-400/15 text-amber-400 border border-amber-400/20'
-                          : 'bg-slate-700/60 text-slate-400'
+                          ? 'bg-primary/10 text-primary border border-primary/20'
+                          : 'bg-surface-container text-outline border border-surface-container-high'
                       }`}
                     >
                       {memberIsLeader ? '👑 Leader' : 'Member'}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500 truncate mt-0.5">{member.email}</p>
+                  <p className="text-xs text-outline font-medium truncate mt-0.5">{member.email}</p>
                   {member.github_username && (
                     <a
                       href={`https://github.com/${member.github_username}`}
                       target="_blank"
                       rel="noreferrer"
                       onClick={(e) => e.stopPropagation()}
-                      className="text-xs text-slate-600 hover:text-slate-400 transition-colors"
+                      className="text-xs text-primary hover:underline transition-colors font-medium"
                     >
                       @{member.github_username}
                     </a>
@@ -167,7 +183,7 @@ export default function TeamPanel({ projectId, members, isLeader, currentUserId,
                       type="button"
                       disabled={isLoading}
                       onClick={() => handleTransferLeader(member.id)}
-                      className="text-xs text-amber-400/80 border border-amber-400/20 bg-amber-400/5 hover:bg-amber-400/10 hover:text-amber-300 rounded-lg px-2.5 py-1.5 transition-all disabled:opacity-50 whitespace-nowrap"
+                      className="text-xs text-primary font-semibold border border-primary/20 bg-primary/5 hover:bg-primary/10 rounded-lg px-2.5 py-1.5 transition-all disabled:opacity-50 whitespace-nowrap"
                     >
                       {isLoading ? '…' : '👑 Make Leader'}
                     </button>
@@ -178,7 +194,7 @@ export default function TeamPanel({ projectId, members, isLeader, currentUserId,
                       type="button"
                       disabled={isLoading}
                       onClick={() => handleRemoveMember(member.id)}
-                      className="text-xs text-red-400/80 border border-red-400/20 bg-red-400/5 hover:bg-red-400/10 hover:text-red-300 rounded-lg px-2.5 py-1.5 transition-all disabled:opacity-50"
+                      className="text-xs text-error font-semibold border border-error/20 bg-error/5 hover:bg-error/10 rounded-lg px-2.5 py-1.5 transition-all disabled:opacity-50"
                     >
                       {isLoading ? '…' : 'Remove'}
                     </button>

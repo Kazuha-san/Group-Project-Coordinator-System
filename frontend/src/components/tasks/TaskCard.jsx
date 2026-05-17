@@ -1,9 +1,9 @@
 import { useDraggable } from '@dnd-kit/core'
 
 const STATUS_CONFIG = {
-  todo:        { label: 'To Do',       classes: 'bg-slate-700/80 text-slate-300' },
-  in_progress: { label: 'In Progress', classes: 'bg-blue-900/60 text-blue-300'  },
-  done:        { label: 'Done',        classes: 'bg-green-900/60 text-green-300' },
+  todo:        { label: 'To Do',       classes: 'bg-surface-container text-outline border border-surface-container-high' },
+  in_progress: { label: 'In Progress', classes: 'bg-primary/10 text-primary border border-primary/20'  },
+  done:        { label: 'Done',        classes: 'bg-secondary/10 text-secondary border border-secondary/20' },
 }
 
 function formatDate(dateStr) {
@@ -25,9 +25,9 @@ function isOverdue(dateStr) {
 
 /**
  * TaskCard — individual draggable task card.
- * @param {{ task: object, isDragging: boolean }} props
+ * @param {{ task: object, isDragging: boolean, currentUserId?: string, isLeader?: boolean }} props
  */
-export default function TaskCard({ task, isDragging, onRaiseConflict }) {
+export default function TaskCard({ task, isDragging, onRaiseConflict, currentUserId, isLeader = false }) {
   const { attributes, listeners, setNodeRef, transform } = useDraggable({
     id: task.id,
     data: { status: task.status },
@@ -50,11 +50,11 @@ export default function TaskCard({ task, isDragging, onRaiseConflict }) {
       {...listeners}
       {...attributes}
       className={[
-        'bg-slate-800 border rounded-lg p-4 cursor-grab active:cursor-grabbing select-none',
-        'transition-all duration-150 group',
+        'bg-surface-container-lowest border rounded-xl p-4 cursor-grab active:cursor-grabbing select-none',
+        'transition-all duration-150 group soft-shadow',
         isDragging
-          ? 'opacity-40 border-slate-600'
-          : 'border-slate-700/50 hover:border-slate-500/70 hover:shadow-lg hover:shadow-black/30 hover:-translate-y-0.5',
+          ? 'opacity-40 border-surface-container'
+          : 'border-surface-container hover:border-primary/50 hover:shadow-lg hover:-translate-y-0.5',
       ].join(' ')}
     >
       {/* Top row: avatar + status badge */}
@@ -63,56 +63,58 @@ export default function TaskCard({ task, isDragging, onRaiseConflict }) {
           <img
             src={task.users.avatar_url}
             alt={task.users.name || 'Assignee'}
-            className="w-8 h-8 rounded-full ring-2 ring-slate-600 object-cover flex-shrink-0"
+            className="w-8 h-8 rounded-lg border border-outline-variant object-cover flex-shrink-0"
           />
         ) : (
-          <div className="w-8 h-8 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-xs font-bold text-white ring-2 ring-slate-600 flex-shrink-0">
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-xs font-bold text-white flex-shrink-0">
             {avatarLetter}
           </div>
         )}
 
-        <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${badge.classes}`}>
+        <span className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full ${badge.classes}`}>
           {badge.label}
         </span>
       </div>
 
       {/* Title */}
-      <p className="text-sm font-semibold text-slate-100 leading-snug mb-1 line-clamp-2">
+      <p className="text-sm font-bold text-on-surface leading-snug mb-1 line-clamp-2">
         {task.title}
       </p>
 
       {/* Assignee name */}
       {task.users?.name && (
-        <p className="text-xs text-slate-500 mb-2 truncate">{task.users.name}</p>
+        <p className="text-xs text-outline font-semibold mb-2 truncate">{task.users.name}</p>
       )}
 
       {/* Description preview */}
       {task.description && (
-        <p className="text-xs text-slate-500 mb-2 line-clamp-2 leading-relaxed">
+        <p className="text-xs text-on-surface-variant mb-2 line-clamp-2 leading-relaxed">
           {task.description}
         </p>
       )}
 
       {/* Due date */}
       {formattedDate && (
-        <p className={`text-xs mb-3 flex items-center gap-1 ${overdue ? 'text-red-400 font-medium' : 'text-slate-500'}`}>
+        <p className={`text-xs mb-3 flex items-center gap-1 font-semibold ${overdue ? 'text-error' : 'text-outline'}`}>
           <span>{overdue ? '⚠' : '📅'}</span>
           <span>{overdue ? `Overdue · ${formattedDate}` : formattedDate}</span>
         </p>
       )}
 
       {/* Raise Conflict — stub */}
-      <button
-        type="button"
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => {
-          e.stopPropagation()
-          onRaiseConflict?.(task)
-        }}
-        className="w-full text-xs text-amber-400/80 border border-amber-400/20 bg-amber-400/5 hover:bg-amber-400/10 hover:text-amber-300 hover:border-amber-400/40 rounded-md py-1.5 transition-all duration-150 font-medium"
-      >
-        ⚡ Raise Conflict
-      </button>
+      {task.assigned_to === currentUserId && !isLeader && (
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            onRaiseConflict?.(task)
+          }}
+          className="w-full text-xs text-tertiary font-bold border border-tertiary/20 bg-tertiary/5 hover:bg-tertiary/10 rounded-lg py-1.5 transition-all duration-150 flex items-center justify-center gap-1"
+        >
+          ⚡ Raise Conflict
+        </button>
+      )}
     </div>
   )
 }

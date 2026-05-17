@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react'
-import { supabase } from '../../lib/supabase'
-import api from '../../lib/api'
+import { useToast } from '../ui/ToastProvider.jsx'
 
 /**
  * CreateTaskModal — modal form for creating a new task.
@@ -12,6 +11,7 @@ import api from '../../lib/api'
  *   onSuccess() — called after successful creation (triggers refetch)
  */
 export default function CreateTaskModal({ projectId, members, onClose, onSuccess }) {
+  const { addToast } = useToast()
   const [form, setForm] = useState({
     title: '',
     description: '',
@@ -51,6 +51,12 @@ export default function CreateTaskModal({ projectId, members, onClose, onSuccess
 
     setSubmitting(true)
     try {
+      if (projectId?.startsWith('demo')) {
+        addToast('Task created', 'success')
+        onSuccess?.()
+        onClose()
+        return
+      }
       const response = await fetch(
         `${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/api/tasks/create`,
         {
@@ -71,10 +77,12 @@ export default function CreateTaskModal({ projectId, members, onClose, onSuccess
         throw new Error(data.detail || `Server error: ${response.status}`)
       }
 
+      addToast('Task created', 'success')
       onSuccess()
       onClose()
     } catch (err) {
       setServerError(err.message || 'Failed to create task. Please try again.')
+      addToast(err.message || 'Failed to create task', 'error')
     } finally {
       setSubmitting(false)
     }
@@ -87,32 +95,32 @@ export default function CreateTaskModal({ projectId, members, onClose, onSuccess
 
   const inputClass = (field) =>
     [
-      'w-full bg-slate-800 border rounded-lg px-3 py-2.5 text-sm text-slate-200',
-      'placeholder:text-slate-600 focus:outline-none focus:ring-2 transition-all duration-150',
+      'w-full bg-surface-container-low border rounded-lg px-3 py-2.5 text-sm text-on-surface',
+      'placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all duration-150',
       errors[field]
-        ? 'border-red-500/60 focus:ring-red-500/30'
-        : 'border-slate-700/60 focus:ring-indigo-500/40 focus:border-indigo-500/50 hover:border-slate-600',
+        ? 'border-error focus:ring-error/20'
+        : 'border-surface-container hover:border-outline',
     ].join(' ')
 
   return (
     /* Backdrop */
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       {/* Modal panel */}
-      <div className="w-full max-w-md bg-slate-900 border border-slate-700/60 rounded-2xl shadow-2xl shadow-black/60 animate-[fadeInScale_0.2s_ease]">
+      <div className="w-full max-w-md bg-surface-container-lowest border border-surface-container rounded-xl shadow-2xl animate-[fadeInScale_0.2s_ease]">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-5 border-b border-slate-800">
+        <div className="flex items-center justify-between px-6 py-5 border-b border-surface-container">
           <div>
-            <h2 className="text-base font-semibold text-slate-100">Create New Task</h2>
-            <p className="text-xs text-slate-500 mt-0.5">Fill in the details to assign a task</p>
+            <h2 className="text-base font-bold text-on-surface">Create New Task</h2>
+            <p className="text-xs text-outline mt-0.5 font-medium">Fill in the details to assign a task</p>
           </div>
           <button
             type="button"
             id="close-modal-btn"
             onClick={onClose}
-            className="text-slate-500 hover:text-slate-300 hover:bg-slate-800 rounded-lg p-1.5 transition-all duration-150"
+            className="text-outline hover:text-on-surface hover:bg-surface-container-low rounded-lg p-1.5 transition-all duration-150"
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -124,15 +132,15 @@ export default function CreateTaskModal({ projectId, members, onClose, onSuccess
         <form onSubmit={handleSubmit} className="px-6 py-5 space-y-4">
           {/* Server error */}
           {serverError && (
-            <div className="bg-red-950/60 border border-red-500/30 rounded-lg px-4 py-3 text-xs text-red-400">
+            <div className="bg-error-container border border-error/30 rounded-lg px-4 py-3 text-xs text-error font-medium">
               {serverError}
             </div>
           )}
 
           {/* Title */}
           <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1.5">
-              Title <span className="text-red-400">*</span>
+            <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+              Title <span className="text-error">*</span>
             </label>
             <input
               id="task-title-input"
@@ -142,12 +150,12 @@ export default function CreateTaskModal({ projectId, members, onClose, onSuccess
               placeholder="e.g. Build the login page"
               className={inputClass('title')}
             />
-            {errors.title && <p className="mt-1 text-xs text-red-400">{errors.title}</p>}
+            {errors.title && <p className="mt-1 text-xs text-error font-medium">{errors.title}</p>}
           </div>
 
           {/* Description */}
           <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1.5">
+            <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
               Description
             </label>
             <textarea
@@ -162,8 +170,8 @@ export default function CreateTaskModal({ projectId, members, onClose, onSuccess
 
           {/* Assign To */}
           <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1.5">
-              Assign To <span className="text-red-400">*</span>
+            <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+              Assign To <span className="text-error">*</span>
             </label>
             <select
               id="task-assignee-select"
@@ -179,14 +187,14 @@ export default function CreateTaskModal({ projectId, members, onClose, onSuccess
               ))}
             </select>
             {errors.assigned_to && (
-              <p className="mt-1 text-xs text-red-400">{errors.assigned_to}</p>
+              <p className="mt-1 text-xs text-error font-medium">{errors.assigned_to}</p>
             )}
           </div>
 
           {/* Due Date */}
           <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1.5">
-              Due Date <span className="text-red-400">*</span>
+            <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+              Due Date <span className="text-error">*</span>
             </label>
             <input
               id="task-due-date-input"
@@ -194,9 +202,9 @@ export default function CreateTaskModal({ projectId, members, onClose, onSuccess
               value={form.due_date}
               onChange={(e) => handleChange('due_date', e.target.value)}
               min={new Date().toISOString().split('T')[0]}
-              className={inputClass('due_date') + ' [color-scheme:dark]'}
+              className={inputClass('due_date') + ' [color-scheme:light]'}
             />
-            {errors.due_date && <p className="mt-1 text-xs text-red-400">{errors.due_date}</p>}
+            {errors.due_date && <p className="mt-1 text-xs text-error font-medium">{errors.due_date}</p>}
           </div>
 
           {/* Actions */}
@@ -204,7 +212,7 @@ export default function CreateTaskModal({ projectId, members, onClose, onSuccess
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 text-sm font-medium text-slate-400 hover:text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700/60 hover:border-slate-600 rounded-lg py-2.5 transition-all duration-150"
+              className="flex-1 text-sm font-semibold text-outline hover:text-on-surface bg-surface-container-low hover:bg-surface-container border border-surface-container rounded-lg py-2.5 transition-all duration-150"
             >
               Cancel
             </button>
@@ -212,19 +220,9 @@ export default function CreateTaskModal({ projectId, members, onClose, onSuccess
               id="create-task-submit-btn"
               type="submit"
               disabled={submitting}
-              className="flex-1 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-800 disabled:opacity-60 rounded-lg py-2.5 transition-all duration-150 flex items-center justify-center gap-2"
+              className="flex-1 text-sm font-semibold text-on-primary bg-primary hover:bg-primary-fixed-dim disabled:opacity-60 rounded-lg py-2.5 transition-all duration-150 flex items-center justify-center gap-2 shadow-md"
             >
-              {submitting ? (
-                <>
-                  <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                  </svg>
-                  Creating…
-                </>
-              ) : (
-                'Create Task'
-              )}
+              {submitting ? 'Creating…' : 'Create Task'}
             </button>
           </div>
         </form>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { conflicts } from '../lib/api'
+import { conflicts } from '../lib/api.js'
+import { supabase } from '../lib/supabase.js'
 
 const STATUS_ORDER = {
   open: 0,
@@ -53,7 +54,30 @@ export function useConflicts(projectId, userId) {
 
   useEffect(() => {
     fetchConflicts()
-  }, [fetchConflicts])
+
+    if (!projectId) return
+
+    const channel = supabase
+      .channel(`conflicts_${projectId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'conflicts',
+          filter: `project_id=eq.${projectId}`,
+        },
+        () => {
+          // Re-fetch conflicts to maintain correct order and join data
+          fetchConflicts()
+        }
+      )
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [fetchConflicts, projectId])
 
   return { conflicts: conflictsList, loading, error, refetch: fetchConflicts }
 }

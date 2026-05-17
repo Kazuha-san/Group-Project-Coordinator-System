@@ -12,11 +12,11 @@ function formatMinutesAgo(timestamp) {
 }
 
 function commitHeatColor(count) {
-  if (count >= 4) return 'bg-emerald-400'
-  if (count === 3) return 'bg-emerald-500/80'
-  if (count === 2) return 'bg-emerald-700/70'
-  if (count === 1) return 'bg-sky-700/60'
-  return 'bg-slate-800'
+  if (count >= 4) return 'bg-[#1b5e20] text-white border border-[#1b5e20]'
+  if (count === 3) return 'bg-[#2e7d32] text-white border border-[#2e7d32]'
+  if (count === 2) return 'bg-[#4caf50]/80 text-white border border-[#4caf50]/50'
+  if (count === 1) return 'bg-primary/20 text-primary border border-primary/20'
+  return 'bg-surface-container border border-surface-container'
 }
 
 function severityLabelCount(issues) {
@@ -55,22 +55,22 @@ export default function GithubPanel({ projectId, githubSnapshot, heatmap = [], o
 
   if (!snapshot.polled_at && !commits.length && !pullRequests.length && !issues.length) {
     return (
-      <section className="rounded-3xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl shadow-black/20">
+      <section className="rounded-xl border border-surface-container bg-surface-container-lowest p-6 soft-shadow">
         <div className="flex items-center justify-between gap-3 mb-4">
           <div>
-            <h2 className="text-sm font-semibold text-slate-100">GitHub activity</h2>
-            <p className="text-xs text-slate-500">Cached repository snapshot</p>
+            <h2 className="text-sm font-semibold text-on-surface">GitHub activity</h2>
+            <p className="text-xs text-outline">Cached repository snapshot</p>
           </div>
           <button
             type="button"
             onClick={handleRefresh}
-            className="rounded-full border border-sky-500/30 bg-sky-500/10 px-4 py-2 text-xs font-medium text-sky-200 transition-colors hover:bg-sky-500/20 disabled:opacity-60"
+            className="rounded-full border border-primary bg-primary/10 px-4 py-2 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:opacity-60"
             disabled={refreshing}
           >
             {refreshing ? 'Refreshing…' : 'Refresh'}
           </button>
         </div>
-        <div className="rounded-2xl border border-dashed border-slate-700 bg-slate-950/60 px-4 py-8 text-center text-sm text-slate-500">
+        <div className="rounded-lg border border-dashed border-outline-variant bg-surface-container-low px-4 py-8 text-center text-sm text-outline">
           No GitHub data yet — connect your repo to see activity
         </div>
       </section>
@@ -78,16 +78,16 @@ export default function GithubPanel({ projectId, githubSnapshot, heatmap = [], o
   }
 
   return (
-    <section className="rounded-3xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl shadow-black/20">
+    <section className="rounded-xl border border-surface-container bg-surface-container-lowest p-6 soft-shadow">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
-          <h2 className="text-sm font-semibold text-slate-100">GitHub activity</h2>
-          <p className="text-xs text-slate-500">Last updated {formatMinutesAgo(snapshot.polled_at)}</p>
+          <h2 className="text-sm font-semibold text-on-surface">GitHub activity</h2>
+          <p className="text-xs text-outline">Last updated {formatMinutesAgo(snapshot.polled_at)}</p>
         </div>
         <button
           type="button"
           onClick={handleRefresh}
-          className="rounded-full border border-sky-500/30 bg-sky-500/10 px-4 py-2 text-xs font-medium text-sky-200 transition-colors hover:bg-sky-500/20 disabled:opacity-60"
+          className="rounded-full border border-primary bg-primary/10 px-4 py-2 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:opacity-60"
           disabled={refreshing}
         >
           {refreshing ? 'Refreshing…' : 'Refresh'}
@@ -97,7 +97,7 @@ export default function GithubPanel({ projectId, githubSnapshot, heatmap = [], o
       <div className="grid gap-6 lg:grid-cols-[1.1fr,0.9fr]">
         <div className="space-y-4">
           <div>
-            <div className="mb-2 flex items-center justify-between text-xs text-slate-500">
+            <div className="mb-2 flex items-center justify-between text-xs text-outline font-semibold">
               <span>Commit heatmap</span>
               <span>7 days</span>
             </div>
@@ -105,38 +105,38 @@ export default function GithubPanel({ projectId, githubSnapshot, heatmap = [], o
               {heatmap.map((day) => (
                 <div
                   key={day.day}
-                  className={`flex h-16 flex-col justify-between rounded-xl border border-slate-800 p-2 ${commitHeatColor(day.count)}`}
+                  className={`flex h-16 flex-col justify-between rounded-lg p-2 ${commitHeatColor(day.count)}`}
                 >
-                  <span className="text-[10px] font-medium text-white/80">{day.day}</span>
-                  <span className="text-xs font-semibold text-white">{day.count}</span>
+                  <span className="text-[10px] font-semibold uppercase">{day.day}</span>
+                  <span className="text-xs font-bold">{day.count}</span>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+          <div className="rounded-lg border border-surface-container bg-surface-container-low p-4">
             <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-100">Open pull requests</h3>
-              <span className="text-xs text-slate-500">{openPullRequests.length} open</span>
+              <h3 className="text-sm font-semibold text-on-surface">Open pull requests</h3>
+              <span className="text-xs text-outline">{openPullRequests.length} open</span>
             </div>
             <div className="space-y-3">
               {openPullRequests.length > 0 ? openPullRequests.slice(0, 5).map((pullRequest) => (
-                <div key={pullRequest.number} className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/80 p-3">
+                <div key={pullRequest.number} className="flex items-center gap-3 rounded-lg border border-surface-container bg-surface-container-lowest p-3 soft-shadow">
                   <img
                     src={pullRequest.user?.avatar_url || `https://api.dicebear.com/9.x/thumbs/svg?seed=${pullRequest.user?.login || pullRequest.number}`}
                     alt={pullRequest.user?.login || 'PR author'}
-                    className="h-9 w-9 rounded-full border border-slate-700 bg-slate-800 object-cover"
+                    className="h-9 w-9 rounded-lg border border-outline-variant object-cover"
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-slate-100">{pullRequest.title}</p>
-                    <p className="text-xs text-slate-500">#{pullRequest.number} by {pullRequest.user?.login || 'unknown'}</p>
+                    <p className="truncate text-sm font-medium text-on-surface">{pullRequest.title}</p>
+                    <p className="text-xs text-outline">#{pullRequest.number} by {pullRequest.user?.login || 'unknown'}</p>
                   </div>
-                  <span className="rounded-full bg-amber-100 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-amber-700">
+                  <span className="rounded-full bg-secondary/15 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-secondary">
                     Open
                   </span>
                 </div>
               )) : (
-                <p className="rounded-xl border border-dashed border-slate-800 px-4 py-6 text-center text-xs text-slate-500">
+                <p className="rounded-lg border border-dashed border-outline-variant px-4 py-6 text-center text-xs text-outline">
                   No open pull requests right now.
                 </p>
               )}
@@ -145,40 +145,40 @@ export default function GithubPanel({ projectId, githubSnapshot, heatmap = [], o
         </div>
 
         <div className="space-y-4">
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
-            <h3 className="text-sm font-semibold text-slate-100">Repository health</h3>
+          <div className="rounded-lg border border-surface-container bg-surface-container-low p-4">
+            <h3 className="text-sm font-semibold text-on-surface">Repository health</h3>
             <div className="mt-3 space-y-3 text-sm">
-              <div className="flex items-center justify-between rounded-xl bg-slate-900/80 px-3 py-2">
-                <span className="text-slate-400">README</span>
-                <span className={snapshot.readme_exists ? 'text-emerald-300' : 'text-rose-300'}>
+              <div className="flex items-center justify-between rounded-lg bg-surface-container-lowest px-3 py-2 border border-surface-container soft-shadow">
+                <span className="text-outline">README</span>
+                <span className={snapshot.readme_exists ? 'text-secondary font-semibold' : 'text-error font-semibold'}>
                   {snapshot.readme_exists ? 'Healthy' : 'Missing'}
                 </span>
               </div>
-              <div className="flex items-center justify-between rounded-xl bg-slate-900/80 px-3 py-2">
-                <span className="text-slate-400">Open issues</span>
-                <span className="text-slate-200">{issues.filter((issue) => issue.state === 'open').length}</span>
+              <div className="flex items-center justify-between rounded-lg bg-surface-container-lowest px-3 py-2 border border-surface-container soft-shadow">
+                <span className="text-outline">Open issues</span>
+                <span className="text-on-surface font-semibold">{issues.filter((issue) => issue.state === 'open').length}</span>
               </div>
               <div className="grid grid-cols-2 gap-2 text-xs">
                 {Object.entries(issueCounts).map(([label, count]) => (
-                  <div key={label} className="rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2">
-                    <div className="text-slate-500 capitalize">{label}</div>
-                    <div className="mt-1 text-sm font-semibold text-slate-100">{count}</div>
+                  <div key={label} className="rounded-lg border border-surface-container bg-surface-container-lowest px-3 py-2 soft-shadow">
+                    <div className="text-outline font-semibold capitalize">{label}</div>
+                    <div className="mt-1 text-sm font-bold text-on-surface">{count}</div>
                   </div>
                 ))}
               </div>
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
-            <h3 className="text-sm font-semibold text-slate-100">Latest commit volume</h3>
+          <div className="rounded-lg border border-surface-container bg-surface-container-low p-4">
+            <h3 className="text-sm font-semibold text-on-surface">Latest commit volume</h3>
             <div className="mt-3 grid grid-cols-2 gap-2">
-              <div className="rounded-xl bg-slate-900/80 px-3 py-3">
-                <div className="text-xs text-slate-500">Commits</div>
-                <div className="mt-1 text-xl font-semibold text-slate-100">{commits.length}</div>
+              <div className="rounded-lg bg-surface-container-lowest border border-surface-container px-3 py-3 soft-shadow">
+                <div className="text-xs text-outline font-semibold">Commits</div>
+                <div className="mt-1 text-xl font-bold text-on-surface">{commits.length}</div>
               </div>
-              <div className="rounded-xl bg-slate-900/80 px-3 py-3">
-                <div className="text-xs text-slate-500">Merged PRs</div>
-                <div className="mt-1 text-xl font-semibold text-slate-100">
+              <div className="rounded-lg bg-surface-container-lowest border border-surface-container px-3 py-3 soft-shadow">
+                <div className="text-xs text-outline font-semibold">Merged PRs</div>
+                <div className="mt-1 text-xl font-bold text-on-surface">
                   {pullRequests.filter((pullRequest) => pullRequest.merged_at).length}
                 </div>
               </div>

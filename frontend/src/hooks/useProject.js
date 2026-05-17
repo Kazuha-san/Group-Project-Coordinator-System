@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { supabase } from '../lib/supabase'
+import { supabase } from '../lib/supabase.js'
 
 /**
  * useProject — fetches a single project with all its members.
@@ -20,6 +20,53 @@ export function useProject(projectId, currentUserId) {
 
     setLoading(true)
     setError(null)
+
+    if (projectId.startsWith('demo')) {
+      // Return high-fidelity demo mock data
+      const mockProject = {
+        id: projectId,
+        name: 'Nexus Alpha',
+        description: 'AI-powered group coordination & project sync platform for high-performance student teams.',
+        github_repo_url: 'https://github.com/Kazuha-san/Group-Project-Coordinator-System',
+        deadline: '2026-06-30',
+        leader_id: 'mock-dev-user-id',
+        created_at: '2026-05-01T08:00:00Z',
+      }
+      const mockMembers = [
+        {
+          id: 'mock-dev-user-id',
+          name: 'Alex Rivera (You)',
+          email: 'alex@nexus.edu',
+          avatar_url: '',
+          github_username: 'Kazuha-san',
+          role: 'leader',
+          joined_at: '2026-05-01T08:00:00Z',
+        },
+        {
+          id: 'member-2',
+          name: 'Sarah Chen',
+          email: 'sarah@nexus.edu',
+          avatar_url: '',
+          github_username: 'sarahchen',
+          role: 'member',
+          joined_at: '2026-05-01T08:30:00Z',
+        },
+        {
+          id: 'member-3',
+          name: 'Marcus Vance',
+          email: 'marcus@nexus.edu',
+          avatar_url: '',
+          github_username: 'marcusv',
+          role: 'member',
+          joined_at: '2026-05-02T10:00:00Z',
+        },
+      ]
+      setProject(mockProject)
+      setMembers(mockMembers)
+      setIsLeader(true)
+      setLoading(false)
+      return
+    }
 
     try {
       const { data, error: sbError } = await supabase
