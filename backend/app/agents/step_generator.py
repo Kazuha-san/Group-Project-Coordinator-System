@@ -50,7 +50,7 @@ async def stream_steps_for_member(project_id: str, user_id: str) -> AsyncGenerat
     Yields plain text chunks suitable for a `StreamingResponse`.
     """
     # 1) Fetch member info
-    user_res = db.table("users").select("id, name").eq("id", user_id).maybe_single().execute()
+    user_res = db.table("users").select("id, name, github_username").eq("id", user_id).maybe_single().execute()
     user = user_res.data or {"name": "Member"}
 
     # 2) Fetch member's open tasks
@@ -62,7 +62,15 @@ async def stream_steps_for_member(project_id: str, user_id: str) -> AsyncGenerat
     snap_res = db.table("ai_outputs").select("content").eq("project_id", project_id).eq("type", "github_snapshot").order("created_at", desc=True).limit(1).execute()
     snapshot = snap_res.data[0].get("content") or {} if snap_res.data else {}
     if snapshot:
-        commits = [c for c in (snapshot.get("commits") or []) if (c.get("author") and (user.get("name") or '').lower() in (str(c.get("author", {}).get("login") or '') + ' ' + str(c.get("author", {}).get("name") or '')).lower())]
+        github_uname = user.get("github_username") or ''
+        name_lower = (user.get("name") or '').lower()
+        commits = [
+            c for c in (snapshot.get("commits") or [])
+            if c.get("author") and (
+                (github_uname and github_uname.lower() in str(c.get("author", {}).get("login") or '').lower()) or
+                (name_lower and name_lower in str(c.get("author", {}).get("name") or '').lower())
+            )
+        ]
 
     # 4) Upcoming deadlines
     upcoming = []

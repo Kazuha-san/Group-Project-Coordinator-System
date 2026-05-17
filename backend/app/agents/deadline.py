@@ -46,8 +46,19 @@ def days_until_deadline(project_deadline: str) -> int:
 
 def expected_progress_pct(project_stats: dict) -> int:
     try:
-        start = date.fromisoformat(project_stats.get("created_at"))
-        deadline = date.fromisoformat(project_stats.get("deadline"))
+        created_at_str = project_stats.get("created_at")
+        if not created_at_str:
+            return 0
+        try:
+            start = datetime.fromisoformat(created_at_str.replace("Z", "+00:00")).date()
+        except ValueError:
+            start = date.fromisoformat(created_at_str)
+
+        deadline_str = project_stats.get("deadline")
+        if not deadline_str:
+            return 0
+        deadline = date.fromisoformat(deadline_str)
+
         today = date.today()
         total_days = (deadline - start).days
         if total_days <= 0:

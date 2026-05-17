@@ -97,6 +97,8 @@ async def run_summary_agent(project_id: str) -> dict:
     members_rows = members_res.data or []
     members = [m.get("users") or {} for m in members_rows]
 
+    member_names = {m.get("id"): m.get("name") for m in members if m.get("id")}
+
     logger.info("Project: %s; members=%d", project.get("name"), len(members))
     logger.debug("Requesting summary generation from Gemini")
 
@@ -104,10 +106,27 @@ async def run_summary_agent(project_id: str) -> dict:
     since = (date.today() - timedelta(days=1)).isoformat()
     completed_res = db.table("tasks").select("id, title, assigned_to, created_at").eq("project_id", project_id).in_("status", ["done", "completed"]).order("created_at", desc=True).limit(10).execute()
     completed = completed_res.data or []
-    completed_list = [{"title": t.get("title"), "done_by": None} for t in completed]
+    completed_list = [{"title": t.get("title"), "done_by": member_names.get(t.get("assigned_to"), "Unknown")} for t in completed]
 
     in_progress_res = db.table("tasks").select("id, title, assigned_to, status, due_date").eq("project_id", project_id).neq("status", "done").execute()
     in_progress = in_progress_res.data or []
+
+    # Calculate overall progress and days remaining
+    total_tasks_res = db.table("tasks").select("id, status").eq("project_id", project_id).execute()
+    all_tasks = total_tasks_res.data or []
+    done_count = sum(1 for t in all_tasks if t.get("status") in ("done", "completed"))
+    total_count = len(all_tasks)
+    overall_progress_pct = f"{round((done_count / total_count) * 100)}%" if total_count > 0 else "0%"
+
+    deadline = project.get("deadline")
+    if deadline:
+        try:
+            days = (date.fromisoformat(deadline) - date.today()).days
+            days_until_deadline = f"{days} day(s)"
+        except Exception:
+            days_until_deadline = "N/A"
+    else:
+        days_until_deadline = "N/A"
 
     # 4) Latest github snapshot commits
     commits = []
@@ -125,6 +144,14 @@ async def run_summary_agent(project_id: str) -> dict:
     # 5) Open conflicts
     conflicts_res = db.table("conflicts").select("type, raised_by, description").eq("project_id", project_id).neq("status", "resolved").execute()
     open_conflicts = conflicts_res.data or []
+    conflicts_list = [
+        {
+            "type": c.get("type"),
+            "raised_by": member_names.get(c.get("raised_by"), "Unknown"),
+            "description": c.get("description")
+        }
+        for c in open_conflicts
+    ]
 
     # 6) Upcoming deadlines (next 7 days)
     upcoming_tasks = []
@@ -135,18 +162,18 @@ async def run_summary_agent(project_id: str) -> dict:
                 due_date = date.fromisoformat(due)
                 days = (due_date - date.today()).days
                 if days >= 0 and days <= 7:
-                    upcoming_tasks.append({"task": t.get("title"), "due_in_days": days, "assignee": t.get("assigned_to")})
+                    upcoming_tasks.append({"task": t.get("title"), "due_in_days": days, "assignee": member_names.get(t.get("assigned_to"), "Unknown")})
             except Exception:
                 continue
 
     activity = {
         "tasks_completed_since_last_summary": completed_list,
-        "tasks_in_progress": [{"title": t.get("title"), "assignee": t.get("assigned_to")} for t in in_progress],
+        "tasks_in_progress": [{"title": t.get("title"), "assignee": member_names.get(t.get("assigned_to"), "Unknown")} for t in in_progress],
         "new_commits": commits,
-        "open_conflicts": open_conflicts,
+        "open_conflicts": conflicts_list,
         "upcoming_deadlines": upcoming_tasks,
-        "overall_progress_pct": None,
-        "days_until_deadline": None,
+        "overall_progress_pct": overall_progress_pct,
+        "days_until_deadline": days_until_deadline,
     }
 
     prompt = _build_summary_prompt(project, members, activity)

@@ -10,6 +10,7 @@ import {
 import { useDroppable } from '@dnd-kit/core'
 import { supabase } from '../../lib/supabase'
 import { useTasks } from '../../hooks/useTasks'
+import { tasks as tasksApi } from '../../lib/api'
 import TaskCard from './TaskCard'
 import CreateTaskModal from './CreateTaskModal'
 import FilterBar from './FilterBar'
@@ -171,7 +172,12 @@ export default function KanbanBoard({ projectId, currentUserId }) {
 
   // Update task status in Supabase (Realtime will sync the UI automatically)
   const updateTaskStatus = useCallback(async (taskId, newStatus) => {
-    await supabase.from('tasks').update({ status: newStatus }).eq('id', taskId)
+    try {
+      await tasksApi.updateStatus(taskId, newStatus)
+    } catch (err) {
+      console.error('Failed to update task status:', err)
+      alert('Failed to update task status. You must be the assignee of this task or the project leader.')
+    }
   }, [])
 
   function handleDragStart({ active }) {
