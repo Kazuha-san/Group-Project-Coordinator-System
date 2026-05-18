@@ -100,7 +100,7 @@ app.include_router(conflicts.router, prefix="/api/conflicts", tags=["Conflicts"]
 app.include_router(tasks.router, prefix="/api/tasks", tags=["Tasks"])
 app.include_router(projects.router, prefix="/api/projects", tags=["Projects"])
 app.include_router(github.router, prefix="/api/github", tags=["GitHub"])
-app.include_router(user_router, prefix="/users", tags=["Users"])
+app.include_router(user_router, prefix="/api/users", tags=["Users"])
 app.include_router(agents_router.router, prefix="/api/agents", tags=["Agents"])
 
 @app.get("/")

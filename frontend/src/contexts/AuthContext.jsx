@@ -22,7 +22,7 @@ export function AuthProvider({ children }) {
     setProfileLoading(true)
     try {
       // Sync user (safety net — ensures row exists in users table)
-      await fetch(`${API_URL}/users/sync`, {
+      await fetch(`${API_URL}/api/users/sync`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -31,7 +31,7 @@ export function AuthProvider({ children }) {
       })
 
       // Fetch full profile
-      const res = await fetch(`${API_URL}/users/me`, {
+      const res = await fetch(`${API_URL}/api/users/me`, {
         headers: {
           Authorization: `Bearer ${currentSession.access_token}`,
         },
@@ -54,7 +54,7 @@ export function AuthProvider({ children }) {
   const updateProfile = useCallback(async (data) => {
     if (!session?.access_token) throw new Error('Not authenticated')
 
-    const res = await fetch(`${API_URL}/users/me`, {
+    const res = await fetch(`${API_URL}/api/users/me`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
