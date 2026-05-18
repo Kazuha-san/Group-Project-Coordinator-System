@@ -26,6 +26,9 @@ export default function MemberDashboardPage() {
     return new Date(right.created_at || 0) - new Date(left.created_at || 0)
   })
 
+  const ledProjects = visibleProjects.filter(p => p.leader_id === userId)
+  const assignedProjects = visibleProjects.filter(p => p.leader_id !== userId)
+
   return (
     <div className="min-h-screen bg-background relative overflow-hidden">
       <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] rounded-full bg-primary-fixed-dim opacity-15 blur-[100px] z-0" />
@@ -81,15 +84,38 @@ export default function MemberDashboardPage() {
         ) : projects.length === 0 ? (
           <EmptyState />
         ) : (
-          <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-            {visibleProjects.map((project) => (
-              <ProjectCard
-                key={project.id}
-                project={project}
-                currentUserId={userId}
-                onClick={() => navigate(`/project/${project.id}`)}
-              />
-            ))}
+          <div className="space-y-12">
+            {ledProjects.length > 0 && (
+              <div>
+                <h2 className="text-xl font-bold text-on-surface mb-4">Your projects</h2>
+                <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+                  {ledProjects.map((project) => (
+                    <ProjectCard
+                      key={project.id}
+                      project={project}
+                      currentUserId={userId}
+                      onClick={() => navigate(`/project/${project.id}`)}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+            
+            {assignedProjects.length > 0 && (
+              <div>
+                <h2 className="text-xl font-bold text-on-surface mb-4">Projects assigned to you</h2>
+                <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+                  {assignedProjects.map((project) => (
+                    <ProjectCard
+                      key={project.id}
+                      project={project}
+                      currentUserId={userId}
+                      onClick={() => navigate(`/project/${project.id}`)}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </main>

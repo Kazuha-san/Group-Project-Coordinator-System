@@ -13,7 +13,7 @@ export default function ConflictWorkspace({
   tasks = [],
   initialConflictId = '',
 }) {
-  const { conflicts, loading, error, refetch } = useConflicts(projectId, currentUserId)
+  const { conflicts = [], loading, error, refetch } = useConflicts(projectId, currentUserId)
   const [selectedConflictId, setSelectedConflictId] = useState(initialConflictId || '')
   const [showRaiseModal, setShowRaiseModal] = useState(false)
 
@@ -22,6 +22,19 @@ export default function ConflictWorkspace({
       setSelectedConflictId(initialConflictId)
     }
   }, [initialConflictId])
+
+  if (error) {
+    return (
+      <section className="rounded-3xl border border-red-200 bg-red-50 p-6 text-sm text-red-700 shadow-sm">
+        <p className="font-semibold">Failed to load conflict resolution panel</p>
+        <p className="mt-1 text-xs">{error}</p>
+      </section>
+    )
+  }
+
+  const safeConflicts = Array.isArray(conflicts) ? conflicts.filter(Boolean) : []
+  const safeMembers = Array.isArray(members) ? members.filter(Boolean) : []
+  const safeTasks = Array.isArray(tasks) ? tasks.filter(Boolean) : []
 
   return (
     <section className="space-y-4 rounded-3xl border border-slate-200 bg-slate-50/80 p-4 sm:p-6">
@@ -43,7 +56,7 @@ export default function ConflictWorkspace({
       </div>
 
       <ConflictFeed
-        conflicts={conflicts}
+        conflicts={safeConflicts}
         loading={loading}
         error={error}
         isLeader={isLeader}
@@ -57,7 +70,7 @@ export default function ConflictWorkspace({
           conflictId={selectedConflictId}
           currentUserId={currentUserId}
           isLeader={isLeader}
-          members={members}
+          members={safeMembers}
           onClose={() => setSelectedConflictId('')}
           onUpdated={refetch}
         />
@@ -67,8 +80,8 @@ export default function ConflictWorkspace({
         <RaiseConflictModal
           projectId={projectId}
           currentUserId={currentUserId}
-          members={members}
-          tasks={tasks}
+          members={safeMembers}
+          tasks={safeTasks}
           onClose={() => setShowRaiseModal(false)}
           onSuccess={refetch}
         />

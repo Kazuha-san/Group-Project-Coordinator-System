@@ -27,6 +27,13 @@ export default function DashboardPage() {
   const navigate = useNavigate()
 
   const avatarLetter = (userProfile?.name || userProfile?.email || 'U').charAt(0).toUpperCase()
+  
+  const ledProjects = projects.filter(p => 
+    p.project_members?.some(m => m.users?.id === userId && m.role === 'leader')
+  )
+  const assignedProjects = projects.filter(p => 
+    p.project_members?.some(m => m.users?.id === userId && m.role === 'member')
+  )
 
   return (
     <div className="min-h-screen bg-background relative overflow-hidden">
@@ -125,15 +132,38 @@ export default function DashboardPage() {
             </button>
           </div>
         ) : (
-          <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-            {projects.map((project) => (
-              <ProjectCard
-                key={project.id}
-                project={project}
-                currentUserId={userId}
-                onClick={() => navigate(`/project/${project.id}`)}
-              />
-            ))}
+          <div className="space-y-12">
+            {ledProjects.length > 0 && (
+              <div>
+                <h2 className="text-xl font-bold text-on-surface mb-4">Your Projects</h2>
+                <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+                  {ledProjects.map((project) => (
+                    <ProjectCard
+                      key={project.id}
+                      project={project}
+                      currentUserId={userId}
+                      onClick={() => navigate(`/project/${project.id}`, { state: { forceLeader: true } })}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+            
+            {assignedProjects.length > 0 && (
+              <div>
+                <h2 className="text-xl font-bold text-on-surface mb-4">Assigned Projects</h2>
+                <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+                  {assignedProjects.map((project) => (
+                    <ProjectCard
+                      key={project.id}
+                      project={project}
+                      currentUserId={userId}
+                      onClick={() => navigate(`/project/${project.id}`, { state: { forceLeader: false } })}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </main>

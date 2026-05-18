@@ -151,31 +151,6 @@ export default function KanbanBoard({ projectId, currentUserId, embedMode = fals
   useEffect(() => {
     if (!projectId) return
 
-    if (projectId.startsWith('demo')) {
-      const mockMembers = [
-        {
-          id: 'mock-dev-user-id',
-          name: 'Alex Rivera (You)',
-          avatar_url: '',
-          github_username: 'Kazuha-san',
-        },
-        {
-          id: 'member-2',
-          name: 'Sarah Chen',
-          avatar_url: '',
-          github_username: 'sarahchen',
-        },
-        {
-          id: 'member-3',
-          name: 'Marcus Vance',
-          avatar_url: '',
-          github_username: 'marcusv',
-        },
-      ]
-      setMembers(mockMembers)
-      return
-    }
-
     supabase
       .from('project_members')
       .select('user_id, users(id, name, avatar_url)')
@@ -195,6 +170,7 @@ export default function KanbanBoard({ projectId, currentUserId, embedMode = fals
     const list = Array.isArray(localTasks) ? localTasks : []
     console.log('KanbanBoard filteredTasks useMemo: list is:', list)
     return list.filter((task) => {
+      if (!task) return false
       if (filters.member !== 'all' && task.assigned_to !== filters.member) return false
       if (filters.status !== 'all' && task.status !== filters.status) return false
       if (!matchesDueFilter(task, filters.dueDate)) return false
@@ -206,22 +182,19 @@ export default function KanbanBoard({ projectId, currentUserId, embedMode = fals
   const tasksByStatus = useMemo(() => {
     const list = Array.isArray(filteredTasks) ? filteredTasks : []
     return COLUMNS.reduce((acc, col) => {
-      acc[col.id] = list.filter((t) => t.status === col.id)
+      acc[col.id] = list.filter((t) => t && t.status === col.id)
       return acc
     }, {})
   }, [filteredTasks])
 
-  const activeTask = useMemo(() => localTasks.find((t) => t.id === activeId), [localTasks, activeId])
+  const activeTask = useMemo(() => {
+    const list = Array.isArray(localTasks) ? localTasks : []
+    return list.find((t) => t && t.id === activeId)
+  }, [localTasks, activeId])
 
   // Update task status in Supabase (Realtime will sync the UI automatically)
   const updateTaskStatus = useCallback(async (taskId, newStatus) => {
-    if (projectId.startsWith('demo')) {
-      // Instantly update task locally for high-fidelity interactive simulation!
-      setLocalTasks((prev) =>
-        prev.map((t) => (t.id === taskId ? { ...t, status: newStatus } : t))
-      )
-      return
-    }
+
     try {
       await tasksApi.updateStatus(taskId, newStatus)
     } catch (err) {

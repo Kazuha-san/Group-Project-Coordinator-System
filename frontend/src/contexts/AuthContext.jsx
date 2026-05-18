@@ -83,7 +83,7 @@ export function AuthProvider({ children }) {
   const developerBypass = useCallback((mock = null) => {
     // If a mock user object is provided, use that identity.
     // Otherwise, fall back to the legacy developer identity.
-    const defaultMock = { id: 'mock-dev-user-id', email: 'dev@nexus.local', name: 'Developer User', github_username: 'dev', avatar_url: '' }
+    const defaultMock = { id: '00000000-0000-0000-0000-000000000000', email: 'dev@nexus.local', name: 'Developer User', github_username: 'dev', avatar_url: '' }
     const u = mock || defaultMock
 
     setSession({ access_token: 'mock-token', user: { id: u.id, email: u.email } })

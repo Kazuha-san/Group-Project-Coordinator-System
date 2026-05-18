@@ -61,6 +61,77 @@ async def _validate_github_repo(repo_url: str) -> bool:
 
 # ── Routes ────────────────────────────────────────────────────────────────────
 
+@router.get("")
+async def get_user_projects(current_user: dict = Depends(get_current_user)):
+    """List all projects that the current user belongs to (either as leader or member)."""
+    user_id = current_user["user_id"]
+    
+    # 1. Fetch project memberships for this user
+    memberships_res = (
+        db.table("project_members")
+        .select("project_id, role")
+        .eq("user_id", user_id)
+        .execute()
+    )
+    
+    if not memberships_res.data:
+        return []
+        
+    project_ids = [m["project_id"] for m in memberships_res.data]
+    
+    # 2. Fetch full project data with members
+    projects_res = (
+        db.table("projects")
+        .select("*, project_members(role, users(id, name, avatar_url))")
+        .in_("id", project_ids)
+        .order("created_at", desc=True)
+        .execute()
+    )
+    
+    # 3. Dynamically count task stats to bypass RLS securely
+    tasks_res = (
+        db.table("tasks")
+        .select("project_id, status")
+        .in_("project_id", project_ids)
+        .execute()
+    )
+    
+    tasks_by_project = {}
+    for t in (tasks_res.data or []):
+        p_id = t["project_id"]
+        tasks_by_project.setdefault(p_id, []).append(t)
+        
+    enriched_projects = []
+    for p in (projects_res.data or []):
+        p_tasks = tasks_by_project.get(p["id"], [])
+        total = len(p_tasks)
+        done = len([t for t in p_tasks if t["status"] in ("done", "completed")])
+        enriched_projects.append({
+            **p,
+            "total_tasks": total,
+            "done_tasks": done,
+        })
+        
+    return enriched_projects
+
+
+@router.get("/{project_id}")
+async def get_project(project_id: str, current_user: dict = Depends(get_current_user)):
+    """Fetch a single project with all its members."""
+    proj_res = (
+        db.table("projects")
+        .select("*, project_members(role, joined_at, users(id, name, email, avatar_url, github_username))")
+        .eq("id", project_id)
+        .maybe_single()
+        .execute()
+    )
+    
+    if not proj_res.data:
+        raise HTTPException(status_code=404, detail="Project not found")
+        
+    return proj_res.data
+
+
 @router.post("/create")
 async def create_project(body: CreateProjectRequest, current_user: dict = Depends(get_current_user)):
     """Create a new project, validate the GitHub repo, and add the creator as leader."""

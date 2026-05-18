@@ -53,11 +53,11 @@ export default function RaiseConflictModal({
   }, [onClose])
 
   const filteredTasks = useMemo(
-    () => tasks.filter((task) => !currentUserId || task.assigned_to === currentUserId || task.assigned_to),
+    () => (tasks || []).filter((task) => task && (!currentUserId || task.assigned_to === currentUserId || task.assigned_to)),
     [tasks, currentUserId]
   )
 
-  const teammateOptions = members.filter((member) => member.id !== currentUserId)
+  const teammateOptions = (members || []).filter((member) => member && member.id !== currentUserId)
 
   function updateField(field, value) {
     setForm((current) => ({ ...current, [field]: value }))
