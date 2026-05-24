@@ -1,223 +1,101 @@
-import { useState, useEffect } from 'react'
-import { useToast } from '../ui/ToastProvider.jsx'
+import { useState } from 'react'
+import { useApp } from '@/contexts/AppContext'
 
-/**
- * CreateTaskModal — modal form for creating a new task.
- *
- * Props:
- *   projectId   — UUID of the current project
- *   members     — array of { id, name, avatar_url } (project members)
- *   onClose()   — close the modal
- *   onSuccess() — called after successful creation (triggers refetch)
- */
-export default function CreateTaskModal({ projectId, members, onClose, onSuccess }) {
-  const { addToast } = useToast()
-  const [form, setForm] = useState({
-    title: '',
-    description: '',
-    assigned_to: '',
-    due_date: '',
-  })
-  const [errors, setErrors] = useState({})
-  const [submitting, setSubmitting] = useState(false)
-  const [serverError, setServerError] = useState(null)
+export default function CreateTaskModal({ onClose, onSubmit }) {
+  const { members: teamMembers, addTask } = useApp()
+  const [title, setTitle] = useState('')
+  const [desc, setDesc] = useState('')
+  const [assignee, setAssignee] = useState('')
+  const [dueDate, setDueDate] = useState('')
+  const [priority, setPriority] = useState('medium')
+  const [creating, setCreating] = useState(false)
+  const [showAssigneeDropdown, setShowAssigneeDropdown] = useState(false)
 
-  // Close on Escape key
-  useEffect(() => {
-    function handleKey(e) {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', handleKey)
-    return () => window.removeEventListener('keydown', handleKey)
-  }, [onClose])
+  const selectedMember = teamMembers.find(m => m.id === assignee)
 
-  function validate() {
-    const errs = {}
-    if (!form.title.trim()) errs.title = 'Title is required'
-    if (!form.assigned_to) errs.assigned_to = 'Assignee is required'
-    if (!form.due_date) errs.due_date = 'Due date is required'
-    return errs
-  }
-
-  async function handleSubmit(e) {
+  const handleSubmit = async (e) => {
     e.preventDefault()
-    setServerError(null)
-
-    const errs = validate()
-    if (Object.keys(errs).length > 0) {
-      setErrors(errs)
-      return
-    }
-
-    setSubmitting(true)
+    setCreating(true)
     try {
-      const response = await fetch(
-        `${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/api/tasks/create`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            project_id: projectId,
-            assigned_to: form.assigned_to,
-            title: form.title.trim(),
-            description: form.description.trim(),
-            due_date: form.due_date,
-          }),
-        }
-      )
-
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}))
-        throw new Error(data.detail || `Server error: ${response.status}`)
-      }
-
-      addToast('Task created', 'success')
-      onSuccess()
+      await addTask({
+        title,
+        description: desc,
+        assigned_to: assignee,
+        due_date: dueDate,
+        priority
+      })
+      if (onSubmit) onSubmit({ title, desc, assignee, dueDate, priority })
       onClose()
     } catch (err) {
-      setServerError(err.message || 'Failed to create task. Please try again.')
-      addToast(err.message || 'Failed to create task', 'error')
+      console.error('Task creation failed:', err)
     } finally {
-      setSubmitting(false)
+      setCreating(false)
     }
   }
 
-  function handleChange(field, value) {
-    setForm((prev) => ({ ...prev, [field]: value }))
-    if (errors[field]) setErrors((prev) => ({ ...prev, [field]: undefined }))
-  }
-
-  const inputClass = (field) =>
-    [
-      'w-full bg-surface-container-low border rounded-lg px-3 py-2.5 text-sm text-on-surface',
-      'placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all duration-150',
-      errors[field]
-        ? 'border-error focus:ring-error/20'
-        : 'border-surface-container hover:border-outline',
-    ].join(' ')
-
   return (
-    /* Backdrop */
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
-      onClick={(e) => e.target === e.currentTarget && onClose()}
-    >
-      {/* Modal panel */}
-      <div className="w-full max-w-md bg-surface-container-lowest border border-surface-container rounded-xl shadow-2xl animate-[fadeInScale_0.2s_ease]">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-5 border-b border-surface-container">
-          <div>
-            <h2 className="text-base font-bold text-on-surface">Create New Task</h2>
-            <p className="text-xs text-outline mt-0.5 font-medium">Fill in the details to assign a task</p>
-          </div>
-          <button
-            type="button"
-            id="close-modal-btn"
-            onClick={onClose}
-            className="text-outline hover:text-on-surface hover:bg-surface-container-low rounded-lg p-1.5 transition-all duration-150"
-          >
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+    <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4 md:p-8">
+      <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl p-8 relative flex flex-col gap-4 animate-slide-up">
+        <div className="flex items-center justify-between">
+          <h2 className="text-2xl font-semibold text-[#131b2e]">Create New Task</h2>
+          <button onClick={onClose} className="text-[#464555] hover:text-[#131b2e] transition-colors">
+            <span className="material-symbols-outlined">close</span>
           </button>
         </div>
-
-        {/* Form */}
-        <form onSubmit={handleSubmit} className="px-6 py-5 space-y-4">
-          {/* Server error */}
-          {serverError && (
-            <div className="bg-error-container border border-error/30 rounded-lg px-4 py-3 text-xs text-error font-medium">
-              {serverError}
+        <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
+          <div className="flex flex-col gap-2">
+            <label className="text-sm font-medium text-[#464555]" htmlFor="task-title">Task Title</label>
+            <input className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors" id="task-title" placeholder="e.g., Review Literature Drafts" type="text" value={title} onChange={e => setTitle(e.target.value)} required />
+          </div>
+          <div className="flex flex-col gap-2">
+            <label className="text-sm font-medium text-[#464555]" htmlFor="task-desc">Description</label>
+            <textarea className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors resize-none" id="task-desc" placeholder="Enter task details..." rows={3} value={desc} onChange={e => setDesc(e.target.value)} />
+          </div>
+          <div className="flex flex-col gap-2">
+            <label className="text-sm font-medium text-[#464555]">Assign To</label>
+            <div className="relative">
+              <button type="button" onClick={() => setShowAssigneeDropdown(!showAssigneeDropdown)} className="w-full flex items-center justify-between rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] outline-none transition-colors">
+                {selectedMember ? (
+                  <div className="flex items-center gap-2">
+                    <div className="w-6 h-6 rounded-full bg-[#4f46e5] text-white flex items-center justify-center text-xs font-bold">{selectedMember.initials}</div>
+                    <span>{selectedMember.name}</span>
+                  </div>
+                ) : (
+                  <span className="text-[#777587]">Select a member</span>
+                )}
+                <span className="material-symbols-outlined text-[#464555]">arrow_drop_down</span>
+              </button>
+              {showAssigneeDropdown && (
+                <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-[#c7c4d8] rounded-lg shadow-lg z-10 max-h-48 overflow-y-auto">
+                  {teamMembers.map(m => (
+                    <button key={m.id} type="button" onClick={() => { setAssignee(m.id); setShowAssigneeDropdown(false) }} className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-[#f2f3ff] transition-colors text-left">
+                      <div className="w-6 h-6 rounded-full bg-[#4f46e5] text-white flex items-center justify-center text-xs font-bold">{m.initials}</div>
+                      <span className="text-sm text-[#131b2e]">{m.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-          )}
-
-          {/* Title */}
-          <div>
-            <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
-              Title <span className="text-error">*</span>
-            </label>
-            <input
-              id="task-title-input"
-              type="text"
-              value={form.title}
-              onChange={(e) => handleChange('title', e.target.value)}
-              placeholder="e.g. Build the login page"
-              className={inputClass('title')}
-            />
-            {errors.title && <p className="mt-1 text-xs text-error font-medium">{errors.title}</p>}
           </div>
-
-          {/* Description */}
-          <div>
-            <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
-              Description
-            </label>
-            <textarea
-              id="task-description-input"
-              value={form.description}
-              onChange={(e) => handleChange('description', e.target.value)}
-              placeholder="Optional — add context or acceptance criteria"
-              rows={3}
-              className={inputClass('description') + ' resize-none'}
-            />
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col gap-2">
+              <label className="text-sm font-medium text-[#464555]" htmlFor="task-due">Due Date</label>
+              <input className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors" id="task-due" type="date" value={dueDate} onChange={e => setDueDate(e.target.value)} />
+            </div>
+            <div className="flex flex-col gap-2">
+              <label className="text-sm font-medium text-[#464555]">Priority</label>
+              <select value={priority} onChange={e => setPriority(e.target.value)} className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors">
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+              </select>
+            </div>
           </div>
-
-          {/* Assign To */}
-          <div>
-            <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
-              Assign To <span className="text-error">*</span>
-            </label>
-            <select
-              id="task-assignee-select"
-              value={form.assigned_to}
-              onChange={(e) => handleChange('assigned_to', e.target.value)}
-              className={inputClass('assigned_to') + ' cursor-pointer'}
-            >
-              <option value="">Select a member…</option>
-              {members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
-            {errors.assigned_to && (
-              <p className="mt-1 text-xs text-error font-medium">{errors.assigned_to}</p>
-            )}
-          </div>
-
-          {/* Due Date */}
-          <div>
-            <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
-              Due Date <span className="text-error">*</span>
-            </label>
-            <input
-              id="task-due-date-input"
-              type="date"
-              value={form.due_date}
-              onChange={(e) => handleChange('due_date', e.target.value)}
-              min={new Date().toISOString().split('T')[0]}
-              className={inputClass('due_date') + ' [color-scheme:light]'}
-            />
-            {errors.due_date && <p className="mt-1 text-xs text-error font-medium">{errors.due_date}</p>}
-          </div>
-
-          {/* Actions */}
-          <div className="flex gap-3 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex-1 text-sm font-semibold text-outline hover:text-on-surface bg-surface-container-low hover:bg-surface-container border border-surface-container rounded-lg py-2.5 transition-all duration-150"
-            >
-              Cancel
+          <div className="flex flex-col gap-3 mt-2">
+            <button type="submit" disabled={creating || !title.trim()} className="w-full flex items-center justify-center gap-2 rounded-lg bg-[#3525cd] text-white py-3 px-4 text-sm font-semibold transition-all hover:bg-[#4f46e5] disabled:opacity-50 disabled:cursor-not-allowed">
+              {creating ? (<><span className="material-symbols-outlined animate-spin text-xl">progress_activity</span> Creating...</>) : 'Create Task'}
             </button>
-            <button
-              id="create-task-submit-btn"
-              type="submit"
-              disabled={submitting}
-              className="flex-1 text-sm font-semibold text-on-primary bg-primary hover:bg-primary-fixed-dim disabled:opacity-60 rounded-lg py-2.5 transition-all duration-150 flex items-center justify-center gap-2 shadow-md"
-            >
-              {submitting ? 'Creating…' : 'Create Task'}
-            </button>
+            <button type="button" onClick={onClose} className="text-center text-sm text-[#464555] hover:text-[#131b2e] underline transition-colors">Cancel</button>
           </div>
         </form>
       </div>

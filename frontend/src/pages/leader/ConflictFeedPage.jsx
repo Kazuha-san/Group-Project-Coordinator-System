@@ -1,0 +1,88 @@
+import { useNavigate, useLocation } from 'react-router-dom'
+import { useApp } from '@/contexts/AppContext'
+
+export default function ConflictFeedPage() {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const { conflictList } = useApp()
+
+  const activeConflicts = conflictList.filter(c => c.status !== 'resolved')
+
+  return (
+    <main className="flex-1 p-6 md:p-8 overflow-y-auto animate-fade-in">
+      <div className="max-w-4xl mx-auto">
+        <div className="flex justify-between items-end mb-6">
+          <div>
+            <h2 className="text-4xl font-bold text-[#131b2e] mb-1">Priority Stream</h2>
+            <p className="text-lg text-[#464555]">Active coordination blocks and team conflicts.</p>
+          </div>
+          <button className="hidden sm:flex px-4 py-2 border border-[#c7c4d8] rounded-lg text-sm font-medium text-[#131b2e] hover:bg-[#f2f3ff] items-center gap-2">
+            <span className="material-symbols-outlined text-lg">filter_list</span>Filter
+          </button>
+        </div>
+
+        <div className="flex flex-col gap-6">
+          {activeConflicts.length > 0 ? (
+            activeConflicts.map(c => (
+              <article key={c.id} className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm overflow-hidden relative group hover:shadow-md transition-shadow">
+                <div className={`absolute left-0 top-0 bottom-0 w-1.5 ${c.barColor}`} />
+                <div className="p-6 pl-8 flex flex-col gap-4">
+                  <div className="flex items-center justify-between">
+                    <div className="flex gap-2">
+                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${c.severityColor}`}>
+                        <span className="material-symbols-outlined text-sm mr-1">{c.severityIcon}</span>
+                        {c.severity}
+                      </span>
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#dae2fd] text-[#131b2e]">{c.tag}</span>
+                    </div>
+                    <span className="text-sm text-[#464555]">{c.time}</span>
+                  </div>
+
+                  <div className="flex items-center gap-4 py-2">
+                    <div className="flex flex-col items-center gap-1">
+                      <div className="w-12 h-12 rounded-full border-2 border-white bg-[#4f46e5] text-white flex items-center justify-center font-bold text-sm shadow-sm">
+                        {c.person1.initials}
+                      </div>
+                      <span className="text-xs font-medium text-[#131b2e]">{c.person1.name}</span>
+                    </div>
+                    <div className="flex-1 flex items-center justify-center relative">
+                      <div className={`w-full absolute top-1/2 left-0 ${c.iconStyle === 'dashed' ? 'border-t-2 border-dashed border-[#c7c4d8]' : 'h-px bg-[#c7c4d8]'}`} />
+                      <div className="bg-white px-2 z-10 text-[#777587]">
+                        <span className="material-symbols-outlined">{c.icon}</span>
+                      </div>
+                    </div>
+                    <div className="flex flex-col items-center gap-1">
+                      <div className="w-12 h-12 rounded-full border-2 border-white bg-[#d5e3fc] text-[#3525cd] flex items-center justify-center font-bold text-sm shadow-sm">
+                        {c.person2.initials}
+                      </div>
+                      <span className="text-xs font-medium text-[#131b2e]">{c.person2.name}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-4 border-t border-[#c7c4d8]">
+                    <div>
+                      <h3 className="text-xl font-semibold text-[#131b2e]">{c.title}</h3>
+                      <p className="text-base text-[#464555] mt-1 line-clamp-1">{c.desc}</p>
+                    </div>
+                    <button onClick={() => navigate(`${location.pathname.replace(/\/$/, '')}/${c.id}`)} className="shrink-0 font-semibold py-2 px-6 rounded-lg transition-colors text-sm bg-[#3525cd] hover:bg-[#4f46e5] text-white">
+                      View Details
+                    </button>
+                  </div>
+                </div>
+              </article>
+            ))
+          ) : (
+            <div className="py-12 flex flex-col items-center justify-center text-center border-2 border-dashed border-[#c7c4d8] rounded-xl bg-white">
+              <div className="w-16 h-16 bg-[#eaedff] text-[#3525cd] rounded-full flex items-center justify-center mb-4">
+                <span className="material-symbols-outlined text-3xl">task_alt</span>
+              </div>
+              <h3 className="text-2xl font-semibold text-[#131b2e] mb-2">Clean Slate</h3>
+              <p className="text-lg text-[#464555] max-w-sm">No additional conflicts. Your team is in sync.</p>
+            </div>
+          )}
+        </div>
+      </div>
+    </main>
+  )
+}
+

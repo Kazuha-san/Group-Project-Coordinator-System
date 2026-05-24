@@ -8,6 +8,7 @@ Routes:
     DELETE /api/projects/{project_id}/members/{user_id}
 """
 
+import os
 import uuid
 import httpx
 from typing import Optional
@@ -49,10 +50,16 @@ async def _validate_github_repo(repo_url: str) -> bool:
         if len(parts) < 2:
             return False
         owner, repo = parts[-2], parts[-1]
+        
+        headers = {"Accept": "application/vnd.github.v3+json"}
+        token = os.environ.get("GITHUB_TOKEN")
+        if token:
+            headers["Authorization"] = f"token {token.strip()}"
+            
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(
                 f"https://api.github.com/repos/{owner}/{repo}",
-                headers={"Accept": "application/vnd.github.v3+json"},
+                headers=headers,
             )
         return resp.status_code == 200
     except Exception:

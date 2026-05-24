@@ -1,42 +1,22 @@
 import { useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useAuth } from '../contexts/AuthContext.jsx'
-import { useToast } from '../components/ui/ToastProvider.jsx'
-import { supabase } from '../lib/supabase.js'
+import { useApp } from '../contexts/AppContext.jsx'
+import { useToast } from '../contexts/ToastContext.jsx'
 
 export default function LoginPage() {
-  const { user, userProfile, isLoading, developerBypass } = useAuth()
-  const { addToast } = useToast()
+  const { login, oauthLogin, developerBypass, isLoggedIn, authLoading } = useApp()
+  const { showToast } = useToast()
   const navigate = useNavigate()
 
   useEffect(() => {
-    if (!isLoading && user) {
-      navigate(userProfile?.role === 'teammate' ? '/member' : '/dashboard', { replace: true })
+    if (isLoggedIn) {
+      navigate('/projects')
     }
-  }, [user, userProfile, isLoading, navigate])
+  }, [isLoggedIn, navigate])
 
-  const handleLogin = async (provider) => {
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider,
-      options: {
-        redirectTo: `${window.location.origin}/dashboard`,
-      },
-    })
-    if (error) {
-      console.error('Login error:', error.message)
-      addToast(`Sign-in failed: ${error.message}`, 'error')
-    }
-  }
-
-  if (isLoading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center px-4">
-        <div className="flex flex-col items-center gap-3 text-center">
-          <div className="h-12 w-12 rounded-full border-2 border-primary/20 border-t-primary animate-spin" />
-          <p className="text-body-md text-on-surface-variant font-semibold">Loading Nexus…</p>
-        </div>
-      </div>
-    )
+  const handleOAuthLogin = (provider) => {
+    oauthLogin(provider)
+    showToast(`Signed in with ${provider === 'google' ? 'Google' : 'GitHub'}!`, 'success')
   }
 
   return (
@@ -51,7 +31,7 @@ export default function LoginPage() {
           <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-primary to-primary-container flex items-center justify-center text-white text-sm font-bold">
             N
           </div>
-          <span className="font-headline-md text-[18px] tracking-tight">Nexus</span>
+          <span className="font-headline-md text-[18px] tracking-tight text-primary font-bold">Nexus</span>
         </div>
         <a
           className="text-sm font-semibold text-primary hover:text-on-primary-fixed-variant transition-colors flex items-center gap-1"
@@ -70,7 +50,7 @@ export default function LoginPage() {
 
           <div className="flex items-center gap-3 mb-4">
             <div className="h-px w-8 bg-outline-variant" />
-            <span className="font-label-md text-outline uppercase tracking-widest text-[10px]">
+            <span className="font-label-md text-outline uppercase tracking-widest text-[10px] font-bold">
               AI Project Coordination
             </span>
             <div className="h-px w-8 bg-outline-variant" />
@@ -87,13 +67,20 @@ export default function LoginPage() {
         <div className="w-full bg-surface-container-lowest rounded-2xl p-6 soft-shadow border border-surface-container flex flex-col gap-4">
           <div className="text-center mb-2">
             <h2 className="text-sm font-bold text-on-surface">Sign in to your account</h2>
-            <p className="text-xs text-outline font-medium mt-0.5">Choose your preferred login provider</p>
+            <p className="text-xs text-outline font-medium mt-0.5">Choose a provider or use the developer shortcut</p>
+          </div>
+
+          {/* Divider */}
+          <div className="flex items-center gap-2 my-1">
+            <div className="h-px flex-1 bg-outline-variant/50" />
+            <span className="text-[10px] text-outline font-bold uppercase tracking-wider">or</span>
+            <div className="h-px flex-1 bg-outline-variant/50" />
           </div>
 
           <div className="flex flex-col gap-3">
             <button
               type="button"
-              onClick={() => handleLogin('google')}
+              onClick={() => handleOAuthLogin('google')}
               className="w-full h-12 rounded-lg bg-surface-container-lowest border border-outline-variant/50 text-on-surface font-bold text-sm flex items-center justify-center gap-2 hover:bg-surface-container-low transition-colors shadow-sm"
             >
               <svg fill="none" height="18" viewBox="0 0 18 18" width="18" xmlns="http://www.w3.org/2000/svg">
@@ -107,7 +94,7 @@ export default function LoginPage() {
 
             <button
               type="button"
-              onClick={() => handleLogin('github')}
+              onClick={() => handleOAuthLogin('github')}
               className="w-full h-12 rounded-lg bg-surface-container-lowest border border-outline-variant/50 text-on-surface font-bold text-sm flex items-center justify-center gap-2 hover:bg-surface-container-low transition-colors shadow-sm"
             >
               <svg className="w-5 h-5 text-on-surface" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
@@ -116,21 +103,23 @@ export default function LoginPage() {
               Continue with GitHub
             </button>
 
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  developerBypass()
-                  navigate('/dashboard')
-                }}
-                className="w-full h-12 rounded-lg bg-surface-container-lowest border border-outline-variant/50 text-outline font-bold text-sm flex items-center justify-center gap-2 hover:bg-surface-container-low transition-colors shadow-sm"
-              >
-                Developer Bypass
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                developerBypass()
+                showToast('Logged in via Developer Bypass!', 'info')
+              }}
+              className="w-full h-12 rounded-lg bg-surface-container-low border border-primary text-primary font-bold text-sm flex items-center justify-center gap-2 hover:bg-surface-container transition-colors shadow-sm"
+            >
+              Developer Bypass
+            </button>
           </div>
 
-          <p className="text-[11px] text-outline text-center leading-relaxed mt-2 font-medium">
+          <div className="text-xs text-center text-on-surface-variant font-medium mt-1">
+            Choose a sign-in method to continue.
+          </div>
+
+          <p className="text-[11px] text-outline text-center leading-relaxed mt-1 font-medium">
             By continuing, you agree to our{' '}
             <a className="underline hover:text-on-surface-variant font-bold" href="#">Terms</a>{' '}
             and{' '}
