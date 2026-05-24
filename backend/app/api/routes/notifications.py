@@ -10,9 +10,10 @@ import os
 from typing import Optional
 from datetime import date, datetime, timezone
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app.core.auth import get_current_user
 from app.core.gmail import _send_email
 from app.core.supabase import db
 
@@ -76,7 +77,7 @@ def _days_remaining(deadline_str: str) -> int:
 # ── Routes ────────────────────────────────────────────────────────────────────
 
 @router.post("/deadline-warning")
-async def send_deadline_warning(body: DeadlineWarningRequest):
+async def send_deadline_warning(body: DeadlineWarningRequest, current_user: dict = Depends(get_current_user)):
     """
     Send deadline warning email to all project members.
     Called when project deadline is within 24 hours or at risk.
@@ -88,7 +89,7 @@ async def send_deadline_warning(body: DeadlineWarningRequest):
         raise HTTPException(status_code=404, detail="Project not found")
 
     # 2. Verify requester is leader
-    if body.triggered_by != project.get("leader_id"):
+    if current_user["user_id"] != project.get("leader_id"):
         raise HTTPException(status_code=403, detail="Only the project leader can send warnings")
 
     # 3. Calculate days remaining
@@ -137,7 +138,7 @@ async def send_deadline_warning(body: DeadlineWarningRequest):
 
 
 @router.post("/milestone-warning")
-async def send_milestone_warning(body: MilestoneWarningRequest):
+async def send_milestone_warning(body: MilestoneWarningRequest, current_user: dict = Depends(get_current_user)):
     """
     Send milestone warning email to all project members.
     Called when a milestone deadline is within 24 hours and not completed.
@@ -149,7 +150,7 @@ async def send_milestone_warning(body: MilestoneWarningRequest):
         raise HTTPException(status_code=404, detail="Project not found")
 
     # 2. Verify requester is leader
-    if body.triggered_by != project.get("leader_id"):
+    if current_user["user_id"] != project.get("leader_id"):
         raise HTTPException(status_code=403, detail="Only the project leader can send warnings")
 
     # 3. Calculate days remaining

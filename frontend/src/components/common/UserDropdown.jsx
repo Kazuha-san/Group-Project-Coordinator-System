@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useApp } from '@/contexts/AppContext'
 
 export default function UserDropdown({ user = {} }) {
   const [open, setOpen] = useState(false)
   const navigate = useNavigate()
+  const { logout } = useApp()
 
   const initials = user.initials || 'AG'
   const name = user.name || 'Dr. Alan Grant'
@@ -72,9 +74,12 @@ export default function UserDropdown({ user = {} }) {
             <div className="h-px bg-[#f1f5f9] mx-3 my-1" />
 
             <div className="px-3 pb-3 pt-1">
-              {/* TODO: BACKEND INTEGRATION - POST /api/auth/logout */}
               <button
-                onClick={() => { setOpen(false); navigate('/') }}
+                onClick={async () => {
+                  setOpen(false)
+                  await logout()
+                  navigate('/', { replace: true })
+                }}
                 className="w-full flex items-center gap-2.5 p-2.5 rounded-xl bg-[#fff5f5] border border-[#fecaca] hover:bg-[#fee2e2] transition-colors group"
               >
                 <div className="w-7 h-7 rounded-md bg-[#fee2e2] flex items-center justify-center shrink-0">

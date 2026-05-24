@@ -36,9 +36,10 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Read the JWT secret from .env
+ENV = os.getenv("ENV", "development").lower()
 JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET")
 
-if not JWT_SECRET:
+if not JWT_SECRET and ENV == "production":
     raise ValueError(
         "❌ SUPABASE_JWT_SECRET is missing from your .env file!\n"
         "Go to: Supabase Dashboard → Settings → API → JWT Settings"
@@ -56,11 +57,17 @@ def get_current_user(
 ):
     token = credentials.credentials
     
-    if token == "mock-token":
+    if token == "mock-token" and ENV != "production":
         return {
             "user_id": "00000000-0000-0000-0000-000000000000",
             "email": "dev@nexus.local"
         }
+
+    if not JWT_SECRET:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="SUPABASE_JWT_SECRET is not configured. Use the local developer bypass or set your Supabase env vars.",
+        )
 
     try:
         payload = jwt.decode(

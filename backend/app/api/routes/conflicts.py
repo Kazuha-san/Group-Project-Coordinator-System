@@ -7,10 +7,11 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.agents.conflict import analyze_conflict
+from app.core.auth import get_current_user
 from app.core.gmail import _send_email as _send_leader_notification
 from app.core.supabase import db
 
@@ -233,10 +234,13 @@ def _get_project_context(project_id: str) -> dict:
 
 
 @router.post("/raise")
-async def raise_conflict(body: RaiseConflictRequest):
+async def raise_conflict(body: RaiseConflictRequest, current_user: dict = Depends(get_current_user)):
     project = _get_project(body.project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+
+    if body.raised_by != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="You can only raise conflicts as yourself")
 
     conflict_id = str(uuid.uuid4())
     insert_result = (
@@ -351,7 +355,11 @@ async def raise_conflict(body: RaiseConflictRequest):
 
 
 @router.get("/detail/{conflict_id}")
-async def get_conflict_detail(conflict_id: str, user_id: Optional[str] = Query(default=None)):
+async def get_conflict_detail(
+    conflict_id: str,
+    user_id: Optional[str] = Query(default=None, description="Deprecated; user is read from the auth token"),
+    current_user: dict = Depends(get_current_user),
+):
     conflict = _get_conflict(conflict_id)
     if not conflict:
         raise HTTPException(status_code=404, detail="Conflict not found")
@@ -360,7 +368,8 @@ async def get_conflict_detail(conflict_id: str, user_id: Optional[str] = Query(d
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    if user_id and user_id != project.get("leader_id") and user_id not in {conflict.get("raised_by"), conflict.get("against")}: 
+    user_id = current_user["user_id"]
+    if user_id != project.get("leader_id") and user_id not in {conflict.get("raised_by"), conflict.get("against")}:
         raise HTTPException(status_code=403, detail="You do not have access to this conflict")
 
     users = _get_users(
@@ -434,7 +443,11 @@ async def get_conflict_detail(conflict_id: str, user_id: Optional[str] = Query(d
 
 
 @router.get("/{project_id}")
-async def list_conflicts(project_id: str, user_id: Optional[str] = Query(default=None)):
+async def list_conflicts(
+    project_id: str,
+    user_id: Optional[str] = Query(default=None, description="Deprecated; user is read from the auth token"),
+    current_user: dict = Depends(get_current_user),
+):
     project = _get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -448,7 +461,8 @@ async def list_conflicts(project_id: str, user_id: Optional[str] = Query(default
     )
     rows = result.data or []
 
-    if user_id and user_id != project.get("leader_id"):
+    user_id = current_user["user_id"]
+    if user_id != project.get("leader_id"):
         rows = [row for row in rows if row.get("raised_by") == user_id or row.get("against") == user_id]
 
     users = _get_users(
@@ -470,7 +484,7 @@ async def list_conflicts(project_id: str, user_id: Optional[str] = Query(default
 
 
 @router.patch("/{conflict_id}/action")
-async def take_conflict_action(conflict_id: str, body: ConflictActionRequest):
+async def take_conflict_action(conflict_id: str, body: ConflictActionRequest, current_user: dict = Depends(get_current_user)):
     conflict = _get_conflict(conflict_id)
     if not conflict:
         raise HTTPException(status_code=404, detail="Conflict not found")
@@ -479,7 +493,7 @@ async def take_conflict_action(conflict_id: str, body: ConflictActionRequest):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    if body.leader_id != project.get("leader_id"):
+    if current_user["user_id"] != project.get("leader_id"):
         raise HTTPException(status_code=403, detail="Only the project leader can take conflict actions")
 
     action_type = body.action_type
@@ -520,7 +534,7 @@ async def take_conflict_action(conflict_id: str, body: ConflictActionRequest):
                 "id": str(uuid.uuid4()),
                 "conflict_id": conflict_id,
                 "action_taken": action_type,
-                "action_by": body.leader_id,
+                "action_by": current_user["user_id"],
                 "note": body.note,
                 "ai_suggestion_used": body.ai_suggestion_used,
             }
@@ -549,7 +563,7 @@ async def take_conflict_action(conflict_id: str, body: ConflictActionRequest):
 
 
 @router.post("/{conflict_id}/message")
-async def send_conflict_message(conflict_id: str, body: ConflictMessageRequest):
+async def send_conflict_message(conflict_id: str, body: ConflictMessageRequest, current_user: dict = Depends(get_current_user)):
     conflict = _get_conflict(conflict_id)
     if not conflict:
         raise HTTPException(status_code=404, detail="Conflict not found")
@@ -559,7 +573,7 @@ async def send_conflict_message(conflict_id: str, body: ConflictMessageRequest):
         raise HTTPException(status_code=404, detail="Project not found")
 
     allowed_senders = {project.get("leader_id"), conflict.get("raised_by")}
-    if body.sender_id not in allowed_senders:
+    if body.sender_id != current_user["user_id"] or body.sender_id not in allowed_senders:
         raise HTTPException(status_code=403, detail="Only the leader and conflict raiser can send messages")
 
     message_result = (

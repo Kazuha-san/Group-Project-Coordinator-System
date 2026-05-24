@@ -1,5 +1,5 @@
-import { useNavigate } from 'react-router-dom'
-import { useState, useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { useApp } from '../contexts/AppContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
 
@@ -8,19 +8,20 @@ export default function NewUserSetup() {
   const { signup, isLoggedIn, authLoading } = useApp()
   const { showToast } = useToast()
 
-  const [username, setUsername] = useState('')
+  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [error, setError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
     if (isLoggedIn) {
-      navigate('/projects')
+      navigate('/projects', { replace: true })
     }
   }, [isLoggedIn, navigate])
 
-  const handleSubmit = async (e) => {
-    e.preventDefault()
+  const handleSubmit = async (event) => {
+    event.preventDefault()
     setError('')
 
     if (password !== confirmPassword) {
@@ -28,95 +29,128 @@ export default function NewUserSetup() {
       showToast('Passwords do not match', 'error')
       return
     }
+
     if (password.length < 8) {
       setError('Password must be at least 8 characters')
       showToast('Password must be at least 8 characters', 'error')
       return
     }
 
+    setSubmitting(true)
     try {
-      await signup(username, password)
-      showToast('Account created successfully! Check your email to confirm.', 'success')
+      await signup(email.trim(), password)
+      showToast('Account created. Check your email if confirmation is enabled.', 'success')
       navigate('/')
     } catch (err) {
-      setError(err.message || 'Signup failed')
-      showToast(err.message || 'Signup failed', 'error')
+      const message = err.message || 'Signup failed'
+      setError(message)
+      showToast(message, 'error')
+    } finally {
+      setSubmitting(false)
     }
   }
 
   return (
-    <div className="min-h-screen font-sans antialiased flex flex-col" style={{ backgroundColor: '#f0ece4' }}>
-      <header className="flex justify-between items-center px-12 py-4 max-w-7xl mx-auto w-full">
-        <div className="font-bold text-2xl text-[#4b41e1]">Nexus</div>
-        <button className="text-sm font-semibold text-[#4b41e1] hover:bg-[#eff4ff] transition-colors px-4 py-2 rounded-lg">
-          Build With Nexus ↗
-        </button>
+    <div className="min-h-screen bg-background text-on-surface antialiased relative overflow-hidden">
+      <div className="absolute inset-x-0 top-0 h-[48vh] bg-[radial-gradient(circle_at_24%_18%,#c3c0ff_0,transparent_32%),radial-gradient(circle_at_80%_22%,#ffdbcc_0,transparent_28%),linear-gradient(135deg,#faf8ff_0%,#eef2ff_55%,#faf8ff_100%)]" />
+      <div className="absolute inset-x-0 bottom-0 h-[44vh] bg-[linear-gradient(180deg,rgba(250,248,255,0)_0%,#faf8ff_62%)]" />
+
+      <header className="relative z-10 h-16 px-5 sm:px-8 flex items-center justify-between glass-effect border-b border-outline-variant/70">
+        <Link to="/" className="flex items-center gap-3">
+          <div className="h-9 w-9 rounded-lg bg-primary text-white flex items-center justify-center font-extrabold shadow-sm">N</div>
+          <div>
+            <p className="text-[17px] font-extrabold tracking-tight text-primary">Nexus</p>
+            <p className="hidden sm:block text-[11px] font-semibold text-outline -mt-0.5">New account</p>
+          </div>
+        </Link>
+        <Link to="/" className="text-sm font-bold text-primary hover:text-primary-container transition-colors">
+          Back to sign in
+        </Link>
       </header>
 
-      <main className="flex-grow flex flex-col items-center justify-center px-4 py-12">
-        <div className="flex gap-2 mb-8">
-          <div className="w-2.5 h-2.5 rounded-full bg-[#4b41e1]" />
-          <div className="w-2.5 h-2.5 rounded-full bg-[#4b41e1]" />
-          <div className="w-2.5 h-2.5 rounded-full bg-[#4b41e1]" />
-        </div>
-
-        <div className="bg-white rounded-2xl border border-[#8d7168]/50 shadow-sm p-6 md:p-8 w-full max-w-md">
-          <div className="flex items-center gap-3 mb-2">
-            <h1 className="text-2xl font-semibold text-[#0b1c30]">Almost there!</h1>
-            <span className="bg-[#e2dfff] text-[#4b41e1] px-2.5 py-1 rounded-full text-xs font-bold tracking-wide">New account</span>
+      <main className="relative z-10 min-h-[calc(100vh-4rem)] flex items-center justify-center px-5 py-8">
+        <section className="w-full max-w-[460px] animate-slide-up">
+          <div className="mb-6 text-center">
+            <div className="mx-auto mb-4 h-12 w-12 rounded-xl bg-primary text-white flex items-center justify-center shadow-md">
+              <span className="material-symbols-outlined">person_add</span>
+            </div>
+            <p className="text-xs font-black uppercase tracking-[0.22em] text-outline">Join Nexus</p>
+            <h1 className="mt-2 text-3xl font-black tracking-tight text-on-surface">Create your workspace login</h1>
+            <p className="mt-2 text-sm font-medium text-on-surface-variant">
+              Use the email you want connected to your project team.
+            </p>
           </div>
-          <p className="text-sm text-[#59413a] mb-8">Set up your email and password to finish</p>
 
-          <form className="flex flex-col gap-5" onSubmit={handleSubmit}>
-            <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-semibold text-[#0b1c30]">Your email address</label>
+          <form className="bg-white/95 border border-outline-variant rounded-2xl shadow-xl p-6 sm:p-7 space-y-4" onSubmit={handleSubmit}>
+            <label className="block">
+              <span className="text-xs font-bold text-secondary">Email</span>
               <input
-                className="w-full bg-white border border-[#8d7168] rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-[#4b41e1] focus:ring-2 focus:ring-[#4b41e1]/20 transition-all placeholder:text-[#59413a]/50 text-[#0b1c30]"
-                placeholder="e.g. alex@university.edu" type="email" value={username} onChange={e => setUsername(e.target.value)} required
+                className="mt-1.5 h-11 w-full rounded-lg border border-outline-variant bg-surface px-3.5 text-sm font-medium text-on-surface outline-none transition focus:border-primary focus:ring-2 focus:ring-primary-fixed"
+                autoComplete="email"
+                type="email"
+                value={email}
+                onChange={event => setEmail(event.target.value)}
+                placeholder="you@university.edu"
+                required
               />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-semibold text-[#0b1c30]">Create password</label>
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-bold text-secondary">Password</span>
               <input
-                className="w-full bg-white border border-[#8d7168] rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-[#4b41e1] focus:ring-2 focus:ring-[#4b41e1]/20 transition-all placeholder:text-[#59413a]/50 text-[#0b1c30]"
-                placeholder="At least 8 characters" type="password" value={password} onChange={e => { setPassword(e.target.value); setError('') }} required
+                className="mt-1.5 h-11 w-full rounded-lg border border-outline-variant bg-surface px-3.5 text-sm font-medium text-on-surface outline-none transition focus:border-primary focus:ring-2 focus:ring-primary-fixed"
+                autoComplete="new-password"
+                type="password"
+                value={password}
+                onChange={event => {
+                  setPassword(event.target.value)
+                  setError('')
+                }}
+                placeholder="At least 8 characters"
+                required
               />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-semibold text-[#0b1c30]">Re-enter password</label>
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-bold text-secondary">Confirm password</span>
               <input
-                className="w-full bg-white border border-[#8d7168] rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-[#4b41e1] focus:ring-2 focus:ring-[#4b41e1]/20 transition-all placeholder:text-[#59413a]/50 text-[#0b1c30]"
-                placeholder="Confirm your password" type="password" value={confirmPassword} onChange={e => { setConfirmPassword(e.target.value); setError('') }} required
+                className="mt-1.5 h-11 w-full rounded-lg border border-outline-variant bg-surface px-3.5 text-sm font-medium text-on-surface outline-none transition focus:border-primary focus:ring-2 focus:ring-primary-fixed"
+                autoComplete="new-password"
+                type="password"
+                value={confirmPassword}
+                onChange={event => {
+                  setConfirmPassword(event.target.value)
+                  setError('')
+                }}
+                placeholder="Re-enter password"
+                required
               />
-            </div>
-            {error && <p className="text-sm text-[#ba1a1a] font-medium">{error}</p>}
+            </label>
+
+            {error && (
+              <div className="rounded-lg border border-error-container bg-error-container px-3 py-2 text-sm font-bold text-on-error-container">
+                {error}
+              </div>
+            )}
+
             <button
               type="submit"
-              disabled={authLoading}
-              className="mt-4 w-full bg-[#007f36] hover:bg-[#006329] text-white font-semibold py-3 px-4 rounded-lg flex items-center justify-center gap-2 transition-colors text-sm disabled:opacity-50"
+              disabled={authLoading || submitting}
+              className="h-11 w-full rounded-lg bg-primary text-white text-sm font-extrabold shadow-md transition hover:bg-primary-container disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
-              {authLoading ? (
-                <>
-                  <span className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent" />
-                  Creating account...
-                </>
-              ) : (
-                <>
-                  Complete sign up
-                  <span className="material-symbols-outlined text-lg">check</span>
-                </>
-              )}
+              {(authLoading || submitting) && <span className="h-4 w-4 rounded-full border-2 border-white/40 border-t-white animate-spin" />}
+              Create account
             </button>
-            <p className="text-center text-[11px] text-[#59413a]">Your account will be securely created via Supabase.</p>
-          </form>
-        </div>
 
-        <button onClick={() => navigate('/')} className="mt-8 text-sm font-semibold text-[#4b41e1] hover:text-[#645efb] transition-colors flex items-center gap-1">
-          <span className="material-symbols-outlined text-base">arrow_left_alt</span>
-          Back to start
-        </button>
+            <p className="text-center text-xs font-medium text-on-surface-variant">
+              Already have an account?{' '}
+              <Link className="font-extrabold text-primary hover:text-primary-container" to="/">
+                Sign in
+              </Link>
+            </p>
+          </form>
+        </section>
       </main>
     </div>
   )
 }
-

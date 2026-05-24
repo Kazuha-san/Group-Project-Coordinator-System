@@ -21,6 +21,12 @@ from app.core.supabase import db
 
 router = APIRouter()
 
+ENV = os.environ.get("ENV", "development").lower()
+VALIDATE_GITHUB_REPOS = os.environ.get(
+    "VALIDATE_GITHUB_REPOS",
+    "1" if ENV == "production" else "0",
+).lower() in ("1", "true", "yes")
+
 
 # ── Pydantic schemas ──────────────────────────────────────────────────────────
 
@@ -143,8 +149,11 @@ async def get_project(project_id: str, current_user: dict = Depends(get_current_
 async def create_project(body: CreateProjectRequest, current_user: dict = Depends(get_current_user)):
     """Create a new project, validate the GitHub repo, and add the creator as leader."""
 
-    # 1. Validate GitHub repo URL
-    if not await _validate_github_repo(body.github_repo_url):
+    leader_id = current_user["user_id"]
+
+    # 1. Validate GitHub repo URL when enabled. Local prototypes can disable
+    # this to avoid failing project creation when GitHub/network access is down.
+    if VALIDATE_GITHUB_REPOS and not await _validate_github_repo(body.github_repo_url):
         raise HTTPException(
             status_code=400,
             detail="GitHub repository not found or inaccessible. Please check the URL.",
@@ -157,7 +166,7 @@ async def create_project(body: CreateProjectRequest, current_user: dict = Depend
         "id":             project_id,
         "name":           body.name,
         "description":    body.description,
-        "leader_id":      body.leader_id,
+        "leader_id":      leader_id,
         "github_repo_url": body.github_repo_url,
         "deadline":       body.deadline,
     }).execute()
@@ -168,7 +177,7 @@ async def create_project(body: CreateProjectRequest, current_user: dict = Depend
     # 3. Add creator as leader in project_members
     db.table("project_members").insert({
         "project_id": project_id,
-        "user_id":    body.leader_id,
+        "user_id":    leader_id,
         "role":       "leader",
     }).execute()
 
@@ -176,8 +185,19 @@ async def create_project(body: CreateProjectRequest, current_user: dict = Depend
 
 
 @router.post("/{project_id}/members/add")
-async def add_member(project_id: str, body: AddMemberRequest):
+async def add_member(project_id: str, body: AddMemberRequest, current_user: dict = Depends(get_current_user)):
     """Add an existing user to a project as a member."""
+
+    requester = (
+        db.table("project_members")
+        .select("role")
+        .eq("project_id", project_id)
+        .eq("user_id", current_user["user_id"])
+        .maybe_single()
+        .execute()
+    )
+    if not requester.data or requester.data.get("role") != "leader":
+        raise HTTPException(status_code=403, detail="Only the project leader can add members")
 
     # 1. Verify user exists
     user_res = (
@@ -220,8 +240,11 @@ async def add_member(project_id: str, body: AddMemberRequest):
 
 
 @router.patch("/{project_id}/members/transfer-leader")
-async def transfer_leader(project_id: str, body: TransferLeaderRequest):
+async def transfer_leader(project_id: str, body: TransferLeaderRequest, current_user: dict = Depends(get_current_user)):
     """Transfer project leadership from one member to another."""
+
+    if body.current_leader_id != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Only the current leader can transfer leadership")
 
     # 1. Verify current_leader_id is actually the leader
     leader_check = (
@@ -257,9 +280,12 @@ async def transfer_leader(project_id: str, body: TransferLeaderRequest):
 async def remove_member(
     project_id: str,
     user_id: str,
-    requester_id: str = Query(..., description="UUID of the user making this request"),
+    requester_id: str | None = Query(default=None, description="Deprecated; requester is read from the auth token"),
+    current_user: dict = Depends(get_current_user),
 ):
     """Remove a member from the project. Only the leader can do this."""
+
+    requester_id = current_user["user_id"]
 
     # 1. Verify requester is the leader
     requester = (

@@ -21,6 +21,59 @@ import {
 
 const AppContext = createContext(null)
 
+const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+const DEV_PROJECTS_KEY = 'nexus_dev_projects'
+const DEV_TASKS_KEY = 'nexus_dev_tasks'
+
+function isDevBypassSession() {
+  return localStorage.getItem('dev_bypass') === 'true'
+}
+
+function readLocalJson(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(key) || JSON.stringify(fallback))
+  } catch (_) {
+    return fallback
+  }
+}
+
+function writeLocalJson(key, value) {
+  localStorage.setItem(key, JSON.stringify(value))
+}
+
+function getInitials(nameOrEmail = '') {
+  return nameOrEmail
+    .split(/[ @._-]+/)
+    .filter(Boolean)
+    .map(part => part[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2) || '??'
+}
+
+function normalizeProject(project, fallbackUser) {
+  const projectMembers = Array.isArray(project.project_members) ? project.project_members : []
+  const leaderMember = projectMembers.find(member => member.role === 'leader') || projectMembers[0]
+  const ownerUser = leaderMember?.users || fallbackUser || {}
+  const totalTasks = project.total_tasks ?? project.totalTasks ?? 0
+  const doneTasks = project.done_tasks ?? project.tasksCompleted ?? 0
+  const progress = totalTasks > 0 ? Math.round((doneTasks / totalTasks) * 100) : (project.progress ?? 0)
+  const ownerName = ownerUser.name || ownerUser.email || 'Unnamed'
+
+  return {
+    ...project,
+    members: project.members ?? projectMembers.length,
+    owner: project.owner ?? {
+      name: ownerName,
+      initials: getInitials(ownerName),
+      color: '#4f46e5',
+    },
+    tasksCompleted: doneTasks,
+    totalTasks,
+    progress,
+  }
+}
+
 function AppProvider({ children }) {
   // ─── Auth State ──────────────────────────────────────────
   const [user, setUser] = useState(null)
@@ -70,42 +123,43 @@ function AppProvider({ children }) {
     const { error } = await supabase.auth.updateUser({ password: newPassword })
     if (error) throw error
     return { success: true }
-  }, [])
+  }, [user])
 
   // ─── Projects Logic ─────────────────────────────────────
   const fetchProjects = useCallback(async () => {
     if (!user?.id) return
+    if (isDevBypassSession()) {
+      const projects = readLocalJson(DEV_PROJECTS_KEY, [])
+      const normalizedProjects = projects.map(project => normalizeProject(project, user))
+      setYourProjects(normalizedProjects.filter(project => project.leader_id === user.id))
+      setAssignedProjects(normalizedProjects.filter(project => project.leader_id !== user.id))
+      return
+    }
+
     try {
       const { data: memberships } = await supabase
         .from('project_members')
         .select('project_id, role')
         .eq('user_id', user.id)
 
-      console.log('Fetched memberships', memberships)
-
       if (!memberships?.length) {
         setYourProjects([])
         setAssignedProjects([])
-        console.log('No memberships found')
         return
       }
 
       const projectIds = memberships.map(m => m.project_id)
-      console.log('Project IDs to fetch', projectIds)
 
       const { data: projectsData } = await supabase
         .from('projects')
         .select('*, project_members(role, users(id, name, avatar_url))')
         .in('id', projectIds)
 
-      console.log('Fetched projects data', projectsData)
-
       if (!projectsData) return
 
-      const leader = projectsData.filter(p => p.leader_id === user.id)
-      const member = projectsData.filter(p => p.leader_id !== user.id)
-      console.log('Leader projects', leader)
-      console.log('Member projects', member)
+      const normalizedProjects = projectsData.map(project => normalizeProject(project, user))
+      const leader = normalizedProjects.filter(p => p.leader_id === user.id)
+      const member = normalizedProjects.filter(p => p.leader_id !== user.id)
       setYourProjects(leader)
       setAssignedProjects(member)
     } catch (err) {
@@ -115,6 +169,35 @@ function AppProvider({ children }) {
 
   const addProject = useCallback(async (project) => {
     try {
+      if (isDevBypassSession()) {
+        const projectId = `dev-project-${Date.now()}`
+        const createdProject = normalizeProject({
+          id: projectId,
+          name: project.name,
+          description: project.description || '',
+          github_repo_url: project.githubUrl || '',
+          deadline: project.deadline,
+          leader_id: user.id,
+          created_at: new Date().toISOString(),
+          project_members: [
+            {
+              role: 'leader',
+              users: {
+                id: user.id,
+                name: user.name,
+                email: user.email,
+                avatar_url: user.avatar_url,
+              },
+            },
+          ],
+        }, user)
+
+        const projects = readLocalJson(DEV_PROJECTS_KEY, [])
+        writeLocalJson(DEV_PROJECTS_KEY, [createdProject, ...projects])
+        await fetchProjects()
+        return createdProject
+      }
+
       const res = await projectApi.create({
         name: project.name,
         description: project.description || '',
@@ -122,7 +205,6 @@ function AppProvider({ children }) {
         deadline: project.deadline,
         leader_id: user.id
       })
-      console.log('Project created, response', res)
       // Refresh from backend to ensure consistency (no optimistic UI update)
       await fetchProjects()
       return res
@@ -134,6 +216,16 @@ function AppProvider({ children }) {
 
   const updateProject = useCallback(async (projectId, updates) => {
     try {
+      if (isDevBypassSession()) {
+        const projects = readLocalJson(DEV_PROJECTS_KEY, [])
+        writeLocalJson(
+          DEV_PROJECTS_KEY,
+          projects.map(project => project.id === projectId ? { ...project, ...updates } : project)
+        )
+        await fetchProjects()
+        return
+      }
+
       const { error } = await supabase
         .from('projects')
         .update(updates)
@@ -147,6 +239,16 @@ function AppProvider({ children }) {
 
   const deleteProject = useCallback(async (projectId) => {
     try {
+      if (isDevBypassSession()) {
+        const projects = readLocalJson(DEV_PROJECTS_KEY, [])
+        const tasks = readLocalJson(DEV_TASKS_KEY, {})
+        delete tasks[projectId]
+        writeLocalJson(DEV_PROJECTS_KEY, projects.filter(project => project.id !== projectId))
+        writeLocalJson(DEV_TASKS_KEY, tasks)
+        await fetchProjects()
+        return
+      }
+
       const { error } = await supabase
         .from('projects')
         .delete()
@@ -165,6 +267,17 @@ function AppProvider({ children }) {
 
   const fetchTasksForProject = useCallback(async (projectId) => {
     try {
+      if (isDevBypassSession()) {
+        const tasksByProject = readLocalJson(DEV_TASKS_KEY, {})
+        const mapped = tasksByProject[projectId] || []
+        setKanbanColumns([
+          { id: 'todo', label: 'To Do', tasks: mapped.filter(t => t.status === 'todo') },
+          { id: 'in_progress', label: 'In Progress', tasks: mapped.filter(t => t.status === 'in_progress') },
+          { id: 'done', label: 'Done', tasks: mapped.filter(t => t.status === 'done') },
+        ])
+        return
+      }
+
       const { data, error } = await supabase
         .from('tasks')
         .select('*, users(id, name, avatar_url)')
@@ -191,11 +304,34 @@ function AppProvider({ children }) {
     } catch (err) {
       console.error('Error fetching tasks:', err)
     }
-  }, [])
+  }, [user])
 
   const addTask = useCallback(async (task) => {
     if (!activeProjectId) return
     try {
+      if (isDevBypassSession()) {
+        const tasksByProject = readLocalJson(DEV_TASKS_KEY, {})
+        const projectTasks = tasksByProject[activeProjectId] || []
+        const createdTask = {
+          id: `dev-task-${Date.now()}`,
+          project_id: activeProjectId,
+          assigned_to: task.assignedTo || task.assigned_to || user?.id,
+          title: task.title,
+          description: task.description || '',
+          status: 'todo',
+          due_date: task.dueDate || task.due_date,
+          due: task.dueDate || task.due_date,
+          assignee: getInitials(user?.name || user?.email),
+          done: false,
+          tag: 'Task',
+          tagColor: 'bg-[#dae2fd] text-[#464555]',
+        }
+        tasksByProject[activeProjectId] = [...projectTasks, createdTask]
+        writeLocalJson(DEV_TASKS_KEY, tasksByProject)
+        await fetchTasksForProject(activeProjectId)
+        return createdTask
+      }
+
       const res = await taskApi.create(activeProjectId, {
         assigned_to: task.assignedTo || task.assigned_to,
         title: task.title,
@@ -228,7 +364,17 @@ function AppProvider({ children }) {
         return newCols
       })
 
-      await taskApi.updateStatus(taskId, toColumnId)
+      if (isDevBypassSession()) {
+        const tasksByProject = readLocalJson(DEV_TASKS_KEY, {})
+        tasksByProject[activeProjectId] = (tasksByProject[activeProjectId] || []).map(task =>
+          task.id === taskId
+            ? { ...task, status: toColumnId, done: toColumnId === 'done', progress: toColumnId === 'done' ? 100 : task.progress }
+            : task
+        )
+        writeLocalJson(DEV_TASKS_KEY, tasksByProject)
+      } else {
+        await taskApi.updateStatus(taskId, toColumnId)
+      }
     } catch (err) {
       console.error('Failed to move task:', err)
       // Revert status
@@ -242,6 +388,16 @@ function AppProvider({ children }) {
     // Progress mapped to status updates in backend
     const computedStatus = newProgress === 100 ? 'done' : newProgress > 0 ? 'in_progress' : 'todo'
     try {
+      if (isDevBypassSession()) {
+        const tasksByProject = readLocalJson(DEV_TASKS_KEY, {})
+        tasksByProject[activeProjectId] = (tasksByProject[activeProjectId] || []).map(task =>
+          task.id === taskId ? { ...task, status: computedStatus, done: computedStatus === 'done', progress: newProgress } : task
+        )
+        writeLocalJson(DEV_TASKS_KEY, tasksByProject)
+        if (activeProjectId) await fetchTasksForProject(activeProjectId)
+        return
+      }
+
       await taskApi.updateStatus(taskId, computedStatus)
       if (activeProjectId) {
         await fetchTasksForProject(activeProjectId)
@@ -254,6 +410,11 @@ function AppProvider({ children }) {
   // ─── Team Members ───────────────────────────────────────
   const fetchMembers = useCallback(async (projectId) => {
     try {
+      if (isDevBypassSession()) {
+        setMembers(user ? [{ ...user, role: 'leader', joined_at: new Date().toISOString() }] : [])
+        return
+      }
+
       const { data, error } = await supabase
         .from('project_members')
         .select('role, joined_at, users(id, name, email, avatar_url, github_username)')
@@ -266,7 +427,7 @@ function AppProvider({ children }) {
     } catch (err) {
       console.error('Error fetching members:', err)
     }
-  }, [])
+  }, [user])
 
   const addMember = useCallback(async (member) => {
     // Managed via TeamManagement.jsx lookup and call
@@ -288,6 +449,11 @@ function AppProvider({ children }) {
   // ─── Conflicts Logic ────────────────────────────────────
   const fetchConflicts = useCallback(async (projectId) => {
     if (!user?.id) return
+    if (isDevBypassSession()) {
+      setConflictList([])
+      return
+    }
+
     try {
       const data = await conflictApi.getByProject(projectId, user.id)
       // Transform backend conflict shape → UI-expected shape
@@ -381,6 +547,11 @@ function AppProvider({ children }) {
 
   // ─── GitHub Logic ───────────────────────────────────────
   const fetchGithubSnapshot = useCallback(async (projectId) => {
+    if (isDevBypassSession()) {
+      setGithubSnapshot(null)
+      return
+    }
+
     try {
       const data = await githubApi.getSnapshot(projectId)
       setGithubSnapshot(data)
@@ -391,6 +562,11 @@ function AppProvider({ children }) {
 
   const refreshGithub = useCallback(async () => {
     if (!activeProjectId) return
+    if (isDevBypassSession()) {
+      setGithubSnapshot(null)
+      return null
+    }
+
     try {
       const data = await githubApi.refresh(activeProjectId)
       setGithubSnapshot(data)
@@ -430,7 +606,6 @@ function AppProvider({ children }) {
   // ─── Auth Session Logic ─────────────────────────────────
   const syncUserProfile = async (sessionInstance) => {
     try {
-      const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:8000'
       // Safety net user sync
       await fetch(`${apiBase}/api/users/sync`, {
         method: 'POST',
@@ -453,9 +628,22 @@ function AppProvider({ children }) {
           avatar_url: profile.avatar_url,
           role: profile.role || 'member',
         })
+      } else {
+        setUser({
+          id: sessionInstance.user.id,
+          email: sessionInstance.user.email,
+          name: sessionInstance.user.email?.split('@')[0] || 'User',
+          role: 'member',
+        })
       }
     } catch (err) {
       console.error('Profile sync failed:', err)
+      setUser({
+        id: sessionInstance.user.id,
+        email: sessionInstance.user.email,
+        name: sessionInstance.user.email?.split('@')[0] || 'User',
+        role: 'member',
+      })
     }
   }
 
@@ -666,7 +854,7 @@ function AppProvider({ children }) {
     setIsLoggedIn(false)
   }, [])
 
-  const developerBypass = useCallback(() => {
+  const developerBypass = useCallback(async () => {
     localStorage.setItem('dev_bypass', 'true')
     const devUser = {
       id: '00000000-0000-0000-0000-000000000000',
@@ -687,6 +875,7 @@ function AppProvider({ children }) {
       setAuthLoading(false)
       throw error
     }
+    setAuthLoading(false)
   }, [])
 
   // ─── Context Value ──────────────────────────────────────
