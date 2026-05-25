@@ -7,11 +7,11 @@ export default function UserDropdown({ user = {} }) {
   const navigate = useNavigate()
   const { logout } = useApp()
 
-  const initials = user.initials || 'AG'
-  const name = user.name || 'Dr. Alan Grant'
+  const initials = user.initials || 'DV'
+  const name = user.name || 'Developer'
   const role = user.role || 'Project Coordinator'
-  const username = user.username || 'dr.alan_grant'
-  const github = user.github || '@alan-grant-dev'
+  const username = user.username || 'developer'
+  const github = user.github || '@dev'
 
   return (
     <div className="relative">

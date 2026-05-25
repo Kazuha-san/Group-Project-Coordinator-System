@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { useApp } from '../contexts/AppContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
 
@@ -23,13 +23,15 @@ function ProviderIcon({ provider }) {
 }
 
 export default function LoginPage() {
-  const { login, oauthLogin, developerBypass, isLoggedIn, authLoading } = useApp()
+  const { login, oauthLogin, isLoggedIn, authLoading } = useApp()
   const { showToast } = useToast()
   const navigate = useNavigate()
-  const showDeveloperBypass = import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEV_BYPASS !== 'false'
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+  const [panelVisible, setPanelVisible] = useState(false)
 
   useEffect(() => {
     if (isLoggedIn) {
@@ -37,7 +39,7 @@ export default function LoginPage() {
     }
   }, [isLoggedIn, navigate])
 
-  const handleEmailLogin = async (event) => {
+  const handlePasswordSubmit = async (event) => {
     event.preventDefault()
     setSubmitting(true)
     try {
@@ -45,6 +47,31 @@ export default function LoginPage() {
       showToast('Welcome back to Nexus.', 'success')
     } catch (err) {
       showToast(err.message || 'Sign-in failed. Check your email and password.', 'error')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleEmailContinue = async (event) => {
+    event?.preventDefault()
+    const trimmed = email.trim()
+    if (!trimmed) return showToast('Enter an email address', 'error')
+    setSubmitting(true)
+    try {
+      const res = await fetch(`${apiBase}/api/users/check-email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: trimmed }),
+      })
+      const data = await res.json()
+      if (res.ok && data.exists) {
+        setShowPassword(true)
+      } else {
+        // Not found — send user to signup flow with email prefilled
+        navigate('/signup', { state: { email: trimmed } })
+      }
+    } catch (err) {
+      showToast('Unable to check email. Try again later.', 'error')
     } finally {
       setSubmitting(false)
     }
@@ -58,10 +85,7 @@ export default function LoginPage() {
     }
   }
 
-  const handleDeveloperBypass = async () => {
-    await developerBypass()
-    showToast('Local developer session started.', 'info')
-  }
+  
 
   return (
     <div className="min-h-screen bg-background text-on-surface antialiased relative overflow-hidden">
@@ -70,129 +94,114 @@ export default function LoginPage() {
 
       <header className="relative z-10 h-16 px-5 sm:px-8 flex items-center justify-between glass-effect border-b border-outline-variant/70">
         <div className="flex items-center gap-3">
-          <div className="h-9 w-9 rounded-lg bg-primary text-white flex items-center justify-center font-extrabold shadow-sm">N</div>
+          <div className="h-9 w-9 rounded-lg overflow-hidden shadow-sm">
+            <img src="/placeholder-logo.svg" alt="Nexus" className="h-9 w-9 object-cover" />
+          </div>
           <div>
-            <p className="text-[17px] font-extrabold tracking-tight text-primary">Nexus</p>
-            <p className="hidden sm:block text-[11px] font-semibold text-outline -mt-0.5">AI Project Coordination</p>
+            <p className="text-[17px] font-extrabold tracking-tight text-primary">Nexus Connect</p>
           </div>
         </div>
-        <Link to="/signup" className="text-sm font-bold text-primary hover:text-primary-container transition-colors">
-          Create account
-        </Link>
       </header>
 
-      <main className="relative z-10 min-h-[calc(100vh-4rem)] grid lg:grid-cols-[1.04fr_0.96fr] items-center gap-8 px-5 sm:px-8 lg:px-14 py-8">
-        <section className="max-w-3xl mx-auto lg:mx-0 animate-fade-in">
-          <div className="inline-flex items-center gap-2 rounded-full border border-outline-variant bg-white/75 px-3 py-1.5 text-xs font-bold text-secondary shadow-sm">
-            <span className="material-symbols-outlined text-[16px] text-primary">auto_awesome</span>
-            Built for student teams
-          </div>
-          <h1 className="mt-6 max-w-2xl text-[42px] sm:text-[56px] lg:text-[68px] leading-[0.96] font-black tracking-tight text-on-background">
-            Coordinate the project before it coordinates you.
-          </h1>
-          <p className="mt-5 max-w-xl text-base sm:text-lg leading-7 text-on-surface-variant font-medium">
-            Sign in to manage tasks, teammates, GitHub progress, conflicts, and AI guidance from one focused workspace.
-          </p>
+      <main className="relative z-10 min-h-[calc(100vh-4rem)] flex items-center justify-center px-5 sm:px-8 lg:px-14 py-8">
+        <section className="text-center max-w-3xl mx-auto animate-fade-in">
+          <div className="relative">
+            <div className="absolute inset-0 -z-10 mix-blend-screen opacity-60 pointer-events-none">
+              <svg viewBox="0 0 800 400" className="w-full h-48 sm:h-64" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <linearGradient id="g1" x1="0" x2="1">
+                    <stop offset="0%" stopColor="#7c3aed" stopOpacity="0.18" />
+                    <stop offset="100%" stopColor="#06b6d4" stopOpacity="0.12" />
+                  </linearGradient>
+                </defs>
+                <rect width="800" height="400" fill="url(#g1)" />
+                <circle cx="120" cy="80" r="80" fill="#4f46e5" fillOpacity="0.08" />
+                <circle cx="680" cy="120" r="110" fill="#06b6d4" fillOpacity="0.06" />
+              </svg>
+            </div>
 
-          <div className="mt-8 grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-2xl">
-            {[
-              ['task_alt', 'Tasks', 'Track ownership'],
-              ['hub', 'GitHub', 'Monitor progress'],
-              ['psychology', 'AI', 'Spot blockers'],
-            ].map(([icon, label, text]) => (
-              <div key={label} className="rounded-xl bg-white/80 border border-outline-variant/70 p-4 shadow-sm animate-slide-up">
-                <span className="material-symbols-outlined text-primary text-[22px]">{icon}</span>
-                <p className="mt-2 text-sm font-extrabold text-on-surface">{label}</p>
-                <p className="text-xs font-semibold text-outline mt-0.5">{text}</p>
+            <h1 className="mt-6 text-[48px] sm:text-[64px] leading-[0.96] font-black tracking-tight">
+              <span className="ai-gradient-text">Nexus Connect</span>
+            </h1>
+            <p className="mt-4 max-w-xl mx-auto text-lg text-on-surface-variant">Coordinate the project before it coordinates you.</p>
+
+            <div className="mt-8">
+              <button onClick={() => setPanelVisible(true)} className="h-14 px-8 rounded-full bg-gradient-to-r from-[#4f46e5] to-[#06b6d4] text-white text-lg font-extrabold shadow-xl hover:from-[#3722d0] hover:to-[#039fb1] transition-colors">Get started</button>
+            </div>
+          </div>
+        </section>
+
+        {/* Bottom panel — appears after user clicks Get started */}
+        {panelVisible && (
+          <div className="fixed left-1/2 bottom-8 transform -translate-x-1/2 w-full max-w-[440px] animate-slide-up z-40">
+            <div className="bg-surface-container-lowest/95 border border-outline-variant rounded-2xl shadow-xl p-6 sm:p-7">
+              <div className="mb-6">
+                <p className="text-xs font-black uppercase tracking-[0.22em] text-outline">Welcome back</p>
+                <h2 className="mt-2 text-2xl font-black tracking-tight text-on-surface">Sign in to Nexus Connect</h2>
+                <p className="mt-1 text-sm font-medium text-on-surface-variant">Use your email or a connected provider.</p>
               </div>
-            ))}
-          </div>
-        </section>
 
-        <section className="w-full max-w-[440px] mx-auto animate-slide-up">
-          <div className="bg-surface-container-lowest/95 border border-outline-variant rounded-2xl shadow-xl p-6 sm:p-7">
-            <div className="mb-6">
-              <p className="text-xs font-black uppercase tracking-[0.22em] text-outline">Welcome back</p>
-              <h2 className="mt-2 text-2xl font-black tracking-tight text-on-surface">Sign in to Nexus</h2>
-              <p className="mt-1 text-sm font-medium text-on-surface-variant">Use your email or a connected provider.</p>
-            </div>
+              <form className="space-y-4" onSubmit={showPassword ? handlePasswordSubmit : handleEmailContinue}>
+                <label className="block">
+                  <span className="text-xs font-bold text-secondary">Email</span>
+                  <input
+                    className="mt-1.5 h-11 w-full rounded-lg border border-outline-variant bg-surface px-3.5 text-sm font-medium text-on-surface outline-none transition focus:border-primary focus:ring-2 focus:ring-primary-fixed"
+                    autoComplete="email"
+                    type="email"
+                    value={email}
+                    onChange={event => setEmail(event.target.value)}
+                    placeholder="you@university.edu"
+                    required
+                  />
+                </label>
 
-            <form className="space-y-4" onSubmit={handleEmailLogin}>
-              <label className="block">
-                <span className="text-xs font-bold text-secondary">Email</span>
-                <input
-                  className="mt-1.5 h-11 w-full rounded-lg border border-outline-variant bg-surface px-3.5 text-sm font-medium text-on-surface outline-none transition focus:border-primary focus:ring-2 focus:ring-primary-fixed"
-                  autoComplete="email"
-                  type="email"
-                  value={email}
-                  onChange={event => setEmail(event.target.value)}
-                  placeholder="you@university.edu"
-                  required
-                />
-              </label>
+                {showPassword && (
+                  <label className="block">
+                    <span className="text-xs font-bold text-secondary">Password</span>
+                    <input
+                      className="mt-1.5 h-11 w-full rounded-lg border border-outline-variant bg-surface px-3.5 text-sm font-medium text-on-surface outline-none transition focus:border-primary focus:ring-2 focus:ring-primary-fixed"
+                      autoComplete="current-password"
+                      type="password"
+                      value={password}
+                      onChange={event => setPassword(event.target.value)}
+                      placeholder="Enter your password"
+                      required
+                    />
+                  </label>
+                )}
 
-              <label className="block">
-                <span className="text-xs font-bold text-secondary">Password</span>
-                <input
-                  className="mt-1.5 h-11 w-full rounded-lg border border-outline-variant bg-surface px-3.5 text-sm font-medium text-on-surface outline-none transition focus:border-primary focus:ring-2 focus:ring-primary-fixed"
-                  autoComplete="current-password"
-                  type="password"
-                  value={password}
-                  onChange={event => setPassword(event.target.value)}
-                  placeholder="At least 8 characters"
-                  required
-                />
-              </label>
-
-              <button
-                className="h-11 w-full rounded-lg bg-primary text-white text-sm font-extrabold shadow-md transition hover:bg-primary-container disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                type="submit"
-                disabled={authLoading || submitting}
-              >
-                {(authLoading || submitting) && <span className="h-4 w-4 rounded-full border-2 border-white/40 border-t-white animate-spin" />}
-                Continue
-              </button>
-            </form>
-
-            <div className="my-5 flex items-center gap-3">
-              <div className="h-px flex-1 bg-outline-variant" />
-              <span className="text-[10px] font-black uppercase tracking-wider text-outline">or</span>
-              <div className="h-px flex-1 bg-outline-variant" />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {['google', 'github'].map(provider => (
                 <button
-                  key={provider}
-                  type="button"
-                  onClick={() => handleOAuthLogin(provider)}
-                  className="h-11 rounded-lg bg-white border border-outline-variant text-on-surface font-bold text-sm flex items-center justify-center gap-2 hover:bg-surface-container-low transition-colors shadow-sm capitalize"
+                  className="h-11 w-full rounded-lg bg-primary text-white text-sm font-extrabold shadow-md transition hover:bg-primary-container disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                  type="submit"
+                  disabled={authLoading || submitting}
                 >
-                  <ProviderIcon provider={provider} />
-                  {provider}
+                  {(authLoading || submitting) && <span className="h-4 w-4 rounded-full border-2 border-white/40 border-t-white animate-spin" />}
+                  {showPassword ? 'Sign in' : 'Continue'}
                 </button>
-              ))}
+              </form>
+
+              <div className="my-5 flex items-center gap-3">
+                <div className="h-px flex-1 bg-outline-variant" />
+                <span className="text-[10px] font-black uppercase tracking-wider text-outline">or</span>
+                <div className="h-px flex-1 bg-outline-variant" />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3">
+                <button
+                  type="button"
+                  onClick={() => handleOAuthLogin('google')}
+                  className="h-11 rounded-lg bg-white border border-outline-variant text-on-surface font-bold text-sm flex items-center justify-center gap-2 hover:bg-surface-container-low transition-colors shadow-sm"
+                >
+                  <ProviderIcon provider={'google'} />
+                  Continue with Google
+                </button>
+              </div>
+
+              
+
             </div>
-
-            {showDeveloperBypass && (
-              <button
-                type="button"
-                onClick={handleDeveloperBypass}
-                className="mt-3 h-11 w-full rounded-lg bg-surface-container-low border border-primary text-primary font-extrabold text-sm flex items-center justify-center gap-2 hover:bg-surface-container transition-colors"
-              >
-                <span className="material-symbols-outlined text-[18px]">terminal</span>
-                Local developer bypass
-              </button>
-            )}
-
-            <p className="mt-5 text-center text-xs font-medium text-on-surface-variant">
-              New here?{' '}
-              <Link className="font-extrabold text-primary hover:text-primary-container" to="/signup">
-                Create your account
-              </Link>
-            </p>
           </div>
-        </section>
+        )}
       </main>
     </div>
   )

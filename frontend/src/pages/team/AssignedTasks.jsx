@@ -1,10 +1,46 @@
-import { useState, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
+import { aiApi } from '@/services/api'
+
+function parseStepSuggestions(rawText) {
+  return rawText
+    .split(/\n+/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map(line => line.replace(/^[-*]\s*/, ''))
+    .map(line => {
+      const numberedMatch = line.match(/^\d+[.)]\s*(.*)$/)
+      const content = numberedMatch ? numberedMatch[1].trim() : line
+
+      if (!numberedMatch && /^(here are|here's|below are|your personalized|suggested next steps)/i.test(content)) {
+        return null
+      }
+
+      const splitIndex = content.search(/[:–—-]/)
+
+      if (splitIndex > 0) {
+        return {
+          title: content.slice(0, splitIndex).replace(/\*\*/g, '').trim(),
+          description: content.slice(splitIndex + 1).replace(/\*\*/g, '').trim(),
+        }
+      }
+
+      return { title: content.replace(/\*\*/g, '').trim(), description: '' }
+    })
+    .filter(step => step && step.title)
+}
 
 export default function AssignedTasks() {
-  const { kanbanColumns, updateTaskProgress } = useApp()
+  const { projectId } = useParams()
+  const { kanbanColumns, updateTaskProgress, user } = useApp()
   const [selectedTask, setSelectedTask] = useState(null)
   const [progress, setProgress] = useState(0)
+  const [stepText, setStepText] = useState('')
+  const [stepSuggestions, setStepSuggestions] = useState([])
+  const [stepPrompt, setStepPrompt] = useState('')
+  const [stepLoading, setStepLoading] = useState(false)
+  const [stepError, setStepError] = useState('')
 
   // We flatten all tasks for the team dashboard and show them here.
   // In a real app we'd filter for tasks assigned to the current user.
@@ -16,6 +52,54 @@ export default function AssignedTasks() {
     setSelectedTask(task)
     setProgress(task.progress || 0)
   }
+
+  const loadStepSuggestions = useCallback(async (focus = '') => {
+    if (!projectId || !user?.id) return
+
+    setStepLoading(true)
+    setStepError('')
+
+    try {
+      const response = await aiApi.streamSteps(projectId, user.id, focus)
+
+      if (!response.ok) {
+        throw new Error(await response.text())
+      }
+
+      const reader = response.body?.getReader()
+      if (!reader) {
+        const text = await response.text()
+        setStepText(text)
+        setStepSuggestions(parseStepSuggestions(text))
+        return
+      }
+
+      const decoder = new TextDecoder()
+      let accumulated = ''
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        accumulated += decoder.decode(value, { stream: true })
+        setStepText(accumulated)
+      }
+
+      accumulated += decoder.decode()
+      const finalText = accumulated.trim()
+      setStepText(finalText)
+      setStepSuggestions(parseStepSuggestions(finalText))
+    } catch (err) {
+      setStepError(err.message || 'Failed to generate step suggestions.')
+      setStepText('')
+      setStepSuggestions([])
+    } finally {
+      setStepLoading(false)
+    }
+  }, [projectId, user?.id])
+
+  useEffect(() => {
+    loadStepSuggestions()
+  }, [loadStepSuggestions])
 
   const handleSaveProgress = () => {
     if (selectedTask) {
@@ -30,6 +114,8 @@ export default function AssignedTasks() {
       setSelectedTask(null)
     }
   }
+
+  const canAskForPlan = Boolean(projectId && user?.id)
 
   return (
     <div className="p-4 md:p-8 min-h-screen">
@@ -136,6 +222,104 @@ export default function AssignedTasks() {
             </div>
           </div>
         )}
+
+        <section className="mt-8 bg-white border border-[#c7c4d8] rounded-2xl shadow-sm overflow-hidden animate-fade-in">
+          <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between p-6 border-b border-[#e2e7ff] bg-[#faf8ff]">
+            <div>
+              <h3 className="text-2xl font-semibold text-[#131b2e]">Step Generator</h3>
+              <p className="text-sm text-[#515f74] mt-1">Get suggested next steps, plus quick actions you can take on the work right now.</p>
+            </div>
+            <div className="flex flex-col gap-2 min-w-[280px] w-full md:w-[340px]">
+              <input
+                value={stepPrompt}
+                onChange={e => setStepPrompt(e.target.value)}
+                placeholder="Ask for a new todo plan, focus, or breakdown..."
+                className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-3 text-sm text-[#131b2e] focus:outline-none focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd]"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={!canAskForPlan || stepLoading}
+                  onClick={() => loadStepSuggestions(stepPrompt)}
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-[#3525cd] text-white text-sm font-semibold hover:bg-[#4f46e5] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  <span className="material-symbols-outlined text-[18px]">auto_awesome</span>
+                  {stepLoading ? 'Generating...' : 'Generate plan'}
+                </button>
+                <button
+                  type="button"
+                  disabled={!canAskForPlan || stepLoading}
+                  onClick={() => {
+                    setStepPrompt('')
+                    loadStepSuggestions('')
+                  }}
+                  className="inline-flex items-center justify-center px-4 py-3 rounded-lg border border-[#c7c4d8] bg-white text-sm font-semibold text-[#515f74] hover:bg-[#f2f3ff] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  Refresh
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-6">
+            {stepError ? (
+              <div className="rounded-xl border border-[#ffdad6] bg-[#fff1f0] p-4 text-sm text-[#93000a]">
+                {stepError}
+              </div>
+            ) : stepLoading && !stepText ? (
+              <div className="rounded-xl border border-[#dae2fd] bg-[#f2f3ff] p-4 text-sm text-[#515f74]">
+                Generating suggestions for your current tasks...
+              </div>
+            ) : (
+              <div className="space-y-5">
+                <div className="grid gap-4 md:grid-cols-3">
+                  {[
+                    { icon: 'check_circle', title: 'Update progress', desc: 'Log what you have finished so the team can see the latest status.' },
+                    { icon: 'playlist_add', title: 'Break work into todos', desc: 'Turn a bigger task into smaller steps you can finish today.' },
+                    { icon: 'chat', title: 'Ask for a new plan', desc: 'Request a fresh breakdown if priorities or blockers changed.' },
+                  ].map(card => (
+                    <div key={card.title} className="rounded-xl border border-[#c7c4d8] bg-white p-4 shadow-sm">
+                      <div className="w-10 h-10 rounded-full bg-[#dae2fd] text-[#3525cd] flex items-center justify-center mb-3">
+                        <span className="material-symbols-outlined text-[20px]">{card.icon}</span>
+                      </div>
+                      <h4 className="text-sm font-semibold text-[#131b2e]">{card.title}</h4>
+                      <p className="text-xs text-[#515f74] mt-1">{card.desc}</p>
+                    </div>
+                  ))}
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-3 mb-3">
+                    <h4 className="text-lg font-semibold text-[#131b2e]">Suggested next steps</h4>
+                    <span className="text-xs font-semibold text-[#777587] uppercase tracking-wider">AI generated</span>
+                  </div>
+
+                  {stepSuggestions.length > 0 ? (
+                    <div className="grid gap-3 md:grid-cols-3">
+                      {stepSuggestions.slice(0, 3).map((step, index) => (
+                        <div key={`${step.title}-${index}`} className="rounded-xl border border-[#c7c4d8] bg-[#faf8ff] p-4">
+                          <div className="flex items-start gap-3">
+                            <div className="w-8 h-8 rounded-full bg-[#3525cd] text-white flex items-center justify-center text-sm font-bold shrink-0">
+                              {index + 1}
+                            </div>
+                            <div>
+                              <h5 className="text-sm font-semibold text-[#131b2e]">{step.title}</h5>
+                              {step.description && <p className="text-sm text-[#515f74] mt-1">{step.description}</p>}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-[#c7c4d8] bg-white p-4 text-sm text-[#515f74]">
+                      {stepText || 'No suggestions yet. Generate a plan to see suggested next steps here.'}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
       </div>
     </div>
   )

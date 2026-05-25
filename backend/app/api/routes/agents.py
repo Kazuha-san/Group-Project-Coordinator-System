@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.responses import StreamingResponse, JSONResponse
 from app.core.limiter import limiter
 
@@ -62,13 +62,13 @@ async def get_bottlenecks(request: Request, project_id: str, current_user: dict 
 
 @router.get("/steps/{project_id}/{user_id}")
 @limiter.limit("5/minute")
-async def stream_steps(request: Request, project_id: str, user_id: str, current_user: dict = Depends(get_current_user)):
+async def stream_steps(request: Request, project_id: str, user_id: str, focus: str | None = Query(None), current_user: dict = Depends(get_current_user)):
     if user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="You can only stream steps for yourself")
 
     async def streamer():
         try:
-            async for chunk in stream_steps_for_member(project_id, user_id):
+            async for chunk in stream_steps_for_member(project_id, user_id, focus):
                 yield chunk
         except Exception as exc:
             yield f"\n[ERROR] {str(exc)}"

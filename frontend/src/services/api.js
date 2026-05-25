@@ -6,9 +6,6 @@ import { supabase } from '../lib/supabase'
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 
 async function getToken() {
-  if (localStorage.getItem('dev_bypass') === 'true') {
-    return 'mock-token'
-  }
   const { data: { session } } = await supabase.auth.getSession()
   return session?.access_token || null
 }
@@ -46,12 +43,21 @@ export const userApi = {
       body: JSON.stringify(updates),
     })
   },
+
+  async searchUsers(query) {
+    const encoded = encodeURIComponent(query)
+    return request(`/api/users/search?query=${encoded}`)
+  },
 }
 
 // ─────────────────────────────────────────────
 // PROJECTS
 // ─────────────────────────────────────────────
 export const projectApi = {
+  async get(projectId) {
+    return request(`/api/projects/${projectId}`)
+  },
+
   async create(projectData) {
     // projectData must include: name, description, github_repo_url, deadline, leader_id
     return request('/api/projects/create', {
@@ -93,6 +99,13 @@ export const teamApi = {
     })
   },
 
+  async inviteByEmail(projectId, email) {
+    return request(`/api/projects/${projectId}/members/add`, {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    })
+  },
+
   async remove(projectId, memberId, requesterId) {
     return request(`/api/projects/${projectId}/members/${memberId}?requester_id=${requesterId}`, {
       method: 'DELETE',
@@ -103,6 +116,12 @@ export const teamApi = {
     return request(`/api/projects/${projectId}/members/transfer-leader`, {
       method: 'PATCH',
       body: JSON.stringify({ new_leader_id: newLeaderId, current_leader_id: currentLeaderId }),
+    })
+  },
+
+  async leave(projectId) {
+    return request(`/api/projects/${projectId}/leave`, {
+      method: 'DELETE',
     })
   },
 }
@@ -170,9 +189,10 @@ export const aiApi = {
     return request(`/api/agents/summary/${projectId}`)
   },
 
-  async streamSteps(projectId, userId) {
+  async streamSteps(projectId, userId, focus = '') {
     const token = await getToken()
-    return fetch(`${API_URL}/api/agents/steps/${projectId}/${userId}`, {
+    const query = focus.trim() ? `?focus=${encodeURIComponent(focus.trim())}` : ''
+    return fetch(`${API_URL}/api/agents/steps/${projectId}/${userId}${query}`, {
       headers: token ? { 'Authorization': `Bearer ${token}` } : {},
     })
   },

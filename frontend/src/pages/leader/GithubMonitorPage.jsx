@@ -7,6 +7,7 @@ export default function GithubMonitorPage() {
   const { isGithubLinked, heatmapData, pullRequests, githubSnapshot, refreshGithub } = useApp()
   const { showToast } = useToast()
   const [refreshing, setRefreshing] = useState(false)
+  const [showModal, setShowModal] = useState(!isGithubLinked)
 
   const openIssues = (githubSnapshot?.issues || []).filter(i => i.state === 'open').length
   const polledAt = githubSnapshot?.polled_at
@@ -31,9 +32,10 @@ export default function GithubMonitorPage() {
     }
   }
 
+  // Keep modal visibility in local state so the Cancel/back button works
   return (
     <div className="flex-1 p-6 md:p-8 max-w-7xl mx-auto space-y-6 animate-fade-in relative">
-      {!isGithubLinked && <GithubConnectionModal onClose={() => {}} />}
+      {!isGithubLinked && showModal && <GithubConnectionModal onClose={() => setShowModal(false)} />}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h2 className="text-3xl font-semibold text-[#131b2e]">GitHub Monitoring Panel</h2>

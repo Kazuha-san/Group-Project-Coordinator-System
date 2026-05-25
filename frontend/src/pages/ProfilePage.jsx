@@ -179,6 +179,25 @@ export default function ProfilePage() {
             </div>
           )}
         </div>
+        {/* Theme Toggle */}
+        <div className="bg-white rounded-2xl border border-[#c7c4d8] shadow-sm p-6 mt-6">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-semibold text-[#131b2e]">Appearance</h2>
+            <p className="text-sm text-[#666]">Toggle dark / light mode</p>
+          </div>
+          <div className="mt-4">
+            <button
+              onClick={() => {
+                const current = document.documentElement.classList.toggle('dark')
+                const isDark = document.documentElement.classList.contains('dark')
+                try { localStorage.setItem('theme', isDark ? 'dark' : 'light') } catch (e) {}
+              }}
+              className="px-4 py-2 rounded-lg bg-[#3525cd] text-white hover:bg-[#4f46e5] transition-colors"
+            >
+              Toggle Theme
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   )

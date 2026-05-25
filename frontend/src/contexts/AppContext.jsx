@@ -26,7 +26,7 @@ const DEV_PROJECTS_KEY = 'nexus_dev_projects'
 const DEV_TASKS_KEY = 'nexus_dev_tasks'
 
 function isDevBypassSession() {
-  return localStorage.getItem('dev_bypass') === 'true'
+  return false
 }
 
 function readLocalJson(key, fallback) {
@@ -415,15 +415,13 @@ function AppProvider({ children }) {
         return
       }
 
-      const { data, error } = await supabase
-        .from('project_members')
-        .select('role, joined_at, users(id, name, email, avatar_url, github_username)')
-        .eq('project_id', projectId)
-
-      if (error) throw error
-      if (data) {
-        setMembers(data.map(m => ({ ...m.users, role: m.role, joined_at: m.joined_at })))
-      }
+      const project = await projectApi.get(projectId)
+      const projectMembers = Array.isArray(project?.project_members) ? project.project_members : []
+      setMembers(projectMembers.map(member => ({
+        ...(member.users || {}),
+        role: member.role,
+        joined_at: member.joined_at,
+      })))
     } catch (err) {
       console.error('Error fetching members:', err)
     }
@@ -445,6 +443,20 @@ function AppProvider({ children }) {
       console.error('Error removing member:', err)
     }
   }, [activeProjectId, user?.id, fetchMembers])
+
+  const leaveProject = useCallback(async (projectId) => {
+    if (!projectId || !user?.id) return
+    try {
+      await teamApi.leave(projectId)
+      if (activeProjectId === projectId) {
+        setActiveProjectId(null)
+      }
+      await fetchProjects()
+    } catch (err) {
+      console.error('Error leaving project:', err)
+      throw err
+    }
+  }, [activeProjectId, fetchProjects, user?.id])
 
   // ─── Conflicts Logic ────────────────────────────────────
   const fetchConflicts = useCallback(async (projectId) => {
@@ -606,14 +618,24 @@ function AppProvider({ children }) {
   // ─── Auth Session Logic ─────────────────────────────────
   const syncUserProfile = async (sessionInstance) => {
     try {
-      // Safety net user sync
-      await fetch(`${apiBase}/api/users/sync`, {
+      // Safety net user sync — capture response headers to detect newly-created users
+      const syncRes = await fetch(`${apiBase}/api/users/sync`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${sessionInstance.access_token}`,
         },
       })
+      const wasCreated = syncRes?.headers?.get && syncRes.headers.get('x-user-created') === 'true'
+
+      // If the server just created the user row (e.g. OAuth first-time sign-in),
+      // redirect the browser to the account-completion page so the user can
+      // choose a display name and optionally set a password.
+      if (wasCreated) {
+        // Use full navigation so the OAuth redirect flow doesn't fight the router
+        window.location.href = '/signup?setup=1'
+        return
+      }
       // Fetch user profile
       const res = await fetch(`${apiBase}/api/users/me`, {
         headers: { 'Authorization': `Bearer ${sessionInstance.access_token}` },
@@ -652,22 +674,10 @@ function AppProvider({ children }) {
       setSession(currentSession)
       setIsLoggedIn(!!currentSession)
       if (currentSession?.user) {
-        localStorage.removeItem('dev_bypass')
         syncUserProfile(currentSession).then(() => {
           setAuthLoading(false)
         })
       } else {
-        if (localStorage.getItem('dev_bypass') === 'true') {
-          const devUser = {
-            id: '00000000-0000-0000-0000-000000000000',
-            email: 'dev@nexus.local',
-            name: 'Developer',
-            github_username: 'dev',
-            role: 'leader',
-          }
-          setUser(devUser)
-          setIsLoggedIn(true)
-        }
         setAuthLoading(false)
       }
     })
@@ -676,12 +686,11 @@ function AppProvider({ children }) {
       setSession(newSession)
       setIsLoggedIn(!!newSession)
       if (newSession?.user) {
-        localStorage.removeItem('dev_bypass')
-        syncUserProfile(newSession)
+        // Ensure authLoading is cleared after sync completes
+        syncUserProfile(newSession).finally(() => setAuthLoading(false))
       } else {
-        if (localStorage.getItem('dev_bypass') !== 'true') {
-          setUser(null)
-        }
+        setUser(null)
+        setAuthLoading(false)
       }
     })
 
@@ -847,26 +856,13 @@ function AppProvider({ children }) {
   }, [])
 
   const logout = useCallback(async () => {
-    localStorage.removeItem('dev_bypass')
     await supabase.auth.signOut()
     setUser(null)
     setSession(null)
     setIsLoggedIn(false)
   }, [])
 
-  const developerBypass = useCallback(async () => {
-    localStorage.setItem('dev_bypass', 'true')
-    const devUser = {
-      id: '00000000-0000-0000-0000-000000000000',
-      email: 'dev@nexus.local',
-      name: 'Developer',
-      github_username: 'dev',
-      role: 'leader',
-    }
-    setUser(devUser)
-    setIsLoggedIn(true)
-    setAuthLoading(false)
-  }, [])
+  
 
   const signup = useCallback(async (email, password) => {
     setAuthLoading(true)
@@ -882,7 +878,7 @@ function AppProvider({ children }) {
   const value = {
     // Auth
     user, setUser, isLoggedIn, authLoading,
-    login, oauthLogin, logout, developerBypass, signup,
+    login, oauthLogin, logout, signup,
     isGithubLinked, linkGithub,
     // Profile
     updateProfile, changePassword,
@@ -893,7 +889,7 @@ function AppProvider({ children }) {
     // Tasks / Kanban
     kanbanColumns, addTask, moveTask, updateTaskProgress,
     // Team
-    members, addMember, removeMember,
+    members, addMember, removeMember, leaveProject,
     // Conflicts
     conflictList, resolveConflict, updateConflictStatus, getConflictById, sendConflictMessage,
     // Notifications

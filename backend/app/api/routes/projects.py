@@ -28,6 +28,11 @@ VALIDATE_GITHUB_REPOS = os.environ.get(
 ).lower() in ("1", "true", "yes")
 
 
+def _first_row(result):
+    rows = getattr(result, "data", None) or []
+    return rows[0] if rows else None
+
+
 # ── Pydantic schemas ──────────────────────────────────────────────────────────
 
 class CreateProjectRequest(BaseModel):
@@ -39,7 +44,8 @@ class CreateProjectRequest(BaseModel):
 
 
 class AddMemberRequest(BaseModel):
-    user_id: str
+    user_id: Optional[str] = None
+    email: Optional[str] = None
 
 
 class TransferLeaderRequest(BaseModel):
@@ -135,14 +141,15 @@ async def get_project(project_id: str, current_user: dict = Depends(get_current_
         db.table("projects")
         .select("*, project_members(role, joined_at, users(id, name, email, avatar_url, github_username))")
         .eq("id", project_id)
-        .maybe_single()
+        .limit(1)
         .execute()
     )
-    
-    if not proj_res.data:
+
+    project = _first_row(proj_res)
+    if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-        
-    return proj_res.data
+
+    return project
 
 
 @router.post("/create")
@@ -188,44 +195,67 @@ async def create_project(body: CreateProjectRequest, current_user: dict = Depend
 async def add_member(project_id: str, body: AddMemberRequest, current_user: dict = Depends(get_current_user)):
     """Add an existing user to a project as a member."""
 
+    if not body.user_id and not body.email:
+        raise HTTPException(status_code=400, detail="Provide a user_id or email")
+
+    if body.user_id and body.email:
+        raise HTTPException(status_code=400, detail="Provide only one of user_id or email")
+
     requester = (
         db.table("project_members")
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", current_user["user_id"])
-        .maybe_single()
+        .limit(1)
         .execute()
     )
-    if not requester.data or requester.data.get("role") != "leader":
+
+    requester_row = _first_row(requester)
+    if not requester_row or requester_row.get("role") != "leader":
         raise HTTPException(status_code=403, detail="Only the project leader can add members")
 
-    # 1. Verify user exists
-    user_res = (
-        db.table("users")
-        .select("id, name")
-        .eq("id", body.user_id)
-        .maybe_single()
-        .execute()
-    )
-    if not user_res.data:
+    target_email = body.email.strip().lower() if body.email else None
+    target_user_id = body.user_id
+
+    if target_email:
+        user_res = (
+            db.table("users")
+            .select("id, name, email")
+            .eq("email", target_email)
+            .limit(1)
+            .execute()
+        )
+    else:
+        user_res = (
+            db.table("users")
+            .select("id, name, email")
+            .eq("id", target_user_id)
+            .limit(1)
+            .execute()
+        )
+
+    user_row = _first_row(user_res)
+    if not user_row:
         raise HTTPException(status_code=404, detail="User not found")
+
+    target_user_id = user_row["id"]
 
     # 2. Check not already a member
     existing = (
         db.table("project_members")
         .select("user_id")
         .eq("project_id", project_id)
-        .eq("user_id", body.user_id)
-        .maybe_single()
+        .eq("user_id", target_user_id)
+        .limit(1)
         .execute()
     )
-    if existing.data:
+    if _first_row(existing):
         raise HTTPException(status_code=400, detail="User is already a member of this project")
 
     # 3. Insert
     db.table("project_members").insert({
         "project_id": project_id,
-        "user_id":    body.user_id,
+        "user_id":    target_user_id,
         "role":       "member",
     }).execute()
 
@@ -252,10 +282,11 @@ async def transfer_leader(project_id: str, body: TransferLeaderRequest, current_
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", body.current_leader_id)
-        .maybe_single()
+        .limit(1)
         .execute()
     )
-    if not leader_check.data or leader_check.data.get("role") != "leader":
+    leader_row = _first_row(leader_check)
+    if not leader_row or leader_row.get("role") != "leader":
         raise HTTPException(status_code=403, detail="Only the current leader can transfer leadership")
 
     # 2. Demote old leader → member
@@ -293,10 +324,11 @@ async def remove_member(
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", requester_id)
-        .maybe_single()
+        .limit(1)
         .execute()
     )
-    if not requester.data or requester.data.get("role") != "leader":
+    requester_row = _first_row(requester)
+    if not requester_row or requester_row.get("role") != "leader":
         raise HTTPException(status_code=403, detail="Only the project leader can remove members")
 
     # 2. Cannot remove yourself (the leader)
@@ -309,13 +341,47 @@ async def remove_member(
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", user_id)
-        .maybe_single()
+        .limit(1)
         .execute()
     )
-    if target.data and target.data.get("role") == "leader":
+    target_row = _first_row(target)
+    if target_row and target_row.get("role") == "leader":
         raise HTTPException(status_code=400, detail="Cannot remove the project leader")
 
     # 4. Delete
+    db.table("project_members").delete().eq("project_id", project_id).eq(
+        "user_id", user_id
+    ).execute()
+
+    return {"success": True}
+
+
+@router.delete("/{project_id}/leave")
+async def leave_project(
+    project_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Allow a non-leader member to leave a project."""
+
+    user_id = current_user["user_id"]
+
+    membership = (
+        db.table("project_members")
+        .select("role")
+        .eq("project_id", project_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    )
+
+    membership_row = _first_row(membership)
+
+    if not membership_row:
+        raise HTTPException(status_code=404, detail="You are not a member of this project")
+
+    if membership_row.get("role") == "leader":
+        raise HTTPException(status_code=400, detail="Leaders must transfer ownership before leaving")
+
     db.table("project_members").delete().eq("project_id", project_id).eq(
         "user_id", user_id
     ).execute()

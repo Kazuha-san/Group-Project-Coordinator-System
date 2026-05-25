@@ -2,17 +2,17 @@
 
 export const currentUser = {
   id: 'user-1',
-  name: 'Dr. Alan Grant',
-  email: 'alan.grant@university.edu',
-  username: 'dr.alan_grant',
-  github: '@alan-grant-dev',
-  initials: 'AG',
+  name: 'Developer',
+  email: 'dev@nexus.local',
+  username: 'developer',
+  github: '@dev',
+  initials: 'DV',
   role: 'coordinator',
   avatar: null,
 }
 
 export const teamMembers = [
-  { id: 'user-1', name: 'Dr. Alan Grant', email: 'alan.grant@university.edu', github: '@alan-grant-dev', role: 'Project Leader', initials: 'AG', isLeader: true },
+  { id: 'user-1', name: 'Developer', email: 'dev@nexus.local', github: '@dev', role: 'Project Leader', initials: 'DV', isLeader: true },
   { id: 'user-2', name: 'Sarah Jenkins', email: 's.jenkins@academic.edu', github: '@sarahj-research', role: 'Researcher', initials: 'SJ', isLeader: false },
   { id: 'user-3', name: 'Michael Rodriguez', email: 'm.rodriguez@student.edu', github: '@mrod-dev', role: 'Developer', initials: 'MR', isLeader: false },
   { id: 'user-4', name: 'David Chen', email: 'd.chen@student.edu', github: '@davidchen-data', role: 'Data Analyst', initials: 'DC', isLeader: false },
@@ -27,7 +27,7 @@ export const yourProjects = [
     progress: 68,
     tasksCompleted: 12,
     totalTasks: 18,
-    owner: { name: 'Dr. Alan Grant', initials: 'AG', color: '#4f46e5' },
+    owner: { name: 'Developer', initials: 'DV', color: '#4f46e5' },
     members: 3,
     deadline: '2026-06-30',
     githubUrl: 'https://github.com/alan-grant/luminous-dashboard',

@@ -1,14 +1,19 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import CreateProjectWizard from '@/components/common/CreateProjectWizard'
 import UserDropdown from '@/components/common/UserDropdown'
 import Notifications from '@/components/common/Notifications'
+import useClickOutside from '@/hooks/useClickOutside'
 
-function ProjectCard({ project, onClick }) {
+function ProjectCard({ project, onClick, onDelete, onLeave }) {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef(null)
   const isLeader = project.role === 'leader'
   const deadlineDate = new Date(project.deadline)
   const formattedDeadline = deadlineDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+
+  useClickOutside(menuRef, () => setMenuOpen(false), menuOpen)
 
   return (
     <div onClick={onClick} className="bg-white border border-[#e2e8f0] rounded-[14px] p-5 cursor-pointer transition-all duration-200 hover:shadow-lg hover:border-[#c7d2fe] hover:-translate-y-0.5 relative group">
@@ -19,9 +24,42 @@ function ProjectCard({ project, onClick }) {
             {isLeader ? '🏆 Leader' : 'Member'}
           </span>
         </div>
-        <svg className="w-[22px] h-[22px] text-[#94a3b8] group-hover:text-[#1e293b] transition-colors shrink-0" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
-        </svg>
+        <div ref={menuRef} className="relative shrink-0" onClick={e => e.stopPropagation()}>
+          {isLeader ? (
+            <>
+              <button
+                type="button"
+                aria-label="Project actions"
+                onClick={() => setMenuOpen(v => !v)}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-[#94a3b8] hover:text-[#1e293b] hover:bg-[#f8fafc] transition-colors"
+              >
+                <span className="material-symbols-outlined text-[20px]">more_vert</span>
+              </button>
+              {menuOpen && (
+                <div className="absolute right-0 top-10 z-20 w-44 rounded-xl border border-[#e2e8f0] bg-white shadow-xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onDelete?.()
+                    }}
+                    className="w-full text-left px-4 py-3 text-sm font-semibold text-[#b91c1c] hover:bg-[#fff1f2]"
+                  >
+                    Delete Project
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onLeave?.()}
+              className="text-xs font-semibold px-3 py-1.5 rounded-full border border-[#fca5a5] bg-[#fff1f2] text-[#b91c1c] hover:bg-[#fee2e2] transition-colors"
+            >
+              Leave Project
+            </button>
+          )}
+        </div>
       </div>
       <p className="text-[13px] text-[#515f74] leading-relaxed mb-4 line-clamp-2">{project.description}</p>
 
@@ -58,7 +96,7 @@ function ProjectCard({ project, onClick }) {
 
 export default function ProjectView() {
   const navigate = useNavigate()
-  const { yourProjects, assignedProjects, user: currentUser, selectProject } = useApp()
+  const { yourProjects, assignedProjects, user: currentUser, selectProject, deleteProject, leaveProject } = useApp()
   const [showCreate, setShowCreate] = useState(false)
 
   /* TODO: BACKEND INTEGRATION - GET /api/projects?userId=currentUser.id */
@@ -101,6 +139,11 @@ export default function ProjectView() {
                     selectProject(p.id)
                     navigate(`/project/${p.id}/leader/dashboard`)
                   }}
+                  onDelete={async () => {
+                    if (window.confirm(`Delete ${p.name}? This cannot be undone.`)) {
+                      await deleteProject(p.id)
+                    }
+                  }}
                 />
               ))}
               {yourProjects.length === 0 && (
@@ -122,6 +165,11 @@ export default function ProjectView() {
                   onClick={() => {
                     selectProject(p.id)
                     navigate(`/project/${p.id}/team/overview`)
+                  }}
+                  onLeave={async () => {
+                    if (window.confirm(`Leave ${p.name}?`)) {
+                      await leaveProject(p.id)
+                    }
                   }}
                 />
               ))}

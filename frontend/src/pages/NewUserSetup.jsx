@@ -1,24 +1,39 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useApp } from '../contexts/AppContext.jsx'
+import { userApi } from '../services/api'
 import { useToast } from '../contexts/ToastContext.jsx'
+// ThemeToggle removed from header to simplify auth flow
 
 export default function NewUserSetup() {
   const navigate = useNavigate()
-  const { signup, isLoggedIn, authLoading } = useApp()
+  const { signup, login, updateProfile, changePassword, isLoggedIn, authLoading } = useApp()
   const { showToast } = useToast()
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [username, setUsername] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
+  // Determine if this page was opened as an account completion step
+  // (for OAuth users who need to set display name / password)
+  const location = useLocation()
+  const params = new URLSearchParams(location.search)
+  const needsSetup = params.get('setup') === '1' || location?.state?.needsSetup
+
   useEffect(() => {
-    if (isLoggedIn) {
+    // Only redirect away when the user is logged in AND this is not a setup flow
+    if (isLoggedIn && !needsSetup) {
       navigate('/projects', { replace: true })
     }
-  }, [isLoggedIn, navigate])
+  }, [isLoggedIn, needsSetup, navigate])
+
+  // Prefill email if passed via navigation state
+  useEffect(() => {
+    if (location?.state?.email) setEmail(location.state.email)
+  }, [location])
 
   const handleSubmit = async (event) => {
     event.preventDefault()
@@ -36,11 +51,44 @@ export default function NewUserSetup() {
       return
     }
 
+    if (!username || username.trim().length < 2) {
+      setError('Please choose a display name')
+      showToast('Please choose a display name', 'error')
+      return
+    }
+
     setSubmitting(true)
     try {
-      await signup(email.trim(), password)
-      showToast('Account created. Check your email if confirmation is enabled.', 'success')
-      navigate('/')
+      if (needsSetup && isLoggedIn) {
+        // Completed account for an OAuth-created user: update profile and optionally set password
+        try {
+          await userApi.updateProfile(null, { name: username.trim() })
+        } catch (err) {
+          console.warn('userApi.updateProfile failed, falling back to context updateProfile', err)
+          await updateProfile({ name: username.trim() })
+        }
+        if (password && password.length >= 8) {
+          try {
+            await changePassword(null, password)
+          } catch (pwErr) {
+            console.warn('Failed to set password for oauth user:', pwErr)
+          }
+        }
+        showToast('Account setup complete.', 'success')
+        navigate('/projects', { replace: true })
+      } else {
+        // Regular email/password signup flow
+        await signup(email.trim(), password)
+        // Immediately sign the user in and set the chosen display name
+        try {
+          await login(email.trim(), password)
+          await updateProfile({ name: username.trim() })
+        } catch (innerErr) {
+          console.warn('Post-signup signin/profile update failed:', innerErr)
+        }
+        showToast('Account created. Check your email if confirmation is enabled.', 'success')
+        navigate('/projects')
+      }
     } catch (err) {
       const message = err.message || 'Signup failed'
       setError(message)
@@ -56,13 +104,17 @@ export default function NewUserSetup() {
       <div className="absolute inset-x-0 bottom-0 h-[44vh] bg-[linear-gradient(180deg,rgba(250,248,255,0)_0%,#faf8ff_62%)]" />
 
       <header className="relative z-10 h-16 px-5 sm:px-8 flex items-center justify-between glass-effect border-b border-outline-variant/70">
-        <Link to="/" className="flex items-center gap-3">
-          <div className="h-9 w-9 rounded-lg bg-primary text-white flex items-center justify-center font-extrabold shadow-sm">N</div>
+        <div className="flex items-center gap-3">
+          <Link to="/" className="flex items-center gap-3">
+          <div className="h-9 w-9 rounded-lg overflow-hidden shadow-sm">
+            <img src="/placeholder-logo.svg" alt="Nexus" className="h-9 w-9 object-cover" />
+          </div>
           <div>
-            <p className="text-[17px] font-extrabold tracking-tight text-primary">Nexus</p>
+            <p className="text-[17px] font-extrabold tracking-tight text-primary">Nexus Connect</p>
             <p className="hidden sm:block text-[11px] font-semibold text-outline -mt-0.5">New account</p>
           </div>
-        </Link>
+          </Link>
+        </div>
         <Link to="/" className="text-sm font-bold text-primary hover:text-primary-container transition-colors">
           Back to sign in
         </Link>
@@ -91,6 +143,19 @@ export default function NewUserSetup() {
                 value={email}
                 onChange={event => setEmail(event.target.value)}
                 placeholder="you@university.edu"
+                required
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-bold text-secondary">Display name</span>
+              <input
+                className="mt-1.5 h-11 w-full rounded-lg border border-outline-variant bg-surface px-3.5 text-sm font-medium text-on-surface outline-none transition focus:border-primary focus:ring-2 focus:ring-primary-fixed"
+                autoComplete="name"
+                type="text"
+                value={username}
+                onChange={event => setUsername(event.target.value)}
+                placeholder="e.g. Jane Doe"
                 required
               />
             </label>

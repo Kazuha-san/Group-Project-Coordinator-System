@@ -5,13 +5,13 @@ export default function GithubConnectionModal({ onClose }) {
 
   const handleConnect = () => {
     linkGithub()
-    onClose()
+    onClose && onClose()
   }
 
   return (
-    <div className="fixed inset-0 bg-[#131b2e]/40 flex items-center justify-center p-4 md:p-0 z-[100]">
+    <div onClick={() => onClose && onClose()} className="fixed inset-0 bg-[#131b2e]/40 flex items-center justify-center p-4 md:p-0 z-[100]">
       {/* Modal Container */}
-      <div className="bg-white rounded-2xl shadow-sm border border-[#e1bfb5] w-full max-w-[520px] overflow-hidden flex flex-col transform transition-all animate-fade-in">
+      <div onClick={e => e.stopPropagation()} className="bg-white rounded-2xl shadow-sm border border-[#e1bfb5] w-full max-w-[520px] overflow-hidden flex flex-col transform transition-all animate-fade-in">
         
         {/* Modal Header */}
         <div className="px-8 pt-8 pb-6 text-center border-b-[0.5px] border-[#e1bfb5]">
@@ -63,8 +63,8 @@ export default function GithubConnectionModal({ onClose }) {
             <span className="material-symbols-outlined text-[18px]">lock</span>
             Authorize & Connect
           </button>
-          <div className="flex items-center justify-between mt-2">
-            <button onClick={onClose} className="text-[14px] text-[#59413a] hover:text-[#131b2e] transition-colors">Cancel</button>
+            <div className="flex items-center justify-between mt-2">
+            <button onClick={() => onClose && onClose()} className="text-[14px] text-[#59413a] hover:text-[#131b2e] transition-colors">Cancel</button>
             <a className="text-[14px] text-[#4b41e1] hover:text-[#645efb] flex items-center gap-1 transition-colors" href="#">
               Learn more about security
               <span className="material-symbols-outlined text-[14px]">arrow_forward</span>
