@@ -1,0 +1,919 @@
+import { createContext, useContext, useState, useCallback, useMemo, useEffect } from 'react'
+import { supabase } from '../lib/supabase'
+import {
+  userApi,
+  projectApi,
+  taskApi,
+  teamApi,
+  conflictApi,
+  githubApi,
+  aiApi
+} from '../services/api'
+import {
+  heatmapData as defaultHeatmapData,
+  pullRequests as defaultPullRequests,
+  timelineMembers as defaultTimelineMembers,
+  activityTimeline as defaultActivityTimeline,
+  upcomingDeadlines as defaultUpcomingDeadlines,
+  assignedTasks as defaultAssignedTasks,
+  teamPerformance as defaultTeamPerformance,
+} from '@/data/mockData'
+
+const AppContext = createContext(null)
+
+const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+const DEV_PROJECTS_KEY = 'nexus_dev_projects'
+const DEV_TASKS_KEY = 'nexus_dev_tasks'
+
+function isDevBypassSession() {
+  return false
+}
+
+function readLocalJson(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(key) || JSON.stringify(fallback))
+  } catch (_) {
+    return fallback
+  }
+}
+
+function writeLocalJson(key, value) {
+  localStorage.setItem(key, JSON.stringify(value))
+}
+
+function getInitials(nameOrEmail = '') {
+  return nameOrEmail
+    .split(/[ @._-]+/)
+    .filter(Boolean)
+    .map(part => part[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2) || '??'
+}
+
+function normalizeProject(project, fallbackUser) {
+  const projectMembers = Array.isArray(project.project_members) ? project.project_members : []
+  const leaderMember = projectMembers.find(member => member.role === 'leader') || projectMembers[0]
+  const ownerUser = leaderMember?.users || fallbackUser || {}
+  const totalTasks = project.total_tasks ?? project.totalTasks ?? 0
+  const doneTasks = project.done_tasks ?? project.tasksCompleted ?? 0
+  const progress = totalTasks > 0 ? Math.round((doneTasks / totalTasks) * 100) : (project.progress ?? 0)
+  const ownerName = ownerUser.name || ownerUser.email || 'Unnamed'
+
+  return {
+    ...project,
+    members: project.members ?? projectMembers.length,
+    owner: project.owner ?? {
+      name: ownerName,
+      initials: getInitials(ownerName),
+      color: '#4f46e5',
+    },
+    tasksCompleted: doneTasks,
+    totalTasks,
+    progress,
+  }
+}
+
+function AppProvider({ children }) {
+  // ─── Auth State ──────────────────────────────────────────
+  const [user, setUser] = useState(null)
+  const [session, setSession] = useState(null)
+  const [isLoggedIn, setIsLoggedIn] = useState(false)
+  const [authLoading, setAuthLoading] = useState(true)
+  const [activeProjectId, setActiveProjectId] = useState(null)
+  const [isGithubLinked, setIsGithubLinked] = useState(false)
+
+  // ─── Core Data States ────────────────────────────────────
+  const [yourProjects, setYourProjects] = useState([])
+  const [assignedProjects, setAssignedProjects] = useState([])
+  const [kanbanColumns, setKanbanColumns] = useState([
+    { id: 'todo', label: 'To Do', tasks: [] },
+    { id: 'in_progress', label: 'In Progress', tasks: [] },
+    { id: 'done', label: 'Done', tasks: [] },
+  ])
+  const [members, setMembers] = useState([])
+  const [conflictList, setConflictList] = useState([])
+  const [notificationList, setNotificationList] = useState([])
+  const [githubSnapshot, setGithubSnapshot] = useState(null)
+
+  // ─── Timeline / Metrics Fallbacks (During Dev) ───────────
+  const [timelineMembers] = useState(defaultTimelineMembers)
+  const [activityTimeline] = useState(defaultActivityTimeline)
+  const [upcomingDeadlines] = useState(defaultUpcomingDeadlines)
+  const [assignedTasksList] = useState(defaultAssignedTasks)
+  const [teamPerformance] = useState(defaultTeamPerformance)
+
+  // ─── Profile & GitHub Actions ────────────────────────────
+  const linkGithub = useCallback(() => setIsGithubLinked(true), [])
+
+  const updateProfile = useCallback(async (updates) => {
+    if (!user?.id) return
+    try {
+      const res = await userApi.updateProfile(user.id, updates)
+      setUser(prev => ({ ...prev, ...updates }))
+      return res
+    } catch (err) {
+      console.error('Failed to update profile:', err)
+      throw err
+    }
+  }, [user])
+
+  const changePassword = useCallback(async (currentPassword, newPassword) => {
+    // Supabase auth handles updating user details/password directly
+    const { error } = await supabase.auth.updateUser({ password: newPassword })
+    if (error) throw error
+    return { success: true }
+  }, [user])
+
+  // ─── Projects Logic ─────────────────────────────────────
+  const fetchProjects = useCallback(async () => {
+    if (!user?.id) return
+    if (isDevBypassSession()) {
+      const projects = readLocalJson(DEV_PROJECTS_KEY, [])
+      const normalizedProjects = projects.map(project => normalizeProject(project, user))
+      setYourProjects(normalizedProjects.filter(project => project.leader_id === user.id))
+      setAssignedProjects(normalizedProjects.filter(project => project.leader_id !== user.id))
+      return
+    }
+
+    try {
+      const { data: memberships } = await supabase
+        .from('project_members')
+        .select('project_id, role')
+        .eq('user_id', user.id)
+
+      if (!memberships?.length) {
+        setYourProjects([])
+        setAssignedProjects([])
+        return
+      }
+
+      const projectIds = memberships.map(m => m.project_id)
+
+      const { data: projectsData } = await supabase
+        .from('projects')
+        .select('*, project_members(role, users(id, name, avatar_url))')
+        .in('id', projectIds)
+
+      if (!projectsData) return
+
+      const normalizedProjects = projectsData.map(project => normalizeProject(project, user))
+      const leader = normalizedProjects.filter(p => p.leader_id === user.id)
+      const member = normalizedProjects.filter(p => p.leader_id !== user.id)
+      setYourProjects(leader)
+      setAssignedProjects(member)
+    } catch (err) {
+      console.error('Error fetching projects:', err)
+    }
+  }, [user?.id])
+
+  const addProject = useCallback(async (project) => {
+    try {
+      if (isDevBypassSession()) {
+        const projectId = `dev-project-${Date.now()}`
+        const createdProject = normalizeProject({
+          id: projectId,
+          name: project.name,
+          description: project.description || '',
+          github_repo_url: project.githubUrl || '',
+          deadline: project.deadline,
+          leader_id: user.id,
+          created_at: new Date().toISOString(),
+          project_members: [
+            {
+              role: 'leader',
+              users: {
+                id: user.id,
+                name: user.name,
+                email: user.email,
+                avatar_url: user.avatar_url,
+              },
+            },
+          ],
+        }, user)
+
+        const projects = readLocalJson(DEV_PROJECTS_KEY, [])
+        writeLocalJson(DEV_PROJECTS_KEY, [createdProject, ...projects])
+        await fetchProjects()
+        return createdProject
+      }
+
+      const res = await projectApi.create({
+        name: project.name,
+        description: project.description || '',
+        github_repo_url: project.githubUrl || '',
+        deadline: project.deadline,
+        leader_id: user.id
+      })
+      // Refresh from backend to ensure consistency (no optimistic UI update)
+      await fetchProjects()
+      return res
+    } catch (err) {
+      console.error('Failed to create project:', err)
+      throw err
+    }
+  }, [user?.id, fetchProjects])
+
+  const updateProject = useCallback(async (projectId, updates) => {
+    try {
+      if (isDevBypassSession()) {
+        const projects = readLocalJson(DEV_PROJECTS_KEY, [])
+        writeLocalJson(
+          DEV_PROJECTS_KEY,
+          projects.map(project => project.id === projectId ? { ...project, ...updates } : project)
+        )
+        await fetchProjects()
+        return
+      }
+
+      const { error } = await supabase
+        .from('projects')
+        .update(updates)
+        .eq('id', projectId)
+      if (error) throw error
+      await fetchProjects()
+    } catch (err) {
+      console.error('Failed to update project:', err)
+    }
+  }, [fetchProjects])
+
+  const deleteProject = useCallback(async (projectId) => {
+    try {
+      if (isDevBypassSession()) {
+        const projects = readLocalJson(DEV_PROJECTS_KEY, [])
+        const tasks = readLocalJson(DEV_TASKS_KEY, {})
+        delete tasks[projectId]
+        writeLocalJson(DEV_PROJECTS_KEY, projects.filter(project => project.id !== projectId))
+        writeLocalJson(DEV_TASKS_KEY, tasks)
+        await fetchProjects()
+        return
+      }
+
+      const { error } = await supabase
+        .from('projects')
+        .delete()
+        .eq('id', projectId)
+      if (error) throw error
+      await fetchProjects()
+    } catch (err) {
+      console.error('Failed to delete project:', err)
+    }
+  }, [fetchProjects])
+
+  const getProjectById = useCallback((projectId) => {
+    const allProjects = [...yourProjects, ...assignedProjects]
+    return allProjects.find(p => p.id === projectId) || null
+  }, [yourProjects, assignedProjects])
+
+  const fetchTasksForProject = useCallback(async (projectId) => {
+    try {
+      if (isDevBypassSession()) {
+        const tasksByProject = readLocalJson(DEV_TASKS_KEY, {})
+        const mapped = tasksByProject[projectId] || []
+        setKanbanColumns([
+          { id: 'todo', label: 'To Do', tasks: mapped.filter(t => t.status === 'todo') },
+          { id: 'in_progress', label: 'In Progress', tasks: mapped.filter(t => t.status === 'in_progress') },
+          { id: 'done', label: 'Done', tasks: mapped.filter(t => t.status === 'done') },
+        ])
+        return
+      }
+
+      const { data, error } = await supabase
+        .from('tasks')
+        .select('*, users(id, name, avatar_url)')
+        .eq('project_id', projectId)
+        .order('created_at', { ascending: true })
+
+      if (error) throw error
+      if (!data) return
+
+      const mapped = data.map(t => ({
+        ...t,
+        due: t.due_date,
+        assignee: t.users ? t.users.name.split(' ').map(n => n[0]).join('').toUpperCase() : '??',
+        done: t.status === 'done',
+        tag: 'Task',
+        tagColor: 'bg-[#dae2fd] text-[#464555]'
+      }))
+
+      setKanbanColumns([
+        { id: 'todo', label: 'To Do', tasks: mapped.filter(t => t.status === 'todo') },
+        { id: 'in_progress', label: 'In Progress', tasks: mapped.filter(t => t.status === 'in_progress') },
+        { id: 'done', label: 'Done', tasks: mapped.filter(t => t.status === 'done') },
+      ])
+    } catch (err) {
+      console.error('Error fetching tasks:', err)
+    }
+  }, [user])
+
+  const addTask = useCallback(async (task) => {
+    if (!activeProjectId) return
+    try {
+      if (isDevBypassSession()) {
+        const tasksByProject = readLocalJson(DEV_TASKS_KEY, {})
+        const projectTasks = tasksByProject[activeProjectId] || []
+        const createdTask = {
+          id: `dev-task-${Date.now()}`,
+          project_id: activeProjectId,
+          assigned_to: task.assignedTo || task.assigned_to || user?.id,
+          title: task.title,
+          description: task.description || '',
+          status: 'todo',
+          due_date: task.dueDate || task.due_date,
+          due: task.dueDate || task.due_date,
+          assignee: getInitials(user?.name || user?.email),
+          done: false,
+          tag: 'Task',
+          tagColor: 'bg-[#dae2fd] text-[#464555]',
+        }
+        tasksByProject[activeProjectId] = [...projectTasks, createdTask]
+        writeLocalJson(DEV_TASKS_KEY, tasksByProject)
+        await fetchTasksForProject(activeProjectId)
+        return createdTask
+      }
+
+      const res = await taskApi.create(activeProjectId, {
+        assigned_to: task.assignedTo || task.assigned_to,
+        title: task.title,
+        description: task.description || '',
+        due_date: task.dueDate || task.due_date,
+      })
+      await fetchTasksForProject(activeProjectId)
+      return res
+    } catch (err) {
+      console.error('Failed to add task:', err)
+      throw err
+    }
+  }, [activeProjectId, fetchTasksForProject])
+
+  const moveTask = useCallback(async (taskId, fromColumnId, toColumnId) => {
+    if (fromColumnId === toColumnId) return
+    try {
+      // Optimistic update
+      setKanbanColumns(prev => {
+        const newCols = prev.map(col => ({ ...col, tasks: [...col.tasks] }))
+        const from = newCols.find(c => c.id === fromColumnId)
+        const to = newCols.find(c => c.id === toColumnId)
+        const idx = from.tasks.findIndex(t => t.id === taskId)
+        if (idx === -1) return prev
+        const [task] = from.tasks.splice(idx, 1)
+        task.status = toColumnId
+        task.done = toColumnId === 'done'
+        if (task.done) task.progress = 100
+        to.tasks.push(task)
+        return newCols
+      })
+
+      if (isDevBypassSession()) {
+        const tasksByProject = readLocalJson(DEV_TASKS_KEY, {})
+        tasksByProject[activeProjectId] = (tasksByProject[activeProjectId] || []).map(task =>
+          task.id === taskId
+            ? { ...task, status: toColumnId, done: toColumnId === 'done', progress: toColumnId === 'done' ? 100 : task.progress }
+            : task
+        )
+        writeLocalJson(DEV_TASKS_KEY, tasksByProject)
+      } else {
+        await taskApi.updateStatus(taskId, toColumnId)
+      }
+    } catch (err) {
+      console.error('Failed to move task:', err)
+      // Revert status
+      if (activeProjectId) {
+        await fetchTasksForProject(activeProjectId)
+      }
+    }
+  }, [activeProjectId, fetchTasksForProject])
+
+  const updateTaskProgress = useCallback(async (taskId, newProgress) => {
+    // Progress mapped to status updates in backend
+    const computedStatus = newProgress === 100 ? 'done' : newProgress > 0 ? 'in_progress' : 'todo'
+    try {
+      if (isDevBypassSession()) {
+        const tasksByProject = readLocalJson(DEV_TASKS_KEY, {})
+        tasksByProject[activeProjectId] = (tasksByProject[activeProjectId] || []).map(task =>
+          task.id === taskId ? { ...task, status: computedStatus, done: computedStatus === 'done', progress: newProgress } : task
+        )
+        writeLocalJson(DEV_TASKS_KEY, tasksByProject)
+        if (activeProjectId) await fetchTasksForProject(activeProjectId)
+        return
+      }
+
+      await taskApi.updateStatus(taskId, computedStatus)
+      if (activeProjectId) {
+        await fetchTasksForProject(activeProjectId)
+      }
+    } catch (err) {
+      console.error('Failed to update task progress:', err)
+    }
+  }, [activeProjectId, fetchTasksForProject])
+
+  // ─── Team Members ───────────────────────────────────────
+  const fetchMembers = useCallback(async (projectId) => {
+    try {
+      if (isDevBypassSession()) {
+        setMembers(user ? [{ ...user, role: 'leader', joined_at: new Date().toISOString() }] : [])
+        return
+      }
+
+      const project = await projectApi.get(projectId)
+      const projectMembers = Array.isArray(project?.project_members) ? project.project_members : []
+      setMembers(projectMembers.map(member => ({
+        ...(member.users || {}),
+        role: member.role,
+        joined_at: member.joined_at,
+      })))
+    } catch (err) {
+      console.error('Error fetching members:', err)
+    }
+  }, [user])
+
+  const addMember = useCallback(async (member) => {
+    // Managed via TeamManagement.jsx lookup and call
+    if (activeProjectId) {
+      await fetchMembers(activeProjectId)
+    }
+  }, [activeProjectId, fetchMembers])
+
+  const removeMember = useCallback(async (memberId) => {
+    if (!activeProjectId || !user?.id) return
+    try {
+      await teamApi.remove(activeProjectId, memberId, user.id)
+      await fetchMembers(activeProjectId)
+    } catch (err) {
+      console.error('Error removing member:', err)
+    }
+  }, [activeProjectId, user?.id, fetchMembers])
+
+  const leaveProject = useCallback(async (projectId) => {
+    if (!projectId || !user?.id) return
+    try {
+      await teamApi.leave(projectId)
+      if (activeProjectId === projectId) {
+        setActiveProjectId(null)
+      }
+      await fetchProjects()
+    } catch (err) {
+      console.error('Error leaving project:', err)
+      throw err
+    }
+  }, [activeProjectId, fetchProjects, user?.id])
+
+  // ─── Conflicts Logic ────────────────────────────────────
+  const fetchConflicts = useCallback(async (projectId) => {
+    if (!user?.id) return
+    if (isDevBypassSession()) {
+      setConflictList([])
+      return
+    }
+
+    try {
+      const data = await conflictApi.getByProject(projectId, user.id)
+      // Transform backend conflict shape → UI-expected shape
+      const transformed = (data || []).map(c => {
+        const raisedUser = c.raised_by_user || {}
+        const againstUser = c.against_user || {}
+        const raisedName = raisedUser.name || 'Unknown'
+        const againstName = againstUser.name || 'Unknown'
+        const isCritical = c.severity === 'serious'
+        const createdAt = c.created_at ? new Date(c.created_at) : null
+        const now = new Date()
+        let timeLabel = ''
+        if (createdAt) {
+          const diffMs = now - createdAt
+          const diffMins = Math.floor(diffMs / 60000)
+          const diffHours = Math.floor(diffMs / 3600000)
+          const diffDays = Math.floor(diffMs / 86400000)
+          if (diffMins < 60) timeLabel = `${diffMins} min ago`
+          else if (diffHours < 24) timeLabel = `${diffHours} hour${diffHours > 1 ? 's' : ''} ago`
+          else timeLabel = `${diffDays} day${diffDays > 1 ? 's' : ''} ago`
+        }
+        return {
+          ...c,
+          // UI display fields
+          severity: isCritical ? 'Critical Block' : 'Minor Delay',
+          severityColor: isCritical ? 'bg-[#ffdad6] text-[#93000a]' : 'bg-[#ffdbcc] text-[#7b2f00]',
+          severityIcon: isCritical ? 'error' : 'warning',
+          barColor: isCritical ? 'bg-[#ba1a1a]' : 'bg-[#a44100]',
+          tag: c.type === 'task_conflict' ? 'Task Conflict' : 'Team Conflict',
+          icon: c.type === 'task_conflict' ? 'sync_problem' : 'arrow_forward',
+          iconStyle: c.type === 'task_conflict' ? 'solid' : 'dashed',
+          title: c.task?.title || c.description?.slice(0, 60) || 'Conflict',
+          desc: c.description || '',
+          time: timeLabel,
+          person1: {
+            name: raisedName.split(' ').length > 1
+              ? `${raisedName.split(' ')[0]} ${raisedName.split(' ').pop()[0]}.`
+              : raisedName,
+            initials: raisedName.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2),
+          },
+          person2: {
+            name: againstName.split(' ').length > 1
+              ? `${againstName.split(' ')[0]} ${againstName.split(' ').pop()[0]}.`
+              : againstName,
+            initials: againstName.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2),
+          },
+        }
+      })
+      setConflictList(transformed)
+    } catch (err) {
+      console.error('Failed to fetch conflicts:', err)
+    }
+  }, [user?.id])
+
+  const resolveConflict = useCallback(async (conflictId, resolution, notes) => {
+    if (!user?.id || !activeProjectId) return
+    try {
+      await conflictApi.action(conflictId, {
+        action_type: 'resolve',
+        leader_id: user.id,
+        note: notes,
+        ai_suggestion_used: false,
+        params: { resolution }
+      })
+      await fetchConflicts(activeProjectId)
+    } catch (err) {
+      console.error('Failed to resolve conflict:', err)
+    }
+  }, [user?.id, activeProjectId, fetchConflicts])
+
+  const updateConflictStatus = useCallback((conflictId, newStatus) => {
+    setConflictList(prev =>
+      prev.map(c => c.id === conflictId ? { ...c, status: newStatus } : c)
+    )
+  }, [])
+
+  const getConflictById = useCallback((conflictId) => {
+    return conflictList.find(c => c.id === conflictId) || null
+  }, [conflictList])
+
+  const sendConflictMessage = useCallback(async (conflictId, message) => {
+    if (!user?.id) return null
+    try {
+      const res = await conflictApi.addMessage(conflictId, user.id, message)
+      return res
+    } catch (err) {
+      console.error('Failed to send conflict message:', err)
+      throw err
+    }
+  }, [user?.id])
+
+  // ─── GitHub Logic ───────────────────────────────────────
+  const fetchGithubSnapshot = useCallback(async (projectId) => {
+    if (isDevBypassSession()) {
+      setGithubSnapshot(null)
+      return
+    }
+
+    try {
+      const data = await githubApi.getSnapshot(projectId)
+      setGithubSnapshot(data)
+    } catch (err) {
+      console.error('Failed to fetch GitHub snapshot:', err)
+    }
+  }, [])
+
+  const refreshGithub = useCallback(async () => {
+    if (!activeProjectId) return
+    if (isDevBypassSession()) {
+      setGithubSnapshot(null)
+      return null
+    }
+
+    try {
+      const data = await githubApi.refresh(activeProjectId)
+      setGithubSnapshot(data)
+      return data
+    } catch (err) {
+      console.error('Failed to refresh GitHub snapshot:', err)
+      throw err
+    }
+  }, [activeProjectId])
+
+  // ─── Notifications Logic ────────────────────────────────
+  const addNotification = useCallback((notification) => {
+    const newNotif = {
+      id: `n-${Date.now()}`,
+      read: false,
+      time: 'Just now',
+      ...notification,
+    }
+    setNotificationList(prev => [newNotif, ...prev])
+  }, [])
+
+  const markAllNotificationsRead = useCallback(() => {
+    setNotificationList(prev => prev.map(n => ({ ...n, read: true })))
+  }, [])
+
+  // ─── Project Selection ──────────────────────────────────
+  const selectProject = useCallback((projectId) => {
+    setActiveProjectId(projectId)
+    if (projectId) {
+      fetchTasksForProject(projectId)
+      fetchMembers(projectId)
+      fetchConflicts(projectId)
+      fetchGithubSnapshot(projectId)
+    }
+  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchGithubSnapshot])
+
+  // ─── Auth Session Logic ─────────────────────────────────
+  const syncUserProfile = async (sessionInstance) => {
+    try {
+      // Safety net user sync — capture response headers to detect newly-created users
+      const syncRes = await fetch(`${apiBase}/api/users/sync`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${sessionInstance.access_token}`,
+        },
+      })
+      const wasCreated = syncRes?.headers?.get && syncRes.headers.get('x-user-created') === 'true'
+
+      // If the server just created the user row (e.g. OAuth first-time sign-in),
+      // redirect the browser to the account-completion page so the user can
+      // choose a display name and optionally set a password.
+      if (wasCreated) {
+        // Use full navigation so the OAuth redirect flow doesn't fight the router
+        window.location.href = '/signup?setup=1'
+        return
+      }
+      // Fetch user profile
+      const res = await fetch(`${apiBase}/api/users/me`, {
+        headers: { 'Authorization': `Bearer ${sessionInstance.access_token}` },
+      })
+      if (res.ok) {
+        const profile = await res.json()
+        setUser({
+          id: sessionInstance.user.id,
+          email: sessionInstance.user.email,
+          name: profile.name || sessionInstance.user.email.split('@')[0],
+          github_username: profile.github_username,
+          avatar_url: profile.avatar_url,
+          role: profile.role || 'member',
+        })
+      } else {
+        setUser({
+          id: sessionInstance.user.id,
+          email: sessionInstance.user.email,
+          name: sessionInstance.user.email?.split('@')[0] || 'User',
+          role: 'member',
+        })
+      }
+    } catch (err) {
+      console.error('Profile sync failed:', err)
+      setUser({
+        id: sessionInstance.user.id,
+        email: sessionInstance.user.email,
+        name: sessionInstance.user.email?.split('@')[0] || 'User',
+        role: 'member',
+      })
+    }
+  }
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session: currentSession } }) => {
+      setSession(currentSession)
+      setIsLoggedIn(!!currentSession)
+      if (currentSession?.user) {
+        syncUserProfile(currentSession).then(() => {
+          setAuthLoading(false)
+        })
+      } else {
+        setAuthLoading(false)
+      }
+    })
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      setSession(newSession)
+      setIsLoggedIn(!!newSession)
+      if (newSession?.user) {
+        // Ensure authLoading is cleared after sync completes
+        syncUserProfile(newSession).finally(() => setAuthLoading(false))
+      } else {
+        setUser(null)
+        setAuthLoading(false)
+      }
+    })
+
+    return () => subscription.unsubscribe()
+  }, [])
+
+  // Sync projects list when user logs in
+  useEffect(() => {
+    if (user?.id) {
+      fetchProjects()
+    }
+  }, [user?.id, fetchProjects])
+
+  // Realtime subscription for live tasks updates
+  useEffect(() => {
+    if (!activeProjectId) return
+
+    const channel = supabase.channel(`tasks:${activeProjectId}`)
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'tasks',
+        filter: `project_id=eq.${activeProjectId}`,
+      }, () => {
+        fetchTasksForProject(activeProjectId)
+      })
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [activeProjectId, fetchTasksForProject])
+
+  // ─── Computed Values ────────────────────────────────────
+  const computedYourProjects = useMemo(() => {
+    const getDerivedProjectStats = (project) => {
+      if (!project || project.id !== activeProjectId) return project
+      const tasksCompleted = kanbanColumns.find(c => c.id === 'done')?.tasks?.length || 0
+      const totalTasks = kanbanColumns.reduce((sum, col) => sum + col.tasks.length, 0)
+      const progress = totalTasks > 0 ? Math.round((tasksCompleted / totalTasks) * 100) : 0
+      return { ...project, tasksCompleted, totalTasks, progress }
+    }
+    return yourProjects.map(getDerivedProjectStats)
+  }, [yourProjects, activeProjectId, kanbanColumns])
+
+  const computedAssignedProjects = useMemo(() => {
+    const getDerivedProjectStats = (project) => {
+      if (!project || project.id !== activeProjectId) return project
+      const tasksCompleted = kanbanColumns.find(c => c.id === 'done')?.tasks?.length || 0
+      const totalTasks = kanbanColumns.reduce((sum, col) => sum + col.tasks.length, 0)
+      const progress = totalTasks > 0 ? Math.round((tasksCompleted / totalTasks) * 100) : 0
+      return { ...project, tasksCompleted, totalTasks, progress }
+    }
+    return assignedProjects.map(getDerivedProjectStats)
+  }, [assignedProjects, activeProjectId, kanbanColumns])
+
+  const dashboardStats = useMemo(() => {
+    const tasksCompleted = kanbanColumns.find(c => c.id === 'done')?.tasks?.length || 0
+    const totalTasks = kanbanColumns.reduce((sum, col) => sum + col.tasks.length, 0)
+    const overallProgress = totalTasks > 0 ? Math.round((tasksCompleted / totalTasks) * 100) : 0
+    const activeBlockers = conflictList.filter(c => c.status !== 'resolved').length
+    return {
+      tasksCompleted,
+      totalTasks,
+      activeBlockers,
+      commitsThisWeek: githubSnapshot?.commits?.length || 0,
+      overallProgress,
+      frontendProgress: overallProgress > 0 ? Math.min(100, overallProgress + 15) : 0,
+      backendProgress: overallProgress > 0 ? Math.max(0, overallProgress - 15) : 0,
+    }
+  }, [kanbanColumns, conflictList, githubSnapshot])
+
+  const unreadNotificationCount = useMemo(() => {
+    return notificationList.filter(n => !n.read).length
+  }, [notificationList])
+
+  const computedHeatmapData = useMemo(() => {
+    const commits = githubSnapshot?.commits || []
+    const teamMembersList = members || []
+
+    if (!commits.length) return defaultHeatmapData
+
+    return teamMembersList.map(member => {
+      // Find commits by this member's github_username
+      const memberCommits = commits.filter(c => {
+        const authorLogin = c.author?.login || ''
+        const authorName = c.author?.name || ''
+        const mGithub = member.github_username || ''
+        const mName = member.name || ''
+        return (mGithub && authorLogin.toLowerCase() === mGithub.toLowerCase()) ||
+          (mName && authorName.toLowerCase().includes(mName.toLowerCase()))
+      })
+
+      // Count commits per day for the last 7 days
+      const days = Array.from({ length: 7 }, (_, index) => {
+        const date = new Date()
+        date.setDate(date.getDate() - (6 - index))
+        const dateStr = date.toISOString().slice(0, 10)
+
+        const count = memberCommits.filter(c => {
+          const cDate = c.committed_at || ''
+          return cDate.slice(0, 10) === dateStr
+        }).length
+
+        return Math.min(4, count)
+      })
+
+      const total = memberCommits.length
+
+      return {
+        name: member.name || member.github_username || 'Member',
+        days,
+        total
+      }
+    })
+  }, [githubSnapshot, members])
+
+  const computedPullRequests = useMemo(() => {
+    const prs = githubSnapshot?.pull_requests || []
+    if (!prs.length) return defaultPullRequests
+
+    return prs.map(pr => {
+      const isMerged = !!pr.merged_at
+      const isClosed = pr.state === 'closed' && !isMerged
+      const status = isMerged ? 'Merged' : isClosed ? 'Closed' : 'Open'
+      const statusColor = isMerged
+        ? 'bg-[#f3e8ff] text-[#6b21a8] border border-[#e9d5ff]'
+        : isClosed
+          ? 'bg-[#e2e7ff] text-[#464555] border border-[#c7c4d8]'
+          : 'bg-[#d5e3fc] text-[#0052cc]'
+
+      return {
+        title: pr.title,
+        author: pr.user?.login || 'External',
+        status,
+        statusColor,
+        updated: pr.merged_at
+          ? new Date(pr.merged_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+          : pr.state === 'closed'
+            ? 'Closed'
+            : 'Active',
+        strikethrough: isClosed
+      }
+    })
+  }, [githubSnapshot])
+
+  // ─── Login/Auth Functions ──────────────────────────────
+  const login = useCallback(async (email, password) => {
+    setAuthLoading(true)
+    const { error } = await supabase.auth.signInWithPassword({ email, password })
+    if (error) {
+      setAuthLoading(false)
+      throw error
+    }
+  }, [])
+
+  const oauthLogin = useCallback(async (provider) => {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: { redirectTo: `${window.location.origin}/projects` },
+    })
+    if (error) throw error
+  }, [])
+
+  const logout = useCallback(async () => {
+    await supabase.auth.signOut()
+    setUser(null)
+    setSession(null)
+    setIsLoggedIn(false)
+  }, [])
+
+  
+
+  const signup = useCallback(async (email, password) => {
+    setAuthLoading(true)
+    const { error } = await supabase.auth.signUp({ email, password })
+    if (error) {
+      setAuthLoading(false)
+      throw error
+    }
+    setAuthLoading(false)
+  }, [])
+
+  // ─── Context Value ──────────────────────────────────────
+  const value = {
+    // Auth
+    user, setUser, isLoggedIn, authLoading,
+    login, oauthLogin, logout, signup,
+    isGithubLinked, linkGithub,
+    // Profile
+    updateProfile, changePassword,
+    // Projects
+    yourProjects: computedYourProjects, assignedProjects: computedAssignedProjects,
+    addProject, updateProject, deleteProject, getProjectById,
+    selectProject,
+    // Tasks / Kanban
+    kanbanColumns, addTask, moveTask, updateTaskProgress,
+    // Team
+    members, addMember, removeMember, leaveProject,
+    // Conflicts
+    conflictList, resolveConflict, updateConflictStatus, getConflictById, sendConflictMessage,
+    // Notifications
+    notificationList, addNotification, markAllNotificationsRead, unreadNotificationCount,
+    // GitHub
+    heatmapData: computedHeatmapData,
+    pullRequests: computedPullRequests,
+    githubSnapshot,
+    refreshGithub,
+    // Timeline
+    timelineMembers, activityTimeline, upcomingDeadlines,
+    // Team Overview
+    assignedTasksList, teamPerformance,
+    // Computed
+    dashboardStats,
+  }
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>
+}
+
+function useApp() {
+  const ctx = useContext(AppContext)
+  if (!ctx) throw new Error('useApp must be inside AppProvider')
+  return ctx
+}
+
+export { AppProvider, useApp };

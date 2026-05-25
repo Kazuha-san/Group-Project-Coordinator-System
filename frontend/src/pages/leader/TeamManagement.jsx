@@ -1,0 +1,313 @@
+import { useEffect, useRef, useState } from 'react'
+import { useApp } from '@/contexts/AppContext'
+import { useToast } from '@/contexts/ToastContext'
+import { teamApi, userApi } from '@/services/api'
+import useClickOutside from '@/hooks/useClickOutside'
+
+function MemberActionsMenu({ member, teamMembers, onMakeLeader, onRemove, onTransferRole }) {
+  const [open, setOpen] = useState(false)
+  const menuRef = useRef(null)
+  const isLeader = member.role === 'leader'
+
+  useClickOutside(menuRef, () => setOpen(false), open)
+
+  const closeMenu = () => setOpen(false)
+
+  return (
+    <div ref={menuRef} className="relative flex justify-end">
+      <button
+        type="button"
+        onClick={() => setOpen(prev => !prev)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#e2dfff] bg-white text-[#3525cd] transition-colors hover:bg-[#e2dfff]"
+      >
+        <span className="material-symbols-outlined text-[20px] leading-none">more_vert</span>
+      </button>
+
+      {open && (
+        <div className="absolute right-0 top-full mt-2 z-50 w-52 rounded-xl border border-[#e2e8f0] bg-white shadow-xl overflow-hidden">
+          {isLeader ? (
+            <>
+              <div className="px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-[#777587] bg-[#f8fafc] border-b border-[#e2e8f0]">
+                Transfer leadership to
+              </div>
+              {(teamMembers || []).filter(teamMember => teamMember.id !== member.id).length > 0 ? (
+                (teamMembers || [])
+                  .filter(teamMember => teamMember.id !== member.id)
+                  .map(teamMember => (
+                    <button
+                      key={teamMember.id}
+                      type="button"
+                      onClick={() => {
+                        closeMenu()
+                        onTransferRole(teamMember.id)
+                      }}
+                      className="w-full text-left px-4 py-3 text-sm font-medium text-[#131b2e] hover:bg-[#f2f3ff]"
+                    >
+                      {teamMember.name || teamMember.email || 'Unnamed member'}
+                    </button>
+                  ))
+              ) : (
+                <div className="px-4 py-3 text-sm text-[#777587]">No other members available</div>
+              )}
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  closeMenu()
+                  onMakeLeader(member.id)
+                }}
+                className="w-full text-left px-4 py-3 text-sm font-semibold text-[#3525cd] hover:bg-[#f2f3ff]"
+              >
+                Make Leader
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetName = member.name || member.email || 'this member'
+                  if (!window.confirm(`Remove ${targetName} from this project?`)) return
+                  closeMenu()
+                  onRemove(member.id)
+                }}
+                className="w-full text-left px-4 py-3 text-sm font-semibold text-[#b91c1c] hover:bg-[#fff1f2]"
+              >
+                Remove Member
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function TeamManagement() {
+  const { members: teamMembers, removeMember, user: currentUser } = useApp()
+  const { showToast } = useToast()
+  const [showInvite, setShowInvite] = useState(false)
+  const [inviteEmail, setInviteEmail] = useState('')
+  const [inviteSuggestions, setInviteSuggestions] = useState([])
+  const [searching, setSearching] = useState(false)
+  const [inviting, setInviting] = useState(false)
+
+  const projectId = window.location.pathname.match(/\/project\/([^/]+)/)?.[1]
+
+  useEffect(() => {
+    let cancelled = false
+    const query = inviteEmail.trim()
+
+    if (!showInvite) {
+      setInviteSuggestions([])
+      setSearching(false)
+      return
+    }
+
+    if (query.length < 2) {
+      setInviteSuggestions([])
+      setSearching(false)
+      return
+    }
+
+    setSearching(true)
+    const timer = setTimeout(async () => {
+      try {
+        const data = await userApi.searchUsers(query)
+        if (cancelled) return
+
+        const existingIds = new Set(teamMembers.map(m => m.id))
+        const filtered = (data || []).filter(user => !existingIds.has(user.id))
+        setInviteSuggestions(filtered)
+      } catch (err) {
+        if (!cancelled) setInviteSuggestions([])
+        console.error('Search failed:', err)
+      } finally {
+        if (!cancelled) setSearching(false)
+      }
+    }, 250)
+
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [inviteEmail, showInvite, teamMembers])
+
+  const handleInvite = async () => {
+    const email = inviteEmail.trim()
+    if (!email || !projectId) return
+    setInviting(true)
+    try {
+      await teamApi.inviteByEmail(projectId, email)
+      showToast(`${email} has been invited!`, 'success')
+      setShowInvite(false)
+      // The AppContext will refetch members on next project selection
+      // Force a refresh by calling window reload or re-fetch
+      window.location.reload()
+    } catch (err) {
+      const msg = err.message?.includes('already') ? 'User is already a member.' : 'Failed to invite user.'
+      showToast(msg, 'error')
+    } finally {
+      setInviting(false)
+    }
+  }
+
+  const resetInviteModal = () => {
+    setShowInvite(false)
+    setInviteEmail('')
+    setInviteSuggestions([])
+    setSearching(false)
+  }
+
+  const handleTransferRole = async (memberId) => {
+    if (!projectId || !currentUser?.id) return
+    try {
+      await teamApi.transferLeader(projectId, memberId, currentUser.id)
+      showToast('Leadership transferred!', 'success')
+      window.location.reload()
+    } catch {
+      showToast('Failed to transfer leadership.', 'error')
+    }
+  }
+
+  const handleMakeLeader = async (memberId) => {
+    await handleTransferRole(memberId)
+  }
+
+  return (
+    <div className="p-8 max-w-7xl mx-auto animate-fade-in">
+      <div className="flex justify-between items-center mb-6">
+        <div>
+          <h1 className="text-4xl font-bold text-[#131b2e]">Team Directory</h1>
+          <p className="text-base text-[#464555] mt-1">Manage project access and roles.</p>
+        </div>
+        <button onClick={() => setShowInvite(true)} className="bg-[#3525cd] text-white rounded-full py-2 px-5 text-sm font-semibold flex items-center gap-2 hover:bg-[#4f46e5] transition-colors">
+          <span className="material-symbols-outlined text-lg">add</span>
+          Invite Member
+        </button>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-[#c7c4d8] shadow-sm overflow-visible">
+        <div className="grid grid-cols-12 gap-4 px-6 py-4 border-b border-[#c7c4d8] bg-[#f2f3ff]/50">
+          <div className="col-span-5 text-xs font-bold text-[#515f74] uppercase tracking-wider">Member</div>
+          <div className="col-span-3 text-xs font-bold text-[#515f74] uppercase tracking-wider">Role</div>
+          <div className="col-span-4" aria-hidden="true" />
+        </div>
+
+        {teamMembers.map((m, i) => {
+          const initials = m.name
+            ? m.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)
+            : (m.email || '??').slice(0, 2).toUpperCase()
+          const isLeader = m.role === 'leader'
+          return (
+            <div key={m.id || i} className="grid grid-cols-12 gap-4 items-center px-6 py-5 border-b border-[#c7c4d8] last:border-0 hover:bg-[#f2f3ff] transition-colors">
+              <div className="col-span-5 flex items-center gap-4">
+                <div className="w-12 h-12 rounded-full bg-[#d5e3fc] text-[#3525cd] flex items-center justify-center font-bold text-sm border border-[#c7c4d8]">
+                  {initials}
+                </div>
+                <div>
+                  <p className="text-base font-semibold text-[#131b2e]">{m.name || 'Unknown'}</p>
+                  <p className="text-sm text-[#464555]">{m.email || ''}</p>
+                  <p className="text-xs text-[#777587] mt-0.5">{m.github_username ? `@${m.github_username}` : ''}</p>
+                </div>
+              </div>
+              <div className="col-span-3 flex items-center">
+                <span className={`inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold ${isLeader ? 'bg-[#a44100] text-[#ffd2be]' : 'bg-[#dae2fd] text-[#464555]'}`}>
+                  {isLeader ? 'Leader' : 'Member'}
+                </span>
+              </div>
+              <div className="col-span-4 flex justify-end gap-2">
+                {isLeader ? (
+                  <span className="text-sm text-[#777587]">-</span>
+                ) : (
+                  <MemberActionsMenu
+                    member={m}
+                    teamMembers={teamMembers}
+                    onMakeLeader={handleMakeLeader}
+                    onRemove={removeMember}
+                    onTransferRole={handleTransferRole}
+                  />
+                )}
+              </div>
+            </div>
+          )
+        })}
+
+        {teamMembers.length === 0 && (
+          <div className="p-8 text-center text-[#777587]">No team members found for this project.</div>
+        )}
+      </div>
+
+      {/* Invite Modal */}
+      {showInvite && (
+        <div className="fixed inset-0 bg-[#283044]/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-lg w-full max-w-[480px] overflow-hidden border border-[#c7c4d8] flex flex-col animate-slide-up">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-[#c7c4d8] bg-[#faf8ff]">
+              <h3 className="text-xl font-semibold text-[#131b2e]">Invite to Project</h3>
+              <button onClick={resetInviteModal} className="text-[#464555] hover:bg-[#f2f3ff] p-1.5 rounded-full transition-colors">
+                <span className="material-symbols-outlined text-xl">close</span>
+              </button>
+            </div>
+            <div className="p-6 flex flex-col gap-4 bg-[#faf8ff]">
+              <div>
+                <label className="block text-xs font-bold text-[#515f74] mb-2">Invite by Email</label>
+                <div className="relative">
+                  <input
+                    className="w-full bg-[#faf8ff] border border-[#c7c4d8] rounded-lg px-4 py-2.5 text-base text-[#131b2e] focus:outline-none focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] transition-shadow"
+                    placeholder="student@school.edu"
+                    type="email"
+                    value={inviteEmail}
+                    onChange={e => setInviteEmail(e.target.value)}
+                  />
+
+                  {searching && (
+                    <div className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#777587]">Searching...</div>
+                  )}
+                </div>
+
+                {inviteSuggestions.length > 0 && (
+                  <div className="mt-2 max-h-[220px] overflow-y-auto rounded-xl border border-[#e2dfff] bg-white shadow-sm">
+                    {inviteSuggestions.map(user => (
+                      <button
+                        key={user.id}
+                        type="button"
+                        onClick={() => {
+                          setInviteEmail(user.email || '')
+                          setInviteSuggestions([])
+                        }}
+                        className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left hover:bg-[#f2f3ff] transition-colors border-b border-[#f1f5f9] last:border-0"
+                      >
+                        <div>
+                          <div className="text-sm font-semibold text-[#131b2e]">{user.name || 'Unnamed user'}</div>
+                          <div className="text-xs text-[#464555]">{user.email}</div>
+                        </div>
+                        <span className="text-xs font-bold text-[#4f46e5]">Use</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {!searching && inviteEmail.trim().length >= 2 && inviteSuggestions.length === 0 && (
+                  <p className="mt-2 text-xs text-[#777587]">No matching users found. They need a Nexus account first.</p>
+                )}
+
+                <p className="mt-2 text-xs text-[#777587]">The user must already have a Nexus account so their profile exists.</p>
+              </div>
+            </div>
+            <div className="px-6 py-4 border-t border-[#c7c4d8] bg-[#faf8ff] flex justify-end gap-3">
+              <button onClick={resetInviteModal} className="px-4 py-2 text-sm font-medium text-[#515f74] hover:bg-[#f2f3ff] rounded-lg transition-colors">Cancel</button>
+              <button
+                onClick={handleInvite}
+                disabled={!inviteEmail.trim() || inviting}
+                className="px-5 py-2 text-sm font-semibold bg-[#3525cd] text-white rounded-lg hover:bg-[#4f46e5] shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {inviting ? 'Sending...' : 'Send Invitation'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

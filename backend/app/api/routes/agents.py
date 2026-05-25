@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.responses import StreamingResponse, JSONResponse
 from app.core.limiter import limiter
 
+from app.core.auth import get_current_user
 from app.agents.bottleneck import run_bottleneck_agent
 from app.agents.step_generator import stream_steps_for_member, generate_steps_for_member
 from app.agents.deadline import run_deadline_agent
@@ -51,7 +52,7 @@ async def trigger_github_poll(x_trigger_secret: str = Header(None)):
 
 @router.get("/bottleneck/{project_id}")
 @limiter.limit("5/minute")
-async def get_bottlenecks(request: Request, project_id: str):
+async def get_bottlenecks(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
     try:
         result = await run_bottleneck_agent(project_id)
         return JSONResponse(content={"bottlenecks": result})
@@ -61,10 +62,13 @@ async def get_bottlenecks(request: Request, project_id: str):
 
 @router.get("/steps/{project_id}/{user_id}")
 @limiter.limit("5/minute")
-async def stream_steps(request: Request, project_id: str, user_id: str):
+async def stream_steps(request: Request, project_id: str, user_id: str, focus: str | None = Query(None), current_user: dict = Depends(get_current_user)):
+    if user_id != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="You can only stream steps for yourself")
+
     async def streamer():
         try:
-            async for chunk in stream_steps_for_member(project_id, user_id):
+            async for chunk in stream_steps_for_member(project_id, user_id, focus):
                 yield chunk
         except Exception as exc:
             yield f"\n[ERROR] {str(exc)}"
@@ -74,7 +78,7 @@ async def stream_steps(request: Request, project_id: str, user_id: str):
 
 @router.get("/deadline/{project_id}")
 @limiter.limit("5/minute")
-async def get_deadline(request: Request, project_id: str):
+async def get_deadline(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
     try:
         result = await run_deadline_agent(project_id)
         return JSONResponse(content=result)
@@ -84,7 +88,7 @@ async def get_deadline(request: Request, project_id: str):
 
 @router.get("/summary/{project_id}")
 @limiter.limit("5/minute")
-async def get_summary(request: Request, project_id: str):
+async def get_summary(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
     try:
         result = await run_summary_agent(project_id)
         return JSONResponse(content=result)

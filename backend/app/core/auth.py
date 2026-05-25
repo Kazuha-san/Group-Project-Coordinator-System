@@ -28,21 +28,22 @@
 # ============================================================
 
 import os
+import requests
 from fastapi import HTTPException, Depends, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from jose import jwt, JWTError
 from dotenv import load_dotenv
 
 load_dotenv()
 
-# Read the JWT secret from .env
-JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET")
+# Fallback to calling Supabase auth user endpoint to validate tokens. This
+# works regardless of signing algorithm (ES256/HS256) because Supabase will
+# validate the JWT for us.
+ENV = os.getenv("ENV", "development").lower()
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
 
-if not JWT_SECRET:
-    raise ValueError(
-        "❌ SUPABASE_JWT_SECRET is missing from your .env file!\n"
-        "Go to: Supabase Dashboard → Settings → API → JWT Settings"
-    )
+if not SUPABASE_URL:
+    raise ValueError("SUPABASE_URL is missing from your .env file")
 
 # This reads the token from the Authorization header 
 bearer_scheme = HTTPBearer()
@@ -50,37 +51,51 @@ bearer_scheme = HTTPBearer()
 # If header is missing → returns 403 automatically
 
 
-# Main function: verifies the token 
 def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)
 ):
     token = credentials.credentials
-    
-    if token == "mock-token":
+
+    if token == "mock-token" and ENV != "production":
         return {
             "user_id": "00000000-0000-0000-0000-000000000000",
             "email": "dev@nexus.local"
         }
 
-    try:
-        payload = jwt.decode(
-            token,
-            JWT_SECRET,
-            algorithms=["HS256"],     # algorithm Supabase uses
-            audience="authenticated"  # required by Supabase
-        )
-    
+    # Call Supabase auth user endpoint to validate the token. This returns
+    # 200 with user info if the token is valid.
+    user_endpoint = SUPABASE_URL.rstrip('/') + '/auth/v1/user'
+    headers = {
+        'Authorization': f'Bearer {token}',
+    }
+    # Include service role key as apikey for Supabase to accept the request
+    if SUPABASE_SERVICE_ROLE_KEY:
+        headers['apikey'] = SUPABASE_SERVICE_ROLE_KEY
 
-    except JWTError:
+    try:
+        r = requests.get(user_endpoint, headers=headers, timeout=5)
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Failed to contact Supabase auth service for token validation.",
+        )
+
+    if r.status_code != 200:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token is invalid or expired. Please log in again.",
             headers={"WWW-Authenticate": "Bearer"}
         )
 
-    user_id = payload.get("sub")
+    try:
+        user_json = r.json()
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not parse user info from auth service.",
+        )
 
-
+    user_id = user_json.get('id')
     if not user_id:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -88,7 +103,7 @@ def get_current_user(
         )
 
     return {
-        "user_id": user_id,
-        "email": payload.get("email", "")
+        'user_id': user_id,
+        'email': user_json.get('email', ''),
     }
     

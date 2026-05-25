@@ -18,7 +18,7 @@
 #      app.include_router(users_router, prefix="/users", tags=["Users"])
 # ============================================================
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 from typing import Optional
 
@@ -49,6 +49,14 @@ class UpdateProfileRequest(BaseModel):
     github_username: Optional[str] = None
 
 
+class UserSearchResult(BaseModel):
+    id: str
+    name: Optional[str] = None
+    email: str
+    avatar_url: Optional[str] = None
+    github_username: Optional[str] = None
+
+
 # ════════════════════════════════════════════════════════════
 #  ROUTE 1 — POST /users/sync
 #
@@ -65,7 +73,7 @@ class UpdateProfileRequest(BaseModel):
 # ════════════════════════════════════════════════════════════
 
 @router.post("/sync", response_model=UserProfile)
-def sync_user_after_login(current_user: dict = Depends(get_current_user)):
+def sync_user_after_login(response: Response, current_user: dict = Depends(get_current_user)):
     user_id = current_user["user_id"]
     email   = current_user["email"]
 
@@ -94,7 +102,46 @@ def sync_user_after_login(current_user: dict = Depends(get_current_user)):
             detail="Failed to create user profile. Please try again."
         )
 
+    # Signal to the frontend that a new user row was created during sync
+    response.headers["x-user-created"] = "true"
     return new_user.data[0]
+
+
+# ════════════════════════════════════════════════════════════
+#  ROUTE — POST /users/check-email
+#
+#  Public endpoint used by the frontend to check whether an
+#  email address already has a user profile in the database.
+#  Returns `{ "exists": true }` when a user row is present.
+#════════════════════════════════════════════════════════════
+
+
+@router.post("/check-email")
+def check_email(payload: dict):
+    email = (payload or {}).get("email")
+    if not email:
+        raise HTTPException(status_code=400, detail="Missing email in request body")
+
+    result = supabase.table("users").select("id").eq("email", email).limit(1).execute()
+    exists = bool(result and result.data)
+    return {"exists": exists}
+
+
+@router.get("/search", response_model=list[UserSearchResult])
+def search_users(query: str, current_user: dict = Depends(get_current_user)):
+    q = (query or "").strip()
+    if len(q) < 2:
+        return []
+
+    result = (
+        supabase.table("users")
+        .select("id, name, email, avatar_url, github_username")
+        .or_(f"name.ilike.%{q}%,email.ilike.%{q}%,github_username.ilike.%{q}%")
+        .limit(10)
+        .execute()
+    )
+
+    return result.data or []
 
 
 # ════════════════════════════════════════════════════════════

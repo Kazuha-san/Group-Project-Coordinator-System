@@ -10,11 +10,12 @@ from itertools import islice
 from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from app.core.limiter import limiter
 from github import Github
 from github.GithubException import GithubException
 
+from app.core.auth import get_current_user
 from app.core.supabase import db
 
 router = APIRouter()
@@ -238,11 +239,11 @@ def _get_snapshot_response(project_id: str) -> dict:
 
 
 @router.get("/snapshot/{project_id}")
-async def get_snapshot(project_id: str):
+async def get_snapshot(project_id: str, current_user: dict = Depends(get_current_user)):
     return _get_snapshot_response(project_id)
 
 
 @router.post("/poll/{project_id}")
 @limiter.limit("2/minute")
-async def poll_snapshot(request: Request, project_id: str):
+async def poll_snapshot(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
     return refresh_project_snapshot(project_id, force=True)

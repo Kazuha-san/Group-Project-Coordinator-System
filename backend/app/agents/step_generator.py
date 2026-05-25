@@ -23,10 +23,17 @@ from app.core.gemini import client, pro_config
 from app.core.supabase import db
 
 
-def _build_member_prompt(member_name: str, tasks: list[dict], recent_commits: list[dict], upcoming_deadlines: list[dict]) -> str:
+def _build_member_prompt(
+    member_name: str,
+    tasks: list[dict],
+    recent_commits: list[dict],
+    upcoming_deadlines: list[dict],
+    focus: str | None = None,
+) -> str:
     tasks_text = "\n".join(f'- {t.get("title")}' for t in tasks)
     commits_text = "\n".join(f'- {c.get("message")[:80]} (at {c.get("committed_at")})' for c in recent_commits)
     deadlines_text = "\n".join(f'- {d.get("title")} due {d.get("due_date")}' for d in upcoming_deadlines)
+    focus_text = focus.strip() if focus else ''
 
     return f"""
 You are a practical project advisor for a student developer named {member_name}.
@@ -40,11 +47,14 @@ Recent commits by the member:
 Upcoming deadlines:
 {deadlines_text or '- (none)'}
 
-Produce 3 short, specific, actionable next steps the member should do today. Format as a numbered list with a short title and one sentence each.
+User focus request:
+{focus_text or '- (no special focus requested)'}
+
+Produce 3 short, specific, actionable next steps the member should do today. Include what the user can do next, such as updating progress, breaking work into todos, asking for help, or requesting a fresh plan. Format as a numbered list with a short title and one sentence each.
 """
 
 
-async def stream_steps_for_member(project_id: str, user_id: str) -> AsyncGenerator[str, None]:
+async def stream_steps_for_member(project_id: str, user_id: str, focus: str | None = None) -> AsyncGenerator[str, None]:
     """Stream step suggestions for a project member as text chunks.
 
     Yields plain text chunks suitable for a `StreamingResponse`.
@@ -78,7 +88,7 @@ async def stream_steps_for_member(project_id: str, user_id: str) -> AsyncGenerat
         if t.get("due_date"):
             upcoming.append({"title": t.get("title"), "due_date": t.get("due_date")})
 
-    prompt = _build_member_prompt(user.get("name") or "Member", tasks, commits, upcoming)
+    prompt = _build_member_prompt(user.get("name") or "Member", tasks, commits, upcoming, focus)
 
     try:
         resp = await client.aio.models.generate_content_stream(
@@ -111,10 +121,10 @@ async def stream_steps_for_member(project_id: str, user_id: str) -> AsyncGenerat
             await asyncio.sleep(0.05)
 
 
-async def generate_steps_for_member(project_id: str, user_id: str) -> str:
+async def generate_steps_for_member(project_id: str, user_id: str, focus: str | None = None) -> str:
     """Return the final generated steps as a single string."""
     parts = []
-    async for chunk in stream_steps_for_member(project_id, user_id):
+    async for chunk in stream_steps_for_member(project_id, user_id, focus):
         parts.append(chunk)
     return "".join(parts)
 
