@@ -208,6 +208,18 @@ node_modules/
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
 
+# Local testing / debugging helpers used during development
+backend/scripts/test_*.py
+backend/scripts/debug_*.py
+backend/scripts/check_*.py
+backend/scripts/inspect_*.py
+backend/scripts/fix_*demo*.py
+backend/scripts/create_*demo_project.py
+backend/scripts/create_dev_user.py
+backend/scripts/set_dev_password.py
+backend/scripts/admin_set_password_rest.py
+backend/scripts/link_auth_profile.py
+
 # Ruff stuff:
 .ruff_cache/
 

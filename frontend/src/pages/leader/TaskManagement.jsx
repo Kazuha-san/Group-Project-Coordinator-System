@@ -5,7 +5,6 @@ import CreateTaskModal from '@/components/tasks/CreateTaskModal'
 export default function TaskManagement() {
   const { kanbanColumns: columns, moveTask } = useApp()
   const [showCreateTask, setShowCreateTask] = useState(false)
-  const [filterStatus, setFilterStatus] = useState('all')
   const dragItem = useRef(null)
   const dragOverColumn = useRef(null)
 
@@ -56,6 +55,8 @@ export default function TaskManagement() {
     return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
   }
 
+  
+
   return (
     <div className="flex flex-col h-full animate-fade-in">
       {/* Header */}
@@ -70,24 +71,7 @@ export default function TaskManagement() {
         </button>
       </div>
 
-      {/* Filter Bar */}
-      <div className="px-8 py-3 border-b border-[#c7c4d8] bg-[#faf8ff] flex flex-wrap items-center gap-4">
-        <button className="flex items-center gap-2 px-3 py-1.5 border border-[#c7c4d8] rounded bg-[#faf8ff] hover:bg-[#f2f3ff] text-sm font-medium text-[#131b2e] transition-colors">
-          <span className="material-symbols-outlined text-lg text-[#777587]">group</span>
-          All Members
-          <span className="material-symbols-outlined text-lg text-[#777587]">arrow_drop_down</span>
-        </button>
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-bold text-[#777587] uppercase tracking-wider mr-1">Status:</span>
-          <button onClick={() => setFilterStatus('all')} className={`px-3 py-1 rounded-full text-sm font-medium transition-colors ${filterStatus === 'all' ? 'bg-[#4f46e5] text-white' : 'border border-[#c7c4d8] text-[#464555] hover:bg-[#f2f3ff]'}`}>All</button>
-          <button onClick={() => setFilterStatus('active')} className={`px-3 py-1 rounded-full text-sm font-medium transition-colors ${filterStatus === 'active' ? 'bg-[#4f46e5] text-white' : 'border border-[#c7c4d8] text-[#464555] hover:bg-[#f2f3ff]'}`}>Active</button>
-        </div>
-        <button className="flex items-center gap-2 px-3 py-1.5 border border-[#c7c4d8] rounded bg-[#faf8ff] hover:bg-[#f2f3ff] text-sm font-medium text-[#131b2e] transition-colors ml-auto">
-          <span className="material-symbols-outlined text-lg text-[#777587]">calendar_today</span>
-          Due Date
-          <span className="material-symbols-outlined text-lg text-[#777587]">arrow_drop_down</span>
-        </button>
-      </div>
+      
 
       {/* Kanban Board */}
       <div className="flex-1 overflow-x-auto overflow-y-hidden p-8 bg-[#f2f3ff]">
@@ -104,7 +88,7 @@ export default function TaskManagement() {
               {/* Column Header */}
               <div className="p-4 border-b border-[#c7c4d8] flex justify-between items-center shrink-0">
                 <div className="flex items-center gap-2">
-                  <h3 className="text-lg font-semibold text-[#131b2e]">{col.title}</h3>
+                  <h3 className="text-lg font-semibold text-[#131b2e]">{col.label}</h3>
                   <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#dae2fd] text-[#464555]">{col.tasks.length}</span>
                 </div>
                 <button className="text-[#777587] hover:text-[#131b2e] transition-colors">

@@ -2,11 +2,13 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
+import GithubConnectionModal from '@/components/common/GithubConnectionModal'
 
 export default function ProfilePage() {
   const navigate = useNavigate()
   const { user: currentUser, updateProfile, changePassword } = useApp()
   const { showToast } = useToast()
+  const isGithubLinked = Boolean(currentUser?.github_username || currentUser?.github)
   
   const [editing, setEditing] = useState(false)
   const [profile, setProfile] = useState({ ...currentUser })
@@ -14,6 +16,7 @@ export default function ProfilePage() {
   // Password change state
   const [showPasswordChange, setShowPasswordChange] = useState(false)
   const [passwordData, setPasswordData] = useState({ current: '', new: '', confirm: '' })
+  const [showGithubConnect, setShowGithubConnect] = useState(false)
 
   const handleSave = () => {
     if (editing) {
@@ -75,7 +78,7 @@ export default function ProfilePage() {
                   <span className="bg-[#e2dfff] text-[#3525cd] px-3 py-1 rounded-full text-xs font-bold uppercase">{currentUser.role}</span>
                   <span className="text-xs text-[#777587] flex items-center gap-1">
                     <span className="material-symbols-outlined text-sm">code</span>
-                    {currentUser.github || 'No GitHub linked'}
+                    {currentUser.github_username || currentUser.github || 'No GitHub linked'}
                   </span>
                 </div>
               </div>
@@ -121,7 +124,7 @@ export default function ProfilePage() {
               {editing ? (
                 <input className="w-full border border-[#c7c4d8] rounded-lg px-4 py-2.5 text-sm focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none" value={profile.github} onChange={e => setProfile(p => ({...p, github: e.target.value}))} />
               ) : (
-                <p className="text-sm text-[#131b2e] font-medium">{currentUser.github || 'Not specified'}</p>
+                <p className="text-sm text-[#131b2e] font-medium">{currentUser.github_username || currentUser.github || 'Not specified'}</p>
               )}
             </div>
           </div>
@@ -198,7 +201,30 @@ export default function ProfilePage() {
             </button>
           </div>
         </div>
+
+        {/* GitHub Connection */}
+        <div className="bg-white rounded-2xl border border-[#c7c4d8] shadow-sm p-6 mt-6">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-semibold text-[#131b2e]">GitHub Connection</h2>
+              <p className="text-sm text-[#666] mt-1">Connect GitHub here, not in the monitor page.</p>
+            </div>
+            <div className="flex items-center gap-3">
+              <span className={`text-xs font-bold px-3 py-1 rounded-full ${isGithubLinked ? 'bg-[#e2e7ff] text-[#3525cd]' : 'bg-[#f2f3ff] text-[#515f74]'}`}>
+                {isGithubLinked ? 'Connected' : 'Not connected'}
+              </span>
+              <button
+                onClick={() => setShowGithubConnect(true)}
+                className="px-4 py-2 rounded-lg text-sm font-semibold bg-[#3525cd] text-white hover:bg-[#4f46e5] transition-colors"
+              >
+                {isGithubLinked ? 'Reconnect' : 'Connect GitHub'}
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
+
+      {showGithubConnect && <GithubConnectionModal onClose={() => setShowGithubConnect(false)} />}
     </div>
   )
 }

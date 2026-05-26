@@ -32,7 +32,7 @@ def _extract_json(text: str) -> Any:
         raise
 
 
-async def analyze_conflict(conflict: dict, project_context: dict) -> dict:
+async def analyze_conflict(conflict: dict, project_context: dict, thread_context: dict | None = None) -> dict:
     """
     Analyze a conflict and generate resolution options for the project leader.
 
@@ -58,9 +58,13 @@ async def analyze_conflict(conflict: dict, project_context: dict) -> dict:
     - Recent bottlenecks: {project_context.get('recent_bottlenecks', [])}
     - Open conflicts count: {project_context.get('open_conflicts_count', 0)}
 
+    Conversation history:
+    - Messages: {thread_context.get('messages', []) if thread_context else []}
+    - Audit trail: {thread_context.get('audit_log', []) if thread_context else []}
+
     Generate:
-    1. A neutral_summary: 2-3 sentences restating the situation objectively without assigning blame
-    2. Three resolution suggestions ordered from least to most disruptive
+    1. A neutral_summary: 2-3 sentences restating the situation objectively without assigning blame, and reflect the latest exchange if one exists
+    2. Three resolution suggestions ordered from least to most disruptive, based on both the original conflict and the latest back-and-forth
 
     Respond ONLY in valid JSON:
     {{

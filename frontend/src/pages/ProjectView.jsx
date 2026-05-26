@@ -147,8 +147,8 @@ export default function ProjectView() {
                 />
               ))}
               {yourProjects.length === 0 && (
-                <div className="bg-white border-2 border-dashed border-[#e2e8f0] rounded-[14px] p-8 text-center">
-                  <p className="text-sm text-[#94a3b8]">No projects yet. Create your first project!</p>
+                <div className="bg-white rounded-[14px] p-8 text-center">
+                  <p className="text-[16px] font-semibold text-[#131b2e]">No projects created</p>
                 </div>
               )}
             </div>
@@ -174,8 +174,8 @@ export default function ProjectView() {
                 />
               ))}
               {assignedProjects.length === 0 && (
-                <div className="bg-white border-2 border-dashed border-[#e2e8f0] rounded-[14px] p-8 text-center">
-                  <p className="text-sm text-[#94a3b8]">No assigned projects yet.</p>
+                <div className="bg-white rounded-[14px] p-8 text-center">
+                  <p className="text-[16px] font-semibold text-[#131b2e]">No projects assigned</p>
                 </div>
               )}
             </div>

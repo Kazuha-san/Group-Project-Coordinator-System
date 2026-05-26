@@ -1,13 +1,31 @@
-import { useState } from 'react'
+import { useMemo, useState, useEffect } from 'react'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
-import GithubConnectionModal from '@/components/common/GithubConnectionModal'
 
 export default function GithubMonitorPage() {
-  const { isGithubLinked, heatmapData, pullRequests, githubSnapshot, refreshGithub } = useApp()
+  const { activeProjectId, getProjectById, heatmapData, pullRequests, githubSnapshot, refreshGithub } = useApp()
   const { showToast } = useToast()
   const [refreshing, setRefreshing] = useState(false)
-  const [showModal, setShowModal] = useState(!isGithubLinked)
+  const currentProject = getProjectById(activeProjectId)
+
+  useEffect(() => {
+    if (!activeProjectId) return
+    if (!githubSnapshot) {
+      refreshGithub().catch(() => {})
+    }
+  }, [activeProjectId, githubSnapshot, refreshGithub])
+
+  const repoLabel = useMemo(() => {
+    const repoUrl = currentProject?.githubUrl || currentProject?.github_repo_url || ''
+    if (!repoUrl) return 'No repository connected'
+    try {
+      const parsed = new URL(repoUrl)
+      const parts = parsed.pathname.split('/').filter(Boolean)
+      return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : repoUrl
+    } catch (_) {
+      return repoUrl
+    }
+  }, [currentProject])
 
   const openIssues = (githubSnapshot?.issues || []).filter(i => i.state === 'open').length
   const polledAt = githubSnapshot?.polled_at
@@ -35,17 +53,22 @@ export default function GithubMonitorPage() {
   // Keep modal visibility in local state so the Cancel/back button works
   return (
     <div className="flex-1 p-6 md:p-8 max-w-7xl mx-auto space-y-6 animate-fade-in relative">
-      {!isGithubLinked && showModal && <GithubConnectionModal onClose={() => setShowModal(false)} />}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h2 className="text-3xl font-semibold text-[#131b2e]">GitHub Monitoring Panel</h2>
-          <p className="text-base text-[#515f74] mt-1">Real-time repository analytics.</p>
+          <p className="text-base text-[#515f74] mt-1">Real-time analytics for {repoLabel}.</p>
         </div>
         <div className="flex items-center gap-3 bg-[#f2f3ff] border border-[#c7c4d8] rounded-full px-4 py-2">
           <span className="relative flex h-3 w-3"><span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#ba1a1a] opacity-75" /><span className="relative inline-flex rounded-full h-3 w-3 bg-[#ba1a1a]" /></span>
           <span className="text-sm font-medium text-[#464555]">{openIssues} Open Issue{openIssues !== 1 ? 's' : ''}</span>
         </div>
       </div>
+
+      {!activeProjectId && (
+        <div className="bg-white rounded-xl p-6 border border-[#c7c4d8] shadow-sm text-[#515f74]">
+          Select a project first to view GitHub activity.
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
         <div className="bg-white rounded-xl p-6 col-span-1 md:col-span-8 border border-[#c7c4d8] shadow-sm">
