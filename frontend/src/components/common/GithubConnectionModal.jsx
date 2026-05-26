@@ -1,11 +1,30 @@
+import { useState } from 'react'
 import { useApp } from '@/contexts/AppContext'
+import { useToast } from '@/contexts/ToastContext'
 
 export default function GithubConnectionModal({ onClose }) {
-  const { linkGithub } = useApp()
+  const { user: currentUser, updateProfile } = useApp()
+  const { showToast } = useToast()
+  const [githubUsername, setGithubUsername] = useState(currentUser?.github_username || currentUser?.github || '')
+  const [saving, setSaving] = useState(false)
 
-  const handleConnect = () => {
-    linkGithub()
-    onClose && onClose()
+  const handleConnect = async () => {
+    const username = githubUsername.trim().replace(/^@/, '')
+    if (!username) {
+      showToast('Enter a GitHub username to connect.', 'error')
+      return
+    }
+
+    setSaving(true)
+    try {
+      await updateProfile({ github_username: username })
+      showToast('GitHub connected successfully!', 'success')
+      onClose && onClose()
+    } catch (err) {
+      showToast(err?.message || 'Failed to connect GitHub.', 'error')
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -22,46 +41,34 @@ export default function GithubConnectionModal({ onClose }) {
           </div>
           <h2 className="text-[24px] font-semibold text-[#131b2e] mb-2 font-headline">Connect GitHub Account</h2>
           <p className="text-[16px] text-[#59413a] max-w-sm mx-auto">
-            Nexus needs access to your GitHub repositories to monitor commits, pull requests, and activity timelines.
+            Add your GitHub username so Nexus can match you with commits, pull requests, and team activity.
           </p>
         </div>
 
-        {/* Modal Body (Permissions List) */}
+        {/* Modal Body */}
         <div className="p-8 bg-[#f8f9ff]">
-          <h3 className="text-[14px] font-semibold text-[#131b2e] mb-4 uppercase tracking-wider text-opacity-80">Permissions Requested</h3>
-          <ul className="space-y-4">
-            <li className="flex items-start gap-4">
-              <span className="material-symbols-outlined text-[#4b41e1] mt-0.5 fill">code</span>
-              <div>
-                <p className="text-[16px] font-medium text-[#131b2e]">Repository Code (Read-Only)</p>
-                <p className="text-[14px] text-[#59413a]">Access to view code, commit history, and branches.</p>
-              </div>
-            </li>
-            <li className="flex items-start gap-4">
-              <span className="material-symbols-outlined text-[#4b41e1] mt-0.5 fill">forum</span>
-              <div>
-                <p className="text-[16px] font-medium text-[#131b2e]">Issues & Pull Requests</p>
-                <p className="text-[14px] text-[#59413a]">View discussions, statuses, and linked issues.</p>
-              </div>
-            </li>
-            <li className="flex items-start gap-4">
-              <span className="material-symbols-outlined text-[#4b41e1] mt-0.5 fill">person</span>
-              <div>
-                <p className="text-[16px] font-medium text-[#131b2e]">Public Profile Data</p>
-                <p className="text-[14px] text-[#59413a]">Read public email and username for synchronization.</p>
-              </div>
-            </li>
-          </ul>
+          <label className="block text-[14px] font-semibold text-[#131b2e] mb-2 uppercase tracking-wider text-opacity-80" htmlFor="github-username">
+            GitHub Username
+          </label>
+          <input
+            id="github-username"
+            value={githubUsername}
+            onChange={e => setGithubUsername(e.target.value)}
+            placeholder="your-github-username"
+            className="w-full bg-white border border-[#e1bfb5] rounded-lg px-4 py-3 text-[15px] text-[#131b2e] placeholder:text-[#777587] focus:outline-none focus:ring-2 focus:ring-[#e2dfff] focus:border-[#4b41e1]"
+          />
+          <p className="text-[13px] text-[#59413a] mt-3">This is used to match your activity inside GitHub monitoring and progress dashboards.</p>
         </div>
 
         {/* Modal Footer (Actions) */}
         <div className="px-8 py-6 bg-white border-t-[0.5px] border-[#e1bfb5] flex flex-col gap-4">
           <button 
             onClick={handleConnect}
+            disabled={saving}
             className="w-full flex items-center justify-center gap-2 bg-[#4b41e1] hover:bg-[#645efb] text-white py-3 px-6 rounded-lg text-[14px] font-semibold transition-colors duration-200"
           >
             <span className="material-symbols-outlined text-[18px]">lock</span>
-            Authorize & Connect
+            {saving ? 'Saving...' : 'Connect GitHub'}
           </button>
             <div className="flex items-center justify-between mt-2">
             <button onClick={() => onClose && onClose()} className="text-[14px] text-[#59413a] hover:text-[#131b2e] transition-colors">Cancel</button>

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import UserDropdown from '@/components/common/UserDropdown'
 import Notifications from '@/components/common/Notifications'
@@ -12,6 +12,17 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [showAI, setShowAI] = useState(false)
   const [showCreateProject, setShowCreateProject] = useState(false)
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('sidebarCollapsed')) || false
+    } catch (e) {
+      return false
+    }
+  })
+
+  useEffect(() => {
+    try { localStorage.setItem('sidebarCollapsed', JSON.stringify(collapsed)) } catch (e) {}
+  }, [collapsed])
 
   return (
     <div className="bg-[#faf8ff] text-[#131b2e] font-sans min-h-screen overflow-x-hidden flex">
@@ -21,17 +32,19 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
       )}
 
       {/* Sidebar */}
-      <aside className={`fixed left-0 top-0 h-full w-[280px] bg-white border-r border-[#c7c4d8] flex flex-col py-6 z-40 transition-transform duration-300
+      <aside className={`fixed left-0 top-0 h-full ${collapsed ? 'w-[72px]' : 'w-[280px]'} bg-white border-r border-[#c7c4d8] flex flex-col py-6 z-40 transition-all duration-300
         ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0`}>
         {/* Logo */}
         <div className="px-6 mb-6 flex items-center gap-3">
           <div className="w-10 h-10 rounded-lg bg-[#4f46e5] text-white flex items-center justify-center">
             <span className="material-symbols-outlined fill text-xl">hub</span>
           </div>
-          <div>
-            <h1 className="font-extrabold text-lg text-[#3525cd] tracking-tight">Nexus</h1>
-            {projectName && <p className="text-xs text-[#464555] truncate max-w-[160px]">{projectName}</p>}
-          </div>
+          {!collapsed && (
+            <div>
+              <h1 className="font-extrabold text-lg text-[#3525cd] tracking-tight">Nexus</h1>
+              {projectName && <p className="text-xs text-[#464555] truncate max-w-[160px]">{projectName}</p>}
+            </div>
+          )}
         </div>
 
         {/* Back to Projects */}
@@ -41,7 +54,7 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
             className="w-full flex items-center gap-2 text-sm font-medium text-[#515f74] hover:text-[#3525cd] hover:bg-[#f2f3ff] px-3 py-2 rounded-lg transition-colors"
           >
             <span className="material-symbols-outlined text-lg">arrow_back</span>
-            All Projects
+            {!collapsed && <span>All Projects</span>}
           </button>
         </div>
 
@@ -60,7 +73,7 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
                   }`}
               >
                 <span className={`material-symbols-outlined ${active ? 'fill' : ''}`}>{item.icon}</span>
-                <span>{item.label}</span>
+                {!collapsed && <span>{item.label}</span>}
                 {item.badge && (
                   <span className="ml-auto text-xs font-bold bg-[#ffdad6] text-[#93000a] px-2 py-0.5 rounded-full">{item.badge}</span>
                 )}
@@ -73,21 +86,26 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
         <div className="px-4 pt-4 border-t border-[#c7c4d8] mt-auto">
           <div className="flex items-center gap-3 p-2 rounded-lg hover:bg-[#eaedff] cursor-pointer" onClick={() => navigate('/profile')}>
             <div className="w-10 h-10 rounded-full bg-[#4f46e5] text-white flex items-center justify-center font-bold text-sm">{currentUser.initials}</div>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-semibold text-[#131b2e] truncate">{currentUser.name}</p>
-              <p className="text-xs text-[#464555] truncate">{currentUser.role}</p>
-            </div>
+            {!collapsed && (
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-semibold text-[#131b2e] truncate">{currentUser.name}</p>
+                <p className="text-xs text-[#464555] truncate">{currentUser.role}</p>
+              </div>
+            )}
           </div>
         </div>
       </aside>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col md:ml-[280px] h-full overflow-hidden">
+      <div className={`flex-1 flex flex-col h-full overflow-hidden ${collapsed ? 'md:ml-[72px]' : 'md:ml-[280px]'}`}>
         {/* Top Bar */}
         <header className="bg-white border-b border-[#c7c4d8] flex justify-between items-center px-4 md:px-8 h-16 z-10 shrink-0">
           <div className="flex items-center gap-4">
             <button className="md:hidden p-2 text-[#464555] hover:bg-[#eaedff] rounded-lg" onClick={() => setSidebarOpen(true)}>
               <span className="material-symbols-outlined">menu</span>
+            </button>
+            <button className="hidden md:inline-flex p-2 text-[#464555] hover:bg-[#eaedff] rounded-lg" onClick={() => setCollapsed(c => !c)} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+              <span className="material-symbols-outlined">{collapsed ? 'chevron_right' : 'chevron_left'}</span>
             </button>
             <h2 className="font-bold text-lg text-[#131b2e] hidden sm:block">{title}</h2>
           </div>

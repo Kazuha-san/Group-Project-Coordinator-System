@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from datetime import datetime, timezone
@@ -40,10 +41,50 @@ class ConflictActionRequest(BaseModel):
 class ConflictMessageRequest(BaseModel):
     sender_id: str
     message: str
+    title: Optional[str] = None
+    kind: Literal['message', 'resolution', 'accept', 'send_back'] = 'message'
 
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _format_conflict_date(value: str | None) -> str:
+    if not value:
+        return ""
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).strftime("%b %Y")
+    except ValueError:
+        return ""
+
+
+def _build_conflict_labels(conflict: dict, sequence_number: int | None = None) -> dict[str, str]:
+    created_label = _format_conflict_date(conflict.get("created_at"))
+    number_label = f"{sequence_number}" if sequence_number is not None else ""
+    title = f"Conflict {number_label} {created_label}".strip()
+    ticket = f"CF-{number_label.zfill(3)}" if number_label else f"CF-{str(conflict.get('id', ''))[:8].upper()}"
+    return {
+        "title": title or "Conflict",
+        "ticket_number": ticket,
+        "created_label": created_label,
+    }
+
+
+def _get_conflict_sequence_number(project_id: str, conflict_id: Optional[str] = None) -> int:
+    result = (
+        db.table("conflicts")
+        .select("id, created_at")
+        .eq("project_id", project_id)
+        .order("created_at", desc=False)
+        .order("id", desc=False)
+        .execute()
+    )
+    rows = result.data or []
+    if conflict_id:
+        for index, row in enumerate(rows, start=1):
+            if row.get("id") == conflict_id:
+                return index
+    return len(rows) if rows else 1
 
 
 def _get_project(project_id: str) -> dict:
@@ -105,6 +146,57 @@ def _get_tasks(task_ids: list[str]) -> dict[str, dict]:
     }
 
 
+def _build_conflict_thread_context(conflict_id: str) -> dict[str, list[dict]]:
+    messages_result = (
+        db.table("conflict_messages")
+        .select("id, sender_id, message, created_at")
+        .eq("conflict_id", conflict_id)
+        .order("created_at", desc=False)
+        .execute()
+    )
+    logs_result = (
+        db.table("conflict_log")
+        .select("id, action_taken, action_by, note, created_at")
+        .eq("conflict_id", conflict_id)
+        .order("created_at", desc=False)
+        .execute()
+    )
+
+    sender_ids = [row.get("sender_id") for row in (messages_result.data or []) if row.get("sender_id")]
+    action_ids = [row.get("action_by") for row in (logs_result.data or []) if row.get("action_by")]
+    users = _get_users(sender_ids + action_ids)
+
+    return {
+        "messages": [
+            {
+                **row,
+                "sender": users.get(row.get("sender_id")),
+            }
+            for row in (messages_result.data or [])
+        ],
+        "audit_log": [
+            {
+                **row,
+                "action_by_user": users.get(row.get("action_by")),
+            }
+            for row in (logs_result.data or [])
+        ],
+    }
+
+
+def _parse_resolution_payload(message: str) -> dict[str, str]:
+    try:
+        payload = json.loads(message)
+        if isinstance(payload, dict):
+            return {
+                "title": str(payload.get("title") or "").strip(),
+                "body": str(payload.get("body") or "").strip(),
+            }
+    except Exception:
+        pass
+    return {"title": "", "body": message}
+
+
 def _get_latest_ai_outputs(project_id: str) -> dict[str, dict]:
     # Fetch both legacy `conflict_suggestion` rows and summary-style AI outputs
     # (some deployments restrict allowed `type` values in the DB). This
@@ -129,12 +221,15 @@ def _get_latest_ai_outputs(project_id: str) -> dict[str, dict]:
 
 def _enrich_conflict(conflict: dict, users: dict[str, dict], tasks: dict[str, dict], ai_outputs: dict[str, dict]) -> dict:
     latest_ai_output = ai_outputs.get(conflict["id"])
+    sequence_number = _get_conflict_sequence_number(conflict.get("project_id"), conflict.get("id"))
+    labels = _build_conflict_labels(conflict, sequence_number)
     return {
         **conflict,
         "raised_by_user": users.get(conflict.get("raised_by")),
         "against_user": users.get(conflict.get("against")),
         "task": tasks.get(conflict.get("task_id")),
         "latest_ai_output": latest_ai_output,
+        **labels,
     }
 
 
@@ -233,6 +328,53 @@ def _get_project_context(project_id: str) -> dict:
     }
 
 
+async def _regenerate_conflict_ai(conflict_id: str) -> dict[str, Any]:
+    conflict = _get_conflict(conflict_id)
+    if not conflict:
+        raise HTTPException(status_code=404, detail="Conflict not found")
+
+    project = _get_project(conflict.get("project_id"))
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    users = _get_users([conflict.get("raised_by"), conflict.get("against"), project.get("leader_id")])
+    tasks = _get_tasks([conflict.get("task_id")] if conflict.get("task_id") else [])
+    project_context = _get_project_context(conflict.get("project_id"))
+    thread_context = _build_conflict_thread_context(conflict_id)
+
+    conflict_for_ai = {
+        **conflict,
+        "raised_by_name": (users.get(conflict.get("raised_by")) or {}).get("name", "Unknown"),
+        "against_name": (users.get(conflict.get("against")) or {}).get("name", "N/A"),
+        "task_title": (tasks.get(conflict.get("task_id")) or {}).get("title", "N/A"),
+    }
+
+    ai_result = await analyze_conflict(conflict_for_ai, project_context, thread_context)
+    ai_output_payload = {
+        "conflict_id": conflict_id,
+        "neutral_summary": ai_result.get("neutral_summary", ""),
+        "suggestions": ai_result.get("suggestions", []),
+        "generated_at": _utc_now_iso(),
+    }
+
+    ai_insert = (
+        db.table("ai_outputs")
+        .insert(
+            {
+                "id": str(uuid.uuid4()),
+                "project_id": conflict.get("project_id"),
+                "type": "summary",
+                "content": ai_output_payload,
+            }
+        )
+        .execute()
+    )
+    if not ai_insert.data:
+        raise HTTPException(status_code=500, detail="Failed to store AI conflict suggestion")
+
+    return ai_output_payload
+
+
 @router.post("/raise")
 async def raise_conflict(body: RaiseConflictRequest, current_user: dict = Depends(get_current_user)):
     project = _get_project(body.project_id)
@@ -264,6 +406,25 @@ async def raise_conflict(body: RaiseConflictRequest, current_user: dict = Depend
         raise HTTPException(status_code=500, detail="Failed to raise conflict")
 
     conflict = insert_result.data[0]
+    sequence_number = _get_conflict_sequence_number(body.project_id, conflict_id)
+    labels = _build_conflict_labels(conflict, sequence_number)
+
+    creation_log_result = (
+        db.table("conflict_log")
+        .insert(
+            {
+                "id": str(uuid.uuid4()),
+                "conflict_id": conflict_id,
+                "action_taken": "Conflict Created",
+                "action_by": body.raised_by,
+                "note": body.description,
+                "ai_suggestion_used": False,
+            }
+        )
+        .execute()
+    )
+    if not creation_log_result.data:
+        raise HTTPException(status_code=500, detail="Failed to create conflict audit entry")
 
     users = _get_users([body.raised_by, body.against, project.get("leader_id")])
     tasks = _get_tasks([body.task_id] if body.task_id else [])
@@ -278,9 +439,38 @@ async def raise_conflict(body: RaiseConflictRequest, current_user: dict = Depend
     project_context = _get_project_context(body.project_id)
 
     try:
-        ai_result = await analyze_conflict(conflict_for_ai, project_context)
+        ai_result = await analyze_conflict(conflict_for_ai, project_context, {"messages": [], "audit_log": []})
+        ai_output_payload = {
+            "conflict_id": conflict_id,
+            "neutral_summary": ai_result.get("neutral_summary", ""),
+            "suggestions": ai_result.get("suggestions", []),
+            "generated_at": _utc_now_iso(),
+        }
+
+        # Some Supabase/Postgres schemas limit the allowed `type` values via a
+        # check constraint. To be compatible, store conflict suggestions using
+        # the more general `summary` type while keeping the payload keyed by
+        # `conflict_id` so callers can find it. This avoids DB constraint errors
+        # on deployments that don't include `conflict_suggestion` in the enum.
+        ai_insert = (
+            db.table("ai_outputs")
+            .insert(
+                {
+                    "id": str(uuid.uuid4()),
+                    "project_id": body.project_id,
+                    "type": "summary",
+                    "content": ai_output_payload,
+                }
+            )
+            .execute()
+        )
+        if not ai_insert.data:
+            raise HTTPException(status_code=500, detail="Failed to store AI conflict suggestion")
+    except HTTPException:
+        raise
     except Exception as exc:
-        ai_result = {
+        ai_output_payload = {
+            "conflict_id": conflict_id,
             "neutral_summary": "A conflict was raised and is awaiting leader review.",
             "suggestions": [
                 {
@@ -299,35 +489,9 @@ async def raise_conflict(body: RaiseConflictRequest, current_user: dict = Depend
                     "impact": "Moves the conflict into a formal follow-up process.",
                 },
             ],
+            "generated_at": _utc_now_iso(),
             "error": str(exc),
         }
-
-    ai_output_payload = {
-        "conflict_id": conflict_id,
-        "neutral_summary": ai_result.get("neutral_summary", ""),
-        "suggestions": ai_result.get("suggestions", []),
-        "generated_at": _utc_now_iso(),
-    }
-
-    # Some Supabase/Postgres schemas limit the allowed `type` values via a
-    # check constraint. To be compatible, store conflict suggestions using
-    # the more general `summary` type while keeping the payload keyed by
-    # `conflict_id` so callers can find it. This avoids DB constraint errors
-    # on deployments that don't include `conflict_suggestion` in the enum.
-    ai_insert = (
-        db.table("ai_outputs")
-        .insert(
-            {
-                "id": str(uuid.uuid4()),
-                "project_id": body.project_id,
-                "type": "summary",
-                "content": ai_output_payload,
-            }
-        )
-        .execute()
-    )
-    if not ai_insert.data:
-        raise HTTPException(status_code=500, detail="Failed to store AI conflict suggestion")
 
     leader = users.get(project.get("leader_id")) or {}
     if leader.get("email"):
@@ -349,7 +513,10 @@ async def raise_conflict(body: RaiseConflictRequest, current_user: dict = Depend
         await _send_leader_notification(leader["email"], subject, body_text)
 
     return {
-        "conflict": conflict,
+        "conflict": {
+            **conflict,
+            **labels,
+        },
         "ai_suggestion": ai_output_payload,
     }
 
@@ -386,6 +553,7 @@ async def get_conflict_detail(
         .select("id, content, created_at, type")
         .eq("project_id", conflict.get("project_id"))
         .in_("type", ["conflict_suggestion", "summary"])
+        .order("created_at", desc=True)
         .execute()
     )
     ai_suggestion = None
@@ -410,6 +578,20 @@ async def get_conflict_detail(
                 "action_by_user": users.get(row.get("action_by")),
             }
         )
+    if not logs or logs[0].get("action_taken") != "Conflict Created":
+        logs.insert(
+            0,
+            {
+                "id": f"synthetic-{conflict_id}-created",
+                "conflict_id": conflict_id,
+                "action_taken": "Conflict Created",
+                "action_by": conflict.get("raised_by"),
+                "action_by_user": users.get(conflict.get("raised_by")),
+                "note": conflict.get("description"),
+                "ai_suggestion_used": False,
+                "created_at": conflict.get("created_at"),
+            },
+        )
 
     messages_result = (
         db.table("conflict_messages")
@@ -422,9 +604,12 @@ async def get_conflict_detail(
     message_users = _get_users(message_sender_ids + [conflict.get("raised_by"), project.get("leader_id")])
     messages = []
     for row in messages_result.data or []:
+        parsed = _parse_resolution_payload(row.get("message") or "") if row.get("kind") == "resolution" else {"title": "", "body": row.get("message") or ""}
         messages.append(
             {
                 **row,
+                "resolution_title": parsed.get("title") or None,
+                "resolution_body": parsed.get("body") or row.get("message"),
                 "sender": message_users.get(row.get("sender_id")),
             }
         )
@@ -435,6 +620,7 @@ async def get_conflict_detail(
             "raised_by_user": users.get(conflict.get("raised_by")),
             "against_user": users.get(conflict.get("against")),
             "task": tasks.get(conflict.get("task_id")),
+            **_build_conflict_labels(conflict, _get_conflict_sequence_number(conflict.get("project_id"), conflict_id)),
         },
         "ai_suggestion": ai_suggestion,
         "audit_log": logs,
@@ -558,8 +744,47 @@ async def take_conflict_action(conflict_id: str, body: ConflictActionRequest, cu
             "raised_by_user": users.get(updated_conflict.get("raised_by")),
             "against_user": users.get(updated_conflict.get("against")),
             "task": tasks.get(updated_conflict.get("task_id")),
+            **_build_conflict_labels(updated_conflict, _get_conflict_sequence_number(updated_conflict.get("project_id"), conflict_id)),
         }
     }
+
+
+@router.delete("/{conflict_id}/log/{log_id}")
+async def delete_conflict_log(conflict_id: str, log_id: str, current_user: dict = Depends(get_current_user)):
+    conflict = _get_conflict(conflict_id)
+    if not conflict:
+        raise HTTPException(status_code=404, detail="Conflict not found")
+
+    project = _get_project(conflict.get("project_id"))
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    if current_user["user_id"] != project.get("leader_id"):
+        raise HTTPException(status_code=403, detail="Only the project leader can edit the audit trail")
+
+    entry_result = (
+        db.table("conflict_log")
+        .select("id, action_taken")
+        .eq("id", log_id)
+        .eq("conflict_id", conflict_id)
+        .maybe_single()
+        .execute()
+    )
+    entry = entry_result.data or {}
+    if entry.get("action_taken") == "Conflict Created":
+        raise HTTPException(status_code=400, detail="Cannot delete the Conflict Created audit entry")
+
+    delete_result = (
+        db.table("conflict_log")
+        .delete()
+        .eq("id", log_id)
+        .eq("conflict_id", conflict_id)
+        .execute()
+    )
+    if not delete_result.data:
+        raise HTTPException(status_code=404, detail="Audit trail entry not found")
+
+    return {"deleted": True, "id": log_id}
 
 
 @router.post("/{conflict_id}/message")
@@ -576,6 +801,16 @@ async def send_conflict_message(conflict_id: str, body: ConflictMessageRequest, 
     if body.sender_id != current_user["user_id"] or body.sender_id not in allowed_senders:
         raise HTTPException(status_code=403, detail="Only the leader and conflict raiser can send messages")
 
+    if body.kind == "resolution" and body.sender_id != project.get("leader_id"):
+        raise HTTPException(status_code=403, detail="Only the project leader can send resolutions")
+    if body.kind in {"accept", "send_back"} and body.sender_id != conflict.get("raised_by"):
+        raise HTTPException(status_code=403, detail="Only the conflict raiser can accept or send back a resolution")
+
+    stored_message = body.message
+    if body.kind == "resolution":
+        resolution_title = (body.title or "Resolution").strip()
+        stored_message = json.dumps({"title": resolution_title, "body": body.message})
+
     message_result = (
         db.table("conflict_messages")
         .insert(
@@ -583,7 +818,8 @@ async def send_conflict_message(conflict_id: str, body: ConflictMessageRequest, 
                 "id": str(uuid.uuid4()),
                 "conflict_id": conflict_id,
                 "sender_id": body.sender_id,
-                "message": body.message,
+                "message": stored_message,
+                "kind": body.kind,
             }
         )
         .execute()
@@ -591,12 +827,43 @@ async def send_conflict_message(conflict_id: str, body: ConflictMessageRequest, 
     if not message_result.data:
         raise HTTPException(status_code=500, detail="Failed to store conflict message")
 
+    action_taken = {
+        "resolution": "Resolution Proposed",
+        "accept": "Resolution Accepted",
+        "send_back": "Resolution Sent Back",
+    }.get(body.kind, "Conflict Message Sent")
+
+    log_result = (
+        db.table("conflict_log")
+        .insert(
+            {
+                "id": str(uuid.uuid4()),
+                "conflict_id": conflict_id,
+                "action_taken": action_taken,
+                "action_by": body.sender_id,
+                "note": body.title or body.message,
+                "ai_suggestion_used": False,
+            }
+        )
+        .execute()
+    )
+    if not log_result.data:
+        raise HTTPException(status_code=500, detail="Failed to store conflict log entry")
+
+    if body.kind in {"resolution", "accept", "send_back"} and conflict.get("status") == "open":
+        db.table("conflicts").update({"status": "in_discussion"}).eq("id", conflict_id).execute()
+
+    ai_suggestion = await _regenerate_conflict_ai(conflict_id)
+
     sender = _get_users([body.sender_id]).get(body.sender_id)
     return {
         "id": message_result.data[0]["id"],
         "conflict_id": conflict_id,
         "sender_id": body.sender_id,
         "message": body.message,
+        "title": body.title,
+        "kind": body.kind,
         "created_at": message_result.data[0].get("created_at") or _utc_now_iso(),
         "sender": sender,
+        "ai_suggestion": ai_suggestion,
     }

@@ -9,15 +9,6 @@ import {
   githubApi,
   aiApi
 } from '../services/api'
-import {
-  heatmapData as defaultHeatmapData,
-  pullRequests as defaultPullRequests,
-  timelineMembers as defaultTimelineMembers,
-  activityTimeline as defaultActivityTimeline,
-  upcomingDeadlines as defaultUpcomingDeadlines,
-  assignedTasks as defaultAssignedTasks,
-  teamPerformance as defaultTeamPerformance,
-} from '@/data/mockData'
 
 const AppContext = createContext(null)
 
@@ -87,9 +78,9 @@ function AppProvider({ children }) {
   const [yourProjects, setYourProjects] = useState([])
   const [assignedProjects, setAssignedProjects] = useState([])
   const [kanbanColumns, setKanbanColumns] = useState([
-    { id: 'todo', label: 'To Do', tasks: [] },
+    { id: 'todo', label: 'To do', tasks: [] },
     { id: 'in_progress', label: 'In Progress', tasks: [] },
-    { id: 'done', label: 'Done', tasks: [] },
+    { id: 'done', label: 'Completed', tasks: [] },
   ])
   const [members, setMembers] = useState([])
   const [conflictList, setConflictList] = useState([])
@@ -97,11 +88,11 @@ function AppProvider({ children }) {
   const [githubSnapshot, setGithubSnapshot] = useState(null)
 
   // ─── Timeline / Metrics Fallbacks (During Dev) ───────────
-  const [timelineMembers] = useState(defaultTimelineMembers)
-  const [activityTimeline] = useState(defaultActivityTimeline)
-  const [upcomingDeadlines] = useState(defaultUpcomingDeadlines)
-  const [assignedTasksList] = useState(defaultAssignedTasks)
-  const [teamPerformance] = useState(defaultTeamPerformance)
+  const [timelineMembers] = useState([])
+  const [activityTimeline] = useState([])
+  const [upcomingDeadlines] = useState([])
+  const [assignedTasksList] = useState([])
+  const [teamPerformance] = useState([])
 
   // ─── Profile & GitHub Actions ────────────────────────────
   const linkGithub = useCallback(() => setIsGithubLinked(true), [])
@@ -473,7 +464,8 @@ function AppProvider({ children }) {
         const raisedUser = c.raised_by_user || {}
         const againstUser = c.against_user || {}
         const raisedName = raisedUser.name || 'Unknown'
-        const againstName = againstUser.name || 'Unknown'
+        const isTaskConflict = c.type === 'task_conflict'
+        const againstName = againstUser.name || (isTaskConflict ? 'Project Leader' : 'Unknown')
         const isCritical = c.severity === 'serious'
         const createdAt = c.created_at ? new Date(c.created_at) : null
         const now = new Date()
@@ -497,7 +489,8 @@ function AppProvider({ children }) {
           tag: c.type === 'task_conflict' ? 'Task Conflict' : 'Team Conflict',
           icon: c.type === 'task_conflict' ? 'sync_problem' : 'arrow_forward',
           iconStyle: c.type === 'task_conflict' ? 'solid' : 'dashed',
-          title: c.task?.title || c.description?.slice(0, 60) || 'Conflict',
+          title: c.title || c.display_title || c.task?.title || c.description?.slice(0, 60) || 'Conflict',
+          ticketNumber: c.ticket_number || c.ticketNumber || `CF-${String(c.id).slice(0, 8).toUpperCase()}`,
           desc: c.description || '',
           time: timeLabel,
           person1: {
@@ -510,7 +503,11 @@ function AppProvider({ children }) {
             name: againstName.split(' ').length > 1
               ? `${againstName.split(' ')[0]} ${againstName.split(' ').pop()[0]}.`
               : againstName,
-            initials: againstName.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2),
+            initials: againstUser.name
+              ? againstName.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)
+              : isTaskConflict
+                ? 'PL'
+                : againstName.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2),
           },
         }
       })
@@ -524,7 +521,7 @@ function AppProvider({ children }) {
     if (!user?.id || !activeProjectId) return
     try {
       await conflictApi.action(conflictId, {
-        action_type: 'resolve',
+        action_type: 'resolved',
         leader_id: user.id,
         note: notes,
         ai_suggestion_used: false,
@@ -546,10 +543,10 @@ function AppProvider({ children }) {
     return conflictList.find(c => c.id === conflictId) || null
   }, [conflictList])
 
-  const sendConflictMessage = useCallback(async (conflictId, message) => {
+  const sendConflictMessage = useCallback(async (conflictId, message, kind = 'message', title = '') => {
     if (!user?.id) return null
     try {
-      const res = await conflictApi.addMessage(conflictId, user.id, message)
+      const res = await conflictApi.addMessage(conflictId, user.id, message, kind, title)
       return res
     } catch (err) {
       console.error('Failed to send conflict message:', err)
@@ -771,7 +768,7 @@ function AppProvider({ children }) {
     const commits = githubSnapshot?.commits || []
     const teamMembersList = members || []
 
-    if (!commits.length) return defaultHeatmapData
+    if (!commits.length) return []
 
     return teamMembersList.map(member => {
       // Find commits by this member's github_username
@@ -810,7 +807,7 @@ function AppProvider({ children }) {
 
   const computedPullRequests = useMemo(() => {
     const prs = githubSnapshot?.pull_requests || []
-    if (!prs.length) return defaultPullRequests
+    if (!prs.length) return []
 
     return prs.map(pr => {
       const isMerged = !!pr.merged_at

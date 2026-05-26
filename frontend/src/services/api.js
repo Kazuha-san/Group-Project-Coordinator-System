@@ -156,10 +156,16 @@ export const conflictApi = {
     })
   },
 
-  async addMessage(conflictId, senderId, message) {
+  async deleteAuditLog(conflictId, logId) {
+    return request(`/api/conflicts/${conflictId}/log/${logId}`, {
+      method: 'DELETE',
+    })
+  },
+
+  async addMessage(conflictId, senderId, message, kind = 'message', title = '') {
     return request(`/api/conflicts/${conflictId}/message`, {
       method: 'POST',
-      body: JSON.stringify({ sender_id: senderId, message }),
+      body: JSON.stringify({ sender_id: senderId, message, kind, title }),
     })
   },
 }
