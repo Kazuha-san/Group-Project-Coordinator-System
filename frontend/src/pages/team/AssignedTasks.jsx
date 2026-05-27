@@ -43,10 +43,9 @@ export default function AssignedTasks() {
   const [stepError, setStepError] = useState('')
 
   // We flatten all tasks for the team dashboard and show them here.
-  // In a real app we'd filter for tasks assigned to the current user.
-  const allTasks = useMemo(() => {
-    return kanbanColumns.flatMap(col => col.tasks)
-  }, [kanbanColumns])
+  const assignedTasks = useMemo(() => {
+    return kanbanColumns.flatMap(col => col.tasks).filter(task => task.assigned_to === user?.id)
+  }, [kanbanColumns, user?.id])
 
   const openTaskModal = (task) => {
     setSelectedTask(task)
@@ -125,7 +124,7 @@ export default function AssignedTasks() {
             <h2 className="text-3xl font-semibold text-[#131b2e] mb-2">Assigned Tasks</h2>
             <p className="text-base text-[#515f74] mb-6">Click on a task to update your progress.</p>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 animate-fade-in">
-              {allTasks.map(t => (
+              {assignedTasks.length > 0 ? assignedTasks.map(t => (
                 <div key={t.id} onClick={() => openTaskModal(t)} className="bg-white border border-[#c7c4d8] rounded-xl p-5 cursor-pointer transition-all hover:shadow-md">
                   <div className="flex justify-between items-start mb-3">
                     <span className="px-2.5 py-0.5 rounded text-xs font-bold uppercase bg-[#ffdad6] text-[#93000a]">{t.tag || 'Task'}</span>
@@ -144,7 +143,11 @@ export default function AssignedTasks() {
                     <div className="h-full bg-[#3525cd] rounded-full" style={{width: `${t.progress || 0}%`}}/>
                   </div>
                 </div>
-              ))}
+              )) : (
+                <div className="col-span-full rounded-xl border border-dashed border-[#c7c4d8] bg-white p-8 text-center text-[#515f74]">
+                  No tasks are assigned to you yet.
+                </div>
+              )}
             </div>
           </>
         ) : (
@@ -170,16 +173,6 @@ export default function AssignedTasks() {
                         <span className="text-xl font-semibold text-[#3525cd] w-16 text-right">{progress}%</span>
                       </div>
                     </div>
-                    <div className="grid grid-cols-1 gap-6">
-                      <div>
-                        <label className="text-sm font-semibold text-[#131b2e] block mb-3">Log Time (Hours)</label>
-                        <input type="number" step="0.5" placeholder="0.0" className="w-full bg-[#faf8ff] border border-[#c7c4d8] rounded-lg p-3 text-sm focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd]" />
-                      </div>
-                      <div>
-                        <label className="text-sm font-semibold text-[#131b2e] block mb-3">Status Notes</label>
-                        <textarea rows={4} placeholder="Share a brief update with your collaborators..." className="w-full bg-[#faf8ff] border border-[#c7c4d8] rounded-lg p-3 text-sm focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] resize-none" />
-                      </div>
-                    </div>
                   </div>
                   
                   <div className="space-y-8">
@@ -188,21 +181,6 @@ export default function AssignedTasks() {
                       <p className="text-[#515f74] text-base bg-[#f2f3ff] p-4 rounded-xl border border-[#c7c4d8]/30 italic">
                         {selectedTask.desc}
                       </p>
-                    </section>
-                    <section>
-                      <div className="flex items-center justify-between mb-4">
-                        <h3 className="text-xl font-semibold text-[#131b2e]">Attachments &amp; References</h3>
-                        <button className="flex items-center gap-1 text-[#3525cd] font-semibold text-sm hover:underline">
-                          <span className="material-symbols-outlined text-[18px]">add_circle</span> Attach Reference
-                        </button>
-                      </div>
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-3 p-3 bg-white border border-[#c7c4d8] rounded-lg hover:border-[#3525cd] transition-colors cursor-pointer group">
-                          <span className="material-symbols-outlined text-[#777587] group-hover:text-[#3525cd]">picture_as_pdf</span>
-                          <span className="text-sm flex-grow">Project_Specs.pdf</span>
-                          <span className="material-symbols-outlined text-[18px] text-[#777587]">download</span>
-                        </div>
-                      </div>
                     </section>
                   </div>
                 </div>

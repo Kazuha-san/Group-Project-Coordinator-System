@@ -2,7 +2,7 @@ import { useApp } from '@/contexts/AppContext'
 
 export default function TimelineView() {
   const { upcomingDeadlines, dashboardStats } = useApp()
-  const { overallProgress } = dashboardStats
+  const { overallProgress, activeBlockers } = dashboardStats
 
   const today = new Date()
   const currentMonthName = today.toLocaleString('default', { month: 'long' })
@@ -131,7 +131,7 @@ export default function TimelineView() {
         <div className="bg-white rounded-2xl border border-[#c7c4d8] shadow-sm p-6">
           <h4 className="text-xl font-semibold text-[#131b2e] mb-4">Upcoming Deadlines</h4>
           <div className="flex flex-col gap-4">
-            {upcomingDeadlines.slice(0, 3).map((d, idx) => (
+            {upcomingDeadlines.length > 0 ? upcomingDeadlines.slice(0, 3).map((d, idx) => (
               <div key={idx} className="flex gap-3 items-start group">
                 <div className="flex flex-col items-center min-w-[40px]">
                   <span className="text-xs font-bold text-[#515f74] uppercase">{d.month}</span>
@@ -142,7 +142,11 @@ export default function TimelineView() {
                   <p className="text-xs text-[#515f74] mt-1">{d.team}</p>
                 </div>
               </div>
-            ))}
+            )) : (
+              <div className="rounded-lg border border-dashed border-[#c7c4d8] bg-[#faf8ff] p-4 text-sm text-[#515f74]">
+                No upcoming deadlines found.
+              </div>
+            )}
           </div>
         </div>
 
@@ -150,7 +154,7 @@ export default function TimelineView() {
         <div className="bg-white rounded-2xl border border-[#c7c4d8] shadow-sm p-6 relative overflow-hidden">
           <div className="absolute top-0 right-0 w-32 h-32 bg-[#e2dfff]/40 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
           <h4 className="text-xl font-semibold text-[#131b2e] mb-2">Project Health</h4>
-          <p className="text-sm text-[#515f74] mb-4">Current progression is on track.</p>
+          <p className="text-sm text-[#515f74] mb-4">{activeBlockers > 0 ? `${activeBlockers} blocker${activeBlockers === 1 ? '' : 's'} need attention.` : 'No active blockers detected.'}</p>
           <div className="space-y-3">
             <div>
               <div className="flex justify-between text-xs font-semibold mb-1">

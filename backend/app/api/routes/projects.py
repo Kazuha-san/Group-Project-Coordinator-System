@@ -11,6 +11,7 @@ Routes:
 import os
 import uuid
 import httpx
+from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query, Depends
@@ -31,6 +32,60 @@ VALIDATE_GITHUB_REPOS = os.environ.get(
 def _first_row(result):
     rows = getattr(result, "data", None) or []
     return rows[0] if rows else None
+
+
+def _parse_date(value: str | None):
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    except ValueError:
+        try:
+            return datetime.strptime(str(value), "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+
+
+def _deadline_item(title: str, due_date: str, team: str, urgent_threshold_days: int = 7) -> dict:
+    parsed = _parse_date(due_date)
+    if not parsed:
+        return {}
+    now = datetime.now(timezone.utc)
+    days_remaining = (parsed.date() - now.date()).days
+    return {
+        "title": title,
+        "team": team,
+        "due_date": due_date,
+        "month": parsed.strftime("%b"),
+        "day": parsed.strftime("%d").lstrip("0"),
+        "urgent": days_remaining <= urgent_threshold_days,
+        "days_remaining": days_remaining,
+    }
+
+
+def _get_latest_github_snapshot(project_id: str) -> dict:
+    row = _first_row(
+        db.table("ai_outputs")
+        .select("content, created_at")
+        .eq("project_id", project_id)
+        .eq("type", "github_snapshot")
+        .order("created_at", desc=True)
+        .limit(1)
+        .execute()
+    )
+    content = (row or {}).get("content")
+    return content if isinstance(content, dict) else {}
+
+
+def _count_commits_this_week(snapshot: dict) -> int:
+    since = datetime.now(timezone.utc) - timedelta(days=7)
+    count = 0
+    for commit in snapshot.get("commits") or []:
+        committed_at = _parse_date(commit.get("committed_at"))
+        if committed_at and committed_at >= since:
+            count += 1
+    return count
 
 
 # ── Pydantic schemas ──────────────────────────────────────────────────────────
@@ -150,6 +205,95 @@ async def get_project(project_id: str, current_user: dict = Depends(get_current_
         raise HTTPException(status_code=404, detail="Project not found")
 
     return project
+
+
+@router.get("/{project_id}/dashboard")
+async def get_project_dashboard(project_id: str, current_user: dict = Depends(get_current_user)):
+    """Aggregate real project dashboard stats from backend data."""
+    project = _first_row(
+        db.table("projects")
+        .select("id, name, deadline, leader_id")
+        .eq("id", project_id)
+        .limit(1)
+        .execute()
+    )
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    membership = _first_row(
+        db.table("project_members")
+        .select("role")
+        .eq("project_id", project_id)
+        .eq("user_id", current_user["user_id"])
+        .limit(1)
+        .execute()
+    )
+    if not membership:
+        raise HTTPException(status_code=403, detail="You are not a member of this project")
+
+    tasks_res = (
+        db.table("tasks")
+        .select("id, title, status, due_date, assigned_to, users(id, name)")
+        .eq("project_id", project_id)
+        .execute()
+    )
+    tasks = tasks_res.data or []
+
+    status_counts = {
+        "todo": len([task for task in tasks if task.get("status") == "todo"]),
+        "in_progress": len([task for task in tasks if task.get("status") == "in_progress"]),
+        "done": len([task for task in tasks if task.get("status") in ("done", "completed")]),
+    }
+    total_tasks = len(tasks)
+    tasks_completed = status_counts["done"]
+    overall_progress = round((tasks_completed / total_tasks) * 100) if total_tasks else 0
+
+    active_blockers_res = (
+        db.table("conflicts")
+        .select("id")
+        .eq("project_id", project_id)
+        .neq("status", "resolved")
+        .execute()
+    )
+
+    snapshot = _get_latest_github_snapshot(project_id)
+    commits_this_week = _count_commits_this_week(snapshot)
+
+    today = datetime.now(timezone.utc).date()
+    task_deadlines = []
+    for task in tasks:
+        if task.get("status") in ("done", "completed"):
+            continue
+        due = _parse_date(task.get("due_date"))
+        if not due or due.date() < today:
+            continue
+        assignee = (task.get("users") or {}).get("name") or "Unassigned"
+        item = _deadline_item(task.get("title") or "Task due", task.get("due_date"), assignee)
+        if item:
+            task_deadlines.append(item)
+
+    project_deadline = _deadline_item(
+        f"{project.get('name', 'Project')} deadline",
+        project.get("deadline"),
+        "Project milestone",
+        urgent_threshold_days=10,
+    )
+    upcoming_deadlines = sorted(
+        [*task_deadlines, *([project_deadline] if project_deadline else [])],
+        key=lambda item: item.get("days_remaining", 10**9),
+    )[:6]
+
+    return {
+        "project_id": project_id,
+        "project_name": project.get("name"),
+        "tasksCompleted": tasks_completed,
+        "totalTasks": total_tasks,
+        "activeBlockers": len(active_blockers_res.data or []),
+        "commitsThisWeek": commits_this_week,
+        "overallProgress": overall_progress,
+        "statusCounts": status_counts,
+        "upcomingDeadlines": upcoming_deadlines,
+    }
 
 
 @router.post("/create")

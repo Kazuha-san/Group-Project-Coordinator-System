@@ -6,9 +6,6 @@ import { useApp } from '@/contexts/AppContext'
  * Wraps routes that require authentication.
  * Redirects to login page if the user is not logged in.
  * 
- * TODO: BACKEND — When backend is added, also check for valid JWT token
- * and refresh token if expired.
- * 
  * Usage:
  *   <Route path="/projects" element={<ProtectedRoute><ProjectView /></ProtectedRoute>} />
  */

@@ -106,7 +106,9 @@ export default function ProjectView() {
       {/* Navbar */}
       <nav className="bg-white border-b border-[#e2e8f0] h-[60px] flex items-center justify-between px-7 sticky top-0 z-50">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-[9px] bg-[#4f46e5] flex items-center justify-center text-white text-sm font-extrabold tracking-tight">P</div>
+          <div className="w-9 h-9 overflow-hidden rounded-[9px] border border-white/70 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.08)] flex items-center justify-center">
+            <img src="/nexus-logo.png" alt="Nexus" className="h-full w-full object-cover" />
+          </div>
           <span className="text-[17px] font-bold text-[#131b2e] tracking-tight">Nexus</span>
           <span className="bg-[#eef2ff] text-[#4f46e5] text-[11px] font-semibold px-2.5 py-0.5 rounded-md uppercase tracking-wide">Dashboard</span>
         </div>

@@ -66,6 +66,10 @@ export const projectApi = {
     return request(`/api/projects/${projectId}`)
   },
 
+  async getDashboard(projectId) {
+    return request(`/api/projects/${projectId}/dashboard`)
+  },
+
   async create(projectData) {
     // projectData must include: name, description, github_repo_url, deadline, leader_id
     return request('/api/projects/create', {

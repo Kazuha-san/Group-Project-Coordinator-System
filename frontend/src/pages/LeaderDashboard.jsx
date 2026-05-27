@@ -31,7 +31,7 @@ export default function LeaderDashboard() {
   }, [projectId, selectProject])
 
   const project = getProjectById(projectId)
-  const projectName = project ? project.name : 'Luminous Dashboard'
+  const projectName = project ? project.name : 'Project'
   const activeConflicts = conflictList.filter(c => c.status !== 'resolved').length
 
   const navItems = leaderNavItems.map(item => {

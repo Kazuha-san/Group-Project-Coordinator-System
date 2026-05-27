@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import UserDropdown from '@/components/common/UserDropdown'
 import Notifications from '@/components/common/Notifications'
 import CreateProjectWizard from '@/components/common/CreateProjectWizard'
+import AIAssistantPulse from '@/components/common/AIAssistantPulse'
 import { useApp } from '@/contexts/AppContext'
 
 export default function DashboardLayout({ children, title = 'Nexus', navItems = [], projectName = '' }) {
@@ -35,9 +36,9 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
       <aside className={`fixed left-0 top-0 h-full ${collapsed ? 'w-[72px]' : 'w-[280px]'} bg-white border-r border-[#c7c4d8] flex flex-col py-6 z-40 transition-all duration-300
         ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0`}>
         {/* Logo */}
-        <div className="px-6 mb-6 flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-[#4f46e5] text-white flex items-center justify-center">
-            <span className="material-symbols-outlined fill text-xl">hub</span>
+        <div className={`${collapsed ? 'justify-center px-0' : 'px-6'} mb-6 flex items-center gap-3`}>
+          <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-white/70 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.08)] flex items-center justify-center">
+            <img src="/nexus-logo.png" alt="Nexus" className="h-full w-full object-contain" />
           </div>
           {!collapsed && (
             <div>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useApp } from '../contexts/AppContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
@@ -27,18 +27,236 @@ export default function LoginPage() {
   const { login, oauthLogin, isLoggedIn, authLoading } = useApp()
   const { showToast } = useToast()
   const navigate = useNavigate()
+  const canvasRef = useRef(null)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [panelVisible, setPanelVisible] = useState(false)
+  const [typedSubtitle, setTypedSubtitle] = useState('')
   const apiBase = API_BASE_URL
+  const subtitle = 'Coordinate the project before it coordinates you.'
 
   useEffect(() => {
     if (isLoggedIn) {
       navigate('/projects', { replace: true })
     }
   }, [isLoggedIn, navigate])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return undefined
+
+    const ctx = canvas.getContext('2d')
+    let W, H, DPR = 1, mouse = { x: 0, y: 0 }
+    let animationFrame
+
+    function resize() {
+      DPR = Math.min(window.devicePixelRatio || 1, 2)
+      W = window.innerWidth
+      H = window.innerHeight
+      canvas.width = Math.floor(W * DPR)
+      canvas.height = Math.floor(H * DPR)
+      canvas.style.width = W + 'px'
+      canvas.style.height = H + 'px'
+      ctx.setTransform(DPR, 0, 0, DPR, 0, 0)
+    }
+    resize()
+    window.addEventListener('resize', resize)
+    const handleMouseMove = e => { mouse.x = e.clientX; mouse.y = e.clientY }
+    document.addEventListener('mousemove', handleMouseMove)
+
+    const trailPalette = [
+      ['rgba(37,99,235,', 'rgba(6,182,212,'],
+      ['rgba(124,58,237,', 'rgba(37,99,235,'],
+      ['rgba(147,51,234,', 'rgba(14,165,233,'],
+      ['rgba(6,182,212,', 'rgba(124,58,237,']
+    ]
+
+    const trailGroups = [
+      { count: 10, originY: .20, slope: .22, lift: .18, spread: 124, width: 1.45, alpha: .44, speed: .00034 },
+      { count: 12, originY: .39, slope: .32, lift: .25, spread: 158, width: 1.75, alpha: .48, speed: .00028 },
+      { count: 8, originY: .65, slope: -.18, lift: -.08, spread: 104, width: 1.25, alpha: .36, speed: .00038 },
+      { count: 7, originY: .08, slope: .10, lift: .14, spread: 84, width: 1.05, alpha: .32, speed: .00044 },
+    ]
+
+    const trails = trailGroups.flatMap((group, groupIndex) =>
+      Array.from({ length: group.count }, (_, index) => ({
+        ...group,
+        groupIndex,
+        lane: index - (group.count - 1) / 2,
+        phase: (index * 1.73 + groupIndex * .91) % 6.28,
+        shift: (Math.sin(index * 2.21 + groupIndex) * .5 + .5) * group.spread - group.spread / 2,
+        width: group.width + (index % 5) * .08,
+        alpha: group.alpha * (.72 + (index % 7) * .055),
+        color: trailPalette[(index + groupIndex) % trailPalette.length],
+      }))
+    )
+
+    function trailPoint(trail, t, time) {
+      const arc = Math.sin(t * Math.PI)
+      const wave = Math.sin(t * 5.2 + trail.phase + time * trail.speed * 6)
+      const x = -W * .16 + W * 1.36 * t + Math.sin(t * Math.PI * 2 + trail.phase) * W * .028
+      const y = H * (trail.originY + trail.slope * t) - arc * H * trail.lift + trail.lane * 7 + trail.shift + wave * 9
+      const parallax = (t - .32)
+      return {
+        x: x + (mouse.x - W / 2) * .018 * parallax,
+        y: y + (mouse.y - H / 2) * .012 * parallax,
+      }
+    }
+
+    function strokeTrail(trail, time, glow) {
+      const start = trailPoint(trail, 0, time)
+      const end = trailPoint(trail, 1, time)
+      const gradient = ctx.createLinearGradient(start.x, start.y, end.x, end.y)
+      gradient.addColorStop(0, trail.color[0] + (trail.alpha * .38) + ')')
+      gradient.addColorStop(.42, trail.color[1] + trail.alpha + ')')
+      gradient.addColorStop(1, trail.color[0] + (trail.alpha * .58) + ')')
+
+      ctx.beginPath()
+      for (let i = 0; i <= 60; i++) {
+        const p = trailPoint(trail, i / 60, time)
+        if (i === 0) ctx.moveTo(p.x, p.y)
+        else ctx.lineTo(p.x, p.y)
+      }
+      ctx.strokeStyle = gradient
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.lineWidth = glow ? trail.width * 10 : trail.width
+      ctx.shadowBlur = glow ? 34 : 10
+      ctx.shadowColor = trail.color[1] + (glow ? .34 : .24) + ')'
+      ctx.stroke()
+      ctx.shadowBlur = 0
+    }
+
+    function drawHighlight(trail, time) {
+      const head = (time * trail.speed + trail.phase * .11) % 1
+      const start = Math.max(0, head - .035)
+      const end = Math.min(1, head + .035)
+      if (end <= 0 || start >= 1) return
+
+      const gradient = ctx.createLinearGradient(0, 0, W, H)
+      gradient.addColorStop(0, 'rgba(255,255,255,0)')
+      gradient.addColorStop(.38, 'rgba(255,255,255,0.78)')
+      gradient.addColorStop(.72, 'rgba(34,211,238,0.34)')
+      gradient.addColorStop(1, 'rgba(124,58,237,0)')
+
+      ctx.beginPath()
+      for (let i = 0; i <= 16; i++) {
+        const t = start + (end - start) * (i / 16)
+        const p = trailPoint(trail, t, time)
+        if (i === 0) ctx.moveTo(p.x, p.y)
+        else ctx.lineTo(p.x, p.y)
+      }
+      ctx.strokeStyle = gradient
+      ctx.lineWidth = trail.width * 5.2
+      ctx.lineCap = 'round'
+      ctx.shadowBlur = 18
+      ctx.shadowColor = 'rgba(34,211,238,0.42)'
+      ctx.stroke()
+      ctx.shadowBlur = 0
+    }
+
+    function drawColorWash(x, y, r, stops) {
+      const gradient = ctx.createRadialGradient(x, y, 0, x, y, r)
+      stops.forEach(stop => gradient.addColorStop(stop[0], stop[1]))
+      ctx.fillStyle = gradient
+      ctx.fillRect(0, 0, W, H)
+    }
+
+    function drawFineGrid(time) {
+      ctx.save()
+      ctx.globalAlpha = .13
+      ctx.strokeStyle = 'rgba(37,99,235,0.18)'
+      ctx.lineWidth = 1
+      const gap = 58
+      const drift = (time * .012) % gap
+      for (let x = -gap; x < W + gap; x += gap) {
+        ctx.beginPath()
+        ctx.moveTo(x + drift, 0)
+        ctx.lineTo(x + drift + W * .12, H)
+        ctx.stroke()
+      }
+      ctx.restore()
+    }
+
+    function draw() {
+      const time = performance.now()
+      window.setTimeout(() => {
+        animationFrame = requestAnimationFrame(draw)
+      }, 1000 / 30)
+      ctx.clearRect(0, 0, W, H)
+
+      const bg = ctx.createLinearGradient(0, 0, W, H)
+      bg.addColorStop(0, '#f6faff')
+      bg.addColorStop(.28, '#e8f1ff')
+      bg.addColorStop(.58, '#efe7ff')
+      bg.addColorStop(1, '#dffaff')
+      ctx.fillStyle = bg
+      ctx.fillRect(0, 0, W, H)
+
+      drawColorWash(W * .22, H * .26, W * .62, [
+        [0, 'rgba(37,99,235,0.22)'],
+        [.42, 'rgba(37,99,235,0.09)'],
+        [1, 'rgba(37,99,235,0)']
+      ])
+      drawColorWash(W * .78, H * .18, W * .58, [
+        [0, 'rgba(147,51,234,0.34)'],
+        [.48, 'rgba(147,51,234,0.12)'],
+        [1, 'rgba(147,51,234,0)']
+      ])
+      drawColorWash(W * .82, H * .78, W * .55, [
+        [0, 'rgba(6,182,212,0.30)'],
+        [.5, 'rgba(6,182,212,0.12)'],
+        [1, 'rgba(6,182,212,0)']
+      ])
+
+      drawFineGrid(time)
+
+      ctx.save()
+      ctx.globalCompositeOperation = 'source-over'
+      trails.forEach(trail => strokeTrail(trail, time, false))
+      trails.forEach((trail, index) => { if (index % 4 === 0) drawHighlight(trail, time) })
+      ctx.restore()
+
+      const veil = ctx.createLinearGradient(0, H * .24, W, H * .76)
+      veil.addColorStop(0, 'rgba(255,255,255,0.03)')
+      veil.addColorStop(.48, 'rgba(255,255,255,0.14)')
+      veil.addColorStop(1, 'rgba(255,255,255,0.02)')
+      ctx.fillStyle = veil
+      ctx.fillRect(0, 0, W, H)
+
+    }
+    draw()
+
+    return () => {
+      cancelAnimationFrame(animationFrame)
+      window.removeEventListener('resize', resize)
+      document.removeEventListener('mousemove', handleMouseMove)
+    }
+  }, [])
+
+  useEffect(() => {
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (reducedMotion) {
+      setTypedSubtitle(subtitle)
+      return undefined
+    }
+
+    let typingIndex = 0
+    let timeoutId
+
+    function typeSubtitle() {
+      setTypedSubtitle(subtitle.slice(0, typingIndex))
+      if (typingIndex < subtitle.length) {
+        typingIndex += 1
+        timeoutId = window.setTimeout(typeSubtitle, 52)
+      }
+    }
+
+    timeoutId = window.setTimeout(typeSubtitle, 650)
+    return () => window.clearTimeout(timeoutId)
+  }, [])
 
   const handlePasswordSubmit = async (event) => {
     event.preventDefault()
@@ -111,16 +329,9 @@ export default function LoginPage() {
     }
   }
 
-  const featurePills = ['AI-powered', 'Team sync', 'GitHub connected']
-
   return (
     <div className="relative min-h-screen overflow-hidden bg-[#edf7ff] text-[#0f172a] antialiased">
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(147,197,253,0.66),transparent_28%),radial-gradient(circle_at_80%_20%,rgba(196,181,253,0.66),transparent_26%),radial-gradient(circle_at_82%_82%,rgba(34,211,238,0.52),transparent_28%),linear-gradient(135deg,#f5f8ff_0%,#efeaff_46%,#e4fbff_100%)]" />
-      <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.4)_0%,rgba(255,255,255,0)_40%,rgba(255,255,255,0.3)_100%)]" />
-
-      <div className="absolute -left-20 top-24 h-56 w-56 rounded-full bg-[#93c5fd]/25 blur-3xl animate-float-slow" />
-      <div className="absolute right-[-4rem] top-36 h-72 w-72 rounded-full bg-[#c4b5fd]/25 blur-3xl animate-float-reverse" />
-      <div className="absolute bottom-0 left-1/3 h-64 w-64 rounded-full bg-[#67e8f9]/20 blur-3xl animate-float-slow" />
+      <canvas ref={canvasRef} id="bg-canvas" aria-hidden="true" />
 
       <header className="relative z-10 h-14 px-5 sm:h-16 sm:px-8 flex items-center glass-effect border-b border-white/70 shadow-[0_8px_28px_rgba(37,99,235,0.06)]">
         <div className="flex items-center gap-3">
@@ -135,55 +346,46 @@ export default function LoginPage() {
       </header>
 
       <main className="relative z-10 min-h-[calc(100vh-3.5rem)] sm:min-h-[calc(100vh-4rem)] flex items-center justify-center px-4 py-8 sm:px-6 lg:px-8">
-        <section className="w-full max-w-[620px] text-center animate-fade-in">
-          <div className="mx-auto relative overflow-hidden rounded-[28px] border border-white/70 bg-white/50 px-5 py-10 shadow-[0_28px_90px_rgba(37,99,235,0.13),0_4px_24px_rgba(124,58,237,0.08)] backdrop-blur-[18px] sm:px-10 sm:py-14">
-            <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,rgba(255,255,255,0.7)_0%,rgba(255,255,255,0)_42%)] pointer-events-none" />
-
-            <div className="relative mx-auto mb-6 h-20 w-20 overflow-hidden rounded-[28px] shadow-[0_18px_44px_rgba(37,99,235,0.25)] ring-1 ring-white/80 animate-float-slow sm:h-24 sm:w-24">
-              <img src="/nexus-logo.png" alt="Nexus" className="h-full w-full object-cover" />
-            </div>
-
-            <p className="inline-flex items-center gap-2 rounded-full border border-[#8bc5ff]/35 bg-white/55 px-4 py-1 text-[11px] font-bold uppercase tracking-[0.24em] text-[#5167cf] shadow-sm" style={{ fontFamily: 'DM Sans, sans-serif' }}>
-              <span className="h-2 w-2 rounded-full bg-[#06b6d4] shadow-[0_0_0_6px_rgba(6,182,212,0.14)]" />
-              Team coordination system
-            </p>
-
-            <h1 className="mt-5 bg-[linear-gradient(90deg,#2563eb_0%,#7c3aed_52%,#06b6d4_100%)] bg-clip-text text-[clamp(42px,7.2vw,66px)] font-black leading-[0.95] tracking-[-0.05em] text-transparent" style={{ fontFamily: 'Syne, sans-serif' }}>
+        <section className="w-full max-w-[560px] text-center">
+          <div className="mx-auto relative overflow-visible rounded-[24px] border border-white/70 bg-white/50 px-6 py-10 shadow-[0_28px_90px_rgba(37,99,235,0.13),0_4px_24px_rgba(124,58,237,0.08)] backdrop-blur-[18px] sm:px-14 sm:py-13 animate-card-in">
+            <h1 className="bg-[linear-gradient(90deg,#2563eb_0%,#7c3aed_48%,#06b6d4_100%)] bg-clip-text text-[clamp(38px,13vw,58px)] font-extrabold leading-none tracking-normal text-transparent animate-title-in sm:text-[clamp(44px,7vw,58px)]" style={{ fontFamily: 'Syne, sans-serif' }}>
               Nexus Connect
             </h1>
 
-            <p className="mx-auto mt-4 max-w-[32rem] text-[16px] leading-[1.7] text-[#24334d] sm:text-[18px]" style={{ fontFamily: 'DM Sans, sans-serif' }}>
-              Coordinate the project before it coordinates you.
+            <p className="mx-auto mb-7 mt-4 min-h-[76px] max-w-[360px] text-[16px] font-normal leading-[1.6] text-[#26364f] animate-fade-up sm:min-h-[55px] sm:text-[17px]" style={{ fontFamily: 'DM Sans, sans-serif' }} aria-label={subtitle}>
+              <span>{typedSubtitle}</span>
+              <span className="typing-caret" aria-hidden="true" />
             </p>
 
-            <div className="mt-8 flex flex-col items-center gap-5">
+            <div className="flex flex-col items-center gap-5">
               <button
                 onClick={() => setPanelVisible(true)}
-                className="group relative inline-flex h-14 w-full max-w-[240px] items-center justify-center overflow-hidden rounded-full bg-[linear-gradient(135deg,#5b21b6_0%,#2563eb_100%)] px-8 text-[15px] font-bold text-white shadow-[0_10px_30px_rgba(37,99,235,0.34)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_14px_38px_rgba(37,99,235,0.44)]"
+                className="group relative inline-flex h-[54px] w-[210px] items-center justify-center overflow-hidden rounded-full border-0 bg-[linear-gradient(135deg,#5b21b6_0%,#2563eb_100%)] px-8 text-[16px] font-bold text-white shadow-[0_6px_28px_rgba(37,99,235,0.34)] transition duration-200 hover:-translate-y-[3px] hover:scale-[1.03] hover:shadow-[0_12px_36px_rgba(37,99,235,0.42)] active:translate-y-0 active:scale-[0.98] animate-fade-up"
                 style={{ fontFamily: 'Syne, sans-serif' }}
               >
                 <span className="absolute inset-0 bg-[linear-gradient(135deg,rgba(255,255,255,0.26)_0%,transparent_55%)] opacity-80" />
                 <span className="relative">Get started</span>
               </button>
 
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                {featurePills.map((pill) => (
-                  <span
-                    key={pill}
-                    className="rounded-full border border-[#8fc8ff]/30 bg-white/55 px-3 py-1 text-[11px] font-semibold tracking-[0.02em] text-[#5262c7] shadow-sm"
-                    style={{ fontFamily: 'DM Sans, sans-serif' }}
-                  >
-                    {pill}
-                  </span>
-                ))}
-              </div>
             </div>
           </div>
         </section>
 
         {panelVisible && (
-          <div className="fixed left-1/2 bottom-8 transform -translate-x-1/2 w-full max-w-[440px] animate-slide-up z-40">
-            <div className="bg-surface-container-lowest/95 border border-outline-variant rounded-2xl shadow-xl p-6 sm:p-7">
+          <div
+            className="fixed inset-0 z-40 flex items-center justify-center bg-[#0f172a]/45 px-4 py-6 backdrop-blur-md animate-fade-in"
+            onClick={handleBackdropClick}
+          >
+            <div className="relative w-full max-w-[440px] rounded-2xl border border-white/70 bg-surface-container-lowest/95 p-6 shadow-[0_24px_80px_rgba(91,33,182,0.18),0_4px_16px_rgba(0,0,0,0.08)] animate-slide-up sm:p-7">
+              <button
+                type="button"
+                onClick={closePanel}
+                className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full bg-primary-fixed text-primary transition hover:bg-primary-fixed-dim focus:outline-none focus:ring-2 focus:ring-primary/30"
+                aria-label="Back to landing page"
+              >
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_back</span>
+              </button>
+
               <div className="mb-6">
                 <p className="text-xs font-black uppercase tracking-[0.22em] text-outline">Welcome back</p>
                 <h2 className="mt-2 text-2xl font-black tracking-tight text-on-surface">Sign in to Nexus Connect</h2>

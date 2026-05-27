@@ -4,11 +4,11 @@ export default function ProgressDashboard() {
   const { dashboardStats, upcomingDeadlines } = useApp()
   const {
     tasksCompleted,
+    totalTasks,
     activeBlockers,
     commitsThisWeek,
     overallProgress,
-    frontendProgress,
-    backendProgress
+    statusCounts = {}
   } = dashboardStats
 
   return (
@@ -26,7 +26,7 @@ export default function ProgressDashboard() {
             <div className="p-3 bg-[#f2f3ff] rounded-lg text-[#3525cd]">
               <span className="material-symbols-outlined fill">task_alt</span>
             </div>
-            <span className="text-xs font-bold text-[#515f74] bg-[#d5e3fc]/50 px-2 py-1 rounded-full">+12%</span>
+            <span className="text-xs font-bold text-[#515f74] bg-[#d5e3fc]/50 px-2 py-1 rounded-full">{totalTasks || 0} total</span>
           </div>
           <div>
             <p className="text-4xl font-bold text-[#131b2e]">{tasksCompleted}</p>
@@ -65,7 +65,7 @@ export default function ProgressDashboard() {
         {/* Progress */}
         <div className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm p-6 md:col-span-2 flex flex-col">
           <div className="flex justify-between items-center mb-6">
-            <h3 className="text-xl font-semibold text-[#131b2e]">Alpha Release Progression</h3>
+            <h3 className="text-xl font-semibold text-[#131b2e]">Project Progression</h3>
             <button className="text-[#3525cd] hover:bg-[#f2f3ff] p-2 rounded-full transition-colors">
               <span className="material-symbols-outlined">more_vert</span>
             </button>
@@ -80,12 +80,20 @@ export default function ProgressDashboard() {
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
-                <p className="text-xs font-bold text-[#464555] mb-1 uppercase">Frontend</p>
-                <p className="text-xl font-semibold text-[#131b2e]">{frontendProgress}%</p>
+                <p className="text-xs font-bold text-[#464555] mb-1 uppercase">To Do</p>
+                <p className="text-xl font-semibold text-[#131b2e]">{statusCounts.todo || 0}</p>
               </div>
               <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
-                <p className="text-xs font-bold text-[#464555] mb-1 uppercase">Backend API</p>
-                <p className="text-xl font-semibold text-[#131b2e]">{backendProgress}%</p>
+                <p className="text-xs font-bold text-[#464555] mb-1 uppercase">In Progress</p>
+                <p className="text-xl font-semibold text-[#131b2e]">{statusCounts.in_progress || 0}</p>
+              </div>
+              <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
+                <p className="text-xs font-bold text-[#464555] mb-1 uppercase">Done</p>
+                <p className="text-xl font-semibold text-[#131b2e]">{statusCounts.done || 0}</p>
+              </div>
+              <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
+                <p className="text-xs font-bold text-[#464555] mb-1 uppercase">Total Tasks</p>
+                <p className="text-xl font-semibold text-[#131b2e]">{totalTasks || 0}</p>
               </div>
             </div>
           </div>
@@ -97,7 +105,7 @@ export default function ProgressDashboard() {
             <h3 className="text-xl font-semibold text-[#131b2e]">Upcoming Deadlines</h3>
           </div>
           <ul className="flex-1 divide-y divide-[#c7c4d8]/50">
-            {upcomingDeadlines.map((d, i) => (
+            {upcomingDeadlines.length > 0 ? upcomingDeadlines.map((d, i) => (
               <li key={i} className="p-4 hover:bg-[#f2f3ff] transition-colors flex gap-4 items-start cursor-pointer">
                 <div className={`flex flex-col items-center justify-center min-w-[3rem] rounded-lg p-2 ${d.urgent ? 'bg-[#ffdad6] text-[#93000a]' : 'bg-[#e2e7ff] text-[#131b2e]'}`}>
                   <span className="text-xs font-bold uppercase">{d.month}</span>
@@ -108,7 +116,9 @@ export default function ProgressDashboard() {
                   <p className="text-xs text-[#464555] mt-1">{d.team}</p>
                 </div>
               </li>
-            ))}
+            )) : (
+              <li className="p-6 text-sm font-medium text-[#464555]">No upcoming deadlines found.</li>
+            )}
           </ul>
         </div>
       </div>

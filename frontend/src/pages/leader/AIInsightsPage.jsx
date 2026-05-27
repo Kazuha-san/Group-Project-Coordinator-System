@@ -8,7 +8,7 @@ export default function AIInsightsPage() {
   const { dashboardStats, conflictList, githubSnapshot } = useApp()
   const { showToast } = useToast()
 
-  const { overallProgress, frontendProgress, backendProgress, activeBlockers } = dashboardStats
+  const { overallProgress, activeBlockers, tasksCompleted, totalTasks, commitsThisWeek } = dashboardStats
   const unresolvedConflicts = conflictList.filter(c => c.status !== 'resolved')
 
   // ─── Bottleneck State ───────────────────────────────
@@ -83,7 +83,7 @@ export default function AIInsightsPage() {
               <div>
                 <h3 className="text-lg font-semibold text-[#93000a] mb-1">Critical Bottleneck Detected</h3>
                 <p className="text-sm text-[#93000a]/80">
-                  Backend API development is blocking frontend integration. We detected {unresolvedConflicts.length || 'some'} unresolved conflicts, notably: "{unresolvedConflicts[0]?.title || 'Task dependency overlap'}".
+                  We detected {unresolvedConflicts.length || 'some'} unresolved conflict{unresolvedConflicts.length === 1 ? '' : 's'} that may be blocking project progress{unresolvedConflicts[0]?.title ? `, notably: "${unresolvedConflicts[0].title}".` : '.'}
                 </p>
                 <div className="flex gap-3 mt-4">
                   <button onClick={fetchBottlenecks} disabled={loadingBottlenecks} className="bg-[#93000a] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#7a0008] transition-colors disabled:opacity-50">
@@ -108,12 +108,13 @@ export default function AIInsightsPage() {
             </div>
           )}
 
-          {/* Bottleneck Cards — from real API or static fallback */}
+          {/* Bottleneck Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {(bottlenecks || [
-              { title: 'Authentication Module Delay', severity: 'High', member: 'Marcus J.', initials: 'MJ', impact: '3 tasks blocked', days: '5 days overdue', suggestion: 'Consider splitting the auth module into smaller tasks or assigning a pair programmer.' },
-              { title: 'Design Review Pending', severity: 'Medium', member: 'Elena R.', initials: 'ER', impact: '1 task blocked', days: '2 days pending', suggestion: 'Schedule a quick 15-min review session to unblock the frontend team.' },
-            ]).map((b, i) => (
+            {bottlenecks === null ? (
+              <div className="md:col-span-2 rounded-xl border border-dashed border-[#c7c4d8] bg-white p-6 text-sm text-[#515f74]">
+                Run analysis to generate bottlenecks from current tasks, conflicts, and repository activity.
+              </div>
+            ) : bottlenecks.length > 0 ? bottlenecks.map((b, i) => (
               <div key={i} className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm p-6 hover:shadow-md transition-shadow">
                 <div className="flex justify-between items-start mb-4">
                   <h4 className="text-lg font-semibold text-[#131b2e]">{b.title}</h4>
@@ -134,7 +135,11 @@ export default function AIInsightsPage() {
                   <p className="text-sm text-[#464555]">{b.suggestion || b.recommendation || 'Review the bottleneck and adjust task assignments.'}</p>
                 </div>
               </div>
-            ))}
+            )) : (
+              <div className="md:col-span-2 rounded-xl border border-[#c7c4d8] bg-white p-6 text-sm text-[#515f74]">
+                No bottlenecks were returned for the current project.
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -184,22 +189,20 @@ export default function AIInsightsPage() {
                 <>
                   <div>
                     <h4 className="text-sm font-bold text-[#131b2e] mb-2">📊 Overall Status</h4>
-                    <p className="text-sm text-[#464555]">The project is {overallProgress}% complete with 2 days until the next major milestone. Frontend development is ahead of schedule ({frontendProgress}%), while backend API development is at ({backendProgress}%).</p>
+                    <p className="text-sm text-[#464555]">The project is {overallProgress}% complete with {tasksCompleted || 0} of {totalTasks || 0} tasks marked done.</p>
                   </div>
                   <div>
                     <h4 className="text-sm font-bold text-[#131b2e] mb-2">⚠️ Key Risks</h4>
                     <ul className="text-sm text-[#464555] list-disc list-inside space-y-1">
-                      <li>Authentication module has been in progress with no PR submitted yet</li>
-                      <li>API documentation requires revision — may cause integration delays</li>
-                      <li>We detected {activeBlockers} active blockers that require attention</li>
+                      <li>{activeBlockers || 0} active blocker{activeBlockers === 1 ? '' : 's'} require attention</li>
+                      <li>{(githubSnapshot?.issues || []).filter(issue => issue.state === 'open').length} open GitHub issue{(githubSnapshot?.issues || []).filter(issue => issue.state === 'open').length === 1 ? '' : 's'} are visible in the repository snapshot</li>
                     </ul>
                   </div>
                   <div>
                     <h4 className="text-sm font-bold text-[#131b2e] mb-2">✅ Wins This Week</h4>
                     <ul className="text-sm text-[#464555] list-disc list-inside space-y-1">
-                      <li>{dashboardStats.commitsThisWeek || 0} commits logged this period</li>
-                      <li>Syllabus structure and ethics review both completed ahead of schedule</li>
-                      <li>Resolved conflicts are safely logged in context history</li>
+                      <li>{commitsThisWeek || 0} commit{commitsThisWeek === 1 ? '' : 's'} logged this week</li>
+                      <li>{conflictList.filter(c => c.status === 'resolved').length} resolved conflict{conflictList.filter(c => c.status === 'resolved').length === 1 ? '' : 's'} in project history</li>
                     </ul>
                   </div>
                 </>

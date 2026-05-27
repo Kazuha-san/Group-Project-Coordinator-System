@@ -27,7 +27,7 @@ export default function TeamDashboard() {
   }, [projectId, selectProject])
   
   const project = getProjectById(projectId)
-  const projectName = project ? project.name : 'Nebula AI Agent'
+  const projectName = project ? project.name : 'Project'
 
   const navItems = teamNavItems.map(item => ({ ...item, path: `${basePath}/${item.path}` }))
 

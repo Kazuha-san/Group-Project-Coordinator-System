@@ -8,9 +8,6 @@ export default function TaskManagement() {
   const dragItem = useRef(null)
   const dragOverColumn = useRef(null)
 
-  /* TODO: BACKEND INTEGRATION - GET /api/projects/:projectId/tasks */
-  /* TODO: BACKEND INTEGRATION - PATCH /api/tasks/:taskId/status on drag-drop */
-
   const handleDragStart = (e, taskId, sourceColumnId) => {
     dragItem.current = { taskId, sourceColumnId }
     e.dataTransfer.effectAllowed = 'move'

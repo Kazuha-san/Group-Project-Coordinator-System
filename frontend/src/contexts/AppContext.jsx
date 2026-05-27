@@ -87,13 +87,7 @@ function AppProvider({ children }) {
   const [conflictList, setConflictList] = useState([])
   const [notificationList, setNotificationList] = useState([])
   const [githubSnapshot, setGithubSnapshot] = useState(null)
-
-  // ─── Timeline / Metrics Fallbacks (During Dev) ───────────
-  const [timelineMembers] = useState([])
-  const [activityTimeline] = useState([])
-  const [upcomingDeadlines] = useState([])
-  const [assignedTasksList] = useState([])
-  const [teamPerformance] = useState([])
+  const [projectDashboard, setProjectDashboard] = useState(null)
 
   // ─── Profile & GitHub Actions ────────────────────────────
   const linkGithub = useCallback(() => setIsGithubLinked(true), [])
@@ -587,6 +581,23 @@ function AppProvider({ children }) {
     }
   }, [activeProjectId])
 
+  const fetchProjectDashboard = useCallback(async (projectId) => {
+    if (!projectId || isDevBypassSession()) {
+      setProjectDashboard(null)
+      return null
+    }
+
+    try {
+      const data = await projectApi.getDashboard(projectId)
+      setProjectDashboard(data)
+      return data
+    } catch (err) {
+      console.error('Failed to fetch project dashboard:', err)
+      setProjectDashboard(null)
+      return null
+    }
+  }, [])
+
   // ─── Notifications Logic ────────────────────────────────
   const addNotification = useCallback((notification) => {
     const newNotif = {
@@ -610,8 +621,9 @@ function AppProvider({ children }) {
       fetchMembers(projectId)
       fetchConflicts(projectId)
       fetchGithubSnapshot(projectId)
+      fetchProjectDashboard(projectId)
     }
-  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchGithubSnapshot])
+  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchGithubSnapshot, fetchProjectDashboard])
 
   // ─── Auth Session Logic ─────────────────────────────────
   const syncUserProfile = async (sessionInstance) => {
@@ -722,6 +734,14 @@ function AppProvider({ children }) {
     }
   }, [activeProjectId, fetchTasksForProject])
 
+  useEffect(() => {
+    if (activeProjectId) {
+      fetchProjectDashboard(activeProjectId)
+    } else {
+      setProjectDashboard(null)
+    }
+  }, [activeProjectId, kanbanColumns, conflictList, githubSnapshot, fetchProjectDashboard])
+
   // ─── Computed Values ────────────────────────────────────
   const computedYourProjects = useMemo(() => {
     const getDerivedProjectStats = (project) => {
@@ -750,16 +770,140 @@ function AppProvider({ children }) {
     const totalTasks = kanbanColumns.reduce((sum, col) => sum + col.tasks.length, 0)
     const overallProgress = totalTasks > 0 ? Math.round((tasksCompleted / totalTasks) * 100) : 0
     const activeBlockers = conflictList.filter(c => c.status !== 'resolved').length
+    const fallbackStatusCounts = {
+      todo: kanbanColumns.find(c => c.id === 'todo')?.tasks?.length || 0,
+      in_progress: kanbanColumns.find(c => c.id === 'in_progress')?.tasks?.length || 0,
+      done: tasksCompleted,
+    }
+    if (projectDashboard) {
+      return {
+        tasksCompleted: projectDashboard.tasksCompleted ?? 0,
+        totalTasks: projectDashboard.totalTasks ?? 0,
+        activeBlockers: projectDashboard.activeBlockers ?? 0,
+        commitsThisWeek: projectDashboard.commitsThisWeek ?? 0,
+        overallProgress: projectDashboard.overallProgress ?? 0,
+        statusCounts: projectDashboard.statusCounts || fallbackStatusCounts,
+      }
+    }
     return {
       tasksCompleted,
       totalTasks,
       activeBlockers,
       commitsThisWeek: githubSnapshot?.commits?.length || 0,
       overallProgress,
-      frontendProgress: overallProgress > 0 ? Math.min(100, overallProgress + 15) : 0,
-      backendProgress: overallProgress > 0 ? Math.max(0, overallProgress - 15) : 0,
+      statusCounts: fallbackStatusCounts,
     }
-  }, [kanbanColumns, conflictList, githubSnapshot])
+  }, [kanbanColumns, conflictList, githubSnapshot, projectDashboard])
+
+  const dashboardDeadlines = useMemo(() => {
+    return projectDashboard?.upcomingDeadlines || []
+  }, [projectDashboard])
+
+  const assignedTasksList = useMemo(() => {
+    if (!user?.id) return []
+
+    return kanbanColumns
+      .flatMap(col => col.tasks.map(task => ({ ...task, columnId: col.id, columnLabel: col.label })))
+      .filter(task => task.assigned_to === user.id)
+      .map(task => ({
+        ...task,
+        desc: task.description || task.desc || '',
+        priority: task.due_date && new Date(task.due_date) < new Date() && task.status !== 'done' ? 'Overdue' : 'Task',
+        priorityColor: task.due_date && new Date(task.due_date) < new Date() && task.status !== 'done'
+          ? 'bg-[#ffdad6] text-[#93000a]'
+          : 'bg-[#dae2fd] text-[#464555]',
+        status: task.done ? 'Done' : task.columnLabel,
+        statusDot: task.done ? 'bg-[#3525cd]' : 'bg-[#a44100]',
+      }))
+  }, [kanbanColumns, user?.id])
+
+  const memberGithubTotals = useMemo(() => {
+    const commits = githubSnapshot?.commits || []
+    const totals = {}
+
+    members.forEach(member => {
+      const githubUsername = (member.github_username || '').toLowerCase()
+      const memberName = (member.name || '').toLowerCase()
+      totals[member.id] = commits.filter(commit => {
+        const authorLogin = (commit.author?.login || '').toLowerCase()
+        const authorName = (commit.author?.name || '').toLowerCase()
+        return (githubUsername && authorLogin === githubUsername) ||
+          (memberName && authorName.includes(memberName))
+      }).length
+    })
+
+    return totals
+  }, [githubSnapshot, members])
+
+  const teamPerformance = useMemo(() => {
+    return members.map(member => {
+      const memberTasks = kanbanColumns.flatMap(col => col.tasks).filter(task => task.assigned_to === member.id)
+      const doneTasks = memberTasks.filter(task => task.status === 'done' || task.done).length
+      const taskScore = memberTasks.length > 0 ? Math.round((doneTasks / memberTasks.length) * 100) : 0
+      const commitScore = Math.min(100, (memberGithubTotals[member.id] || 0) * 10)
+      const score = memberTasks.length > 0 || commitScore > 0
+        ? Math.round((taskScore * 0.75) + (commitScore * 0.25))
+        : 0
+
+      return {
+        id: member.id,
+        name: member.name || member.email || 'Unnamed member',
+        score,
+        isMe: member.id === user?.id,
+      }
+    })
+  }, [kanbanColumns, memberGithubTotals, members, user?.id])
+
+  const timelineMembers = useMemo(() => {
+    return members.map(member => {
+      const performance = teamPerformance.find(item => item.id === member.id)
+      const score = performance?.score || 0
+      const memberConflicts = conflictList.filter(conflict =>
+        conflict.status !== 'resolved' &&
+        (conflict.raised_by === member.id || conflict.against === member.id)
+      )
+
+      return {
+        id: member.id,
+        name: member.name || member.email || 'Unnamed member',
+        role: member.role || 'member',
+        initials: getInitials(member.name || member.email),
+        stroke: memberConflicts.length ? '#ba1a1a' : '#3525cd',
+        offset: 283 * (1 - score / 100),
+        blocked: memberConflicts.length > 0,
+        status: memberConflicts.length ? 'Blocked' : `${score}% complete`,
+        statusColor: memberConflicts.length ? 'bg-[#ffdad6] text-[#93000a]' : 'bg-[#e6f8ee] text-[#0f7a4b]',
+      }
+    })
+  }, [conflictList, members, teamPerformance])
+
+  const activityTimeline = useMemo(() => {
+    const taskItems = kanbanColumns
+      .flatMap(col => col.tasks)
+      .slice(-6)
+      .map(task => ({
+        icon: task.status === 'done' ? 'task_alt' : 'assignment',
+        iconBg: task.status === 'done' ? 'bg-[#e6f8ee] text-[#0f7a4b]' : 'bg-[#eaedff] text-[#3525cd]',
+        title: task.title || 'Task update',
+        desc: `${task.status === 'done' ? 'Completed' : 'Current status'}: ${task.status || 'todo'}`,
+        time: task.due_date ? new Date(task.due_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'No due date',
+        urgent: task.due_date && new Date(task.due_date) < new Date() && task.status !== 'done',
+      }))
+
+    const conflictItems = conflictList
+      .filter(conflict => conflict.status !== 'resolved')
+      .slice(0, 4)
+      .map(conflict => ({
+        icon: 'warning',
+        iconBg: 'bg-[#ffdad6] text-[#93000a]',
+        title: conflict.title || 'Open conflict',
+        desc: conflict.description || conflict.desc || 'Conflict requires leader review.',
+        time: conflict.created_at ? new Date(conflict.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Open',
+        urgent: true,
+      }))
+
+    return [...conflictItems, ...taskItems].slice(0, 8)
+  }, [conflictList, kanbanColumns])
 
   const unreadNotificationCount = useMemo(() => {
     return notificationList.filter(n => !n.read).length
@@ -908,11 +1052,12 @@ function AppProvider({ children }) {
     githubSnapshot,
     refreshGithub,
     // Timeline
-    timelineMembers, activityTimeline, upcomingDeadlines,
+    timelineMembers, activityTimeline, upcomingDeadlines: dashboardDeadlines,
     // Team Overview
     assignedTasksList, teamPerformance,
     // Computed
     dashboardStats,
+    fetchProjectDashboard,
   }
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>
