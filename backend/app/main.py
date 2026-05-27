@@ -56,6 +56,7 @@ app = FastAPI(title=os.environ.get("APP_NAME", "Project API"), version=os.enviro
 # Note: GitHub Actions agent trigger endpoints do NOT require CORS headers
 # because they are server-to-server calls via curl, not browser calls.
 frontend_origins = os.environ.get("FRONTEND_URL", "http://localhost:5173")
+frontend_origin_regex = os.environ.get("FRONTEND_ORIGIN_REGEX")
 if frontend_origins.strip() == "*":
     allow_origins = ["*"]
 else:
@@ -79,6 +80,7 @@ for origin in dev_origins:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allow_origins,
+    allow_origin_regex=frontend_origin_regex,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
