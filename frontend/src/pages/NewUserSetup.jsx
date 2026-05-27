@@ -15,6 +15,7 @@ export default function NewUserSetup() {
   const [username, setUsername] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [error, setError] = useState('')
+  const [infoMessage, setInfoMessage] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
   // Determine if this page was opened as an account completion step
@@ -38,6 +39,7 @@ export default function NewUserSetup() {
   const handleSubmit = async (event) => {
     event.preventDefault()
     setError('')
+    setInfoMessage('')
 
     if (password !== confirmPassword) {
       setError('Passwords do not match')
@@ -79,15 +81,34 @@ export default function NewUserSetup() {
       } else {
         // Regular email/password signup flow
         await signup(email.trim(), password)
-        // Immediately sign the user in and set the chosen display name
+        // Immediately sign the user in and set the chosen display name.
+        // If email confirmation is required, login can fail until the inbox link is used.
+        let signedIn = false
         try {
           await login(email.trim(), password)
           await updateProfile({ name: username.trim() })
+          signedIn = true
         } catch (innerErr) {
+          const msg = String(innerErr?.message || '').toLowerCase()
+          const needsEmailConfirmation =
+            msg.includes('email not confirmed') ||
+            msg.includes('email_not_confirmed') ||
+            msg.includes('confirm your email')
+
+          if (needsEmailConfirmation) {
+            setInfoMessage('Account created. Please check your email and confirm your account, then sign in.')
+            showToast('Account created. Please confirm your email, then sign in.', 'success')
+            return
+          }
+
           console.warn('Post-signup signin/profile update failed:', innerErr)
+          throw innerErr
         }
-        showToast('Account created. Check your email if confirmation is enabled.', 'success')
-        navigate('/projects')
+
+        if (signedIn) {
+          showToast('Account created successfully.', 'success')
+          navigate('/projects', { replace: true })
+        }
       }
     } catch (err) {
       const message = err.message || 'Signup failed'
@@ -170,6 +191,7 @@ export default function NewUserSetup() {
                 onChange={event => {
                   setPassword(event.target.value)
                   setError('')
+                  setInfoMessage('')
                 }}
                 placeholder="At least 8 characters"
                 required
@@ -186,11 +208,18 @@ export default function NewUserSetup() {
                 onChange={event => {
                   setConfirmPassword(event.target.value)
                   setError('')
+                  setInfoMessage('')
                 }}
                 placeholder="Re-enter password"
                 required
               />
             </label>
+
+            {infoMessage && (
+              <div className="rounded-lg border border-[#bbf7d0] bg-[#f0fdf4] px-3 py-2 text-sm font-semibold text-[#166534]">
+                {infoMessage}
+              </div>
+            )}
 
             {error && (
               <div className="rounded-lg border border-error-container bg-error-container px-3 py-2 text-sm font-bold text-on-error-container">

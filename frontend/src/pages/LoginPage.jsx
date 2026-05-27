@@ -85,7 +85,25 @@ export default function LoginPage() {
     try {
       await oauthLogin(provider)
     } catch (err) {
-      showToast(err.message || `Could not start ${provider} sign-in.`, 'error')
+      const rawMessage = String(err?.message || '')
+      const normalized = rawMessage.toLowerCase()
+
+      if (normalized.includes('redirect') && normalized.includes('allow')) {
+        showToast('Google sign-in redirect URL is not allowed in Supabase Auth settings.', 'error')
+        return
+      }
+
+      if (normalized.includes('provider') && (normalized.includes('disable') || normalized.includes('enabled'))) {
+        showToast('Google provider is not enabled in Supabase Auth providers.', 'error')
+        return
+      }
+
+      if (normalized.includes('supabase env vars are not configured')) {
+        showToast('Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY in frontend environment variables.', 'error')
+        return
+      }
+
+      showToast(rawMessage || `Could not start ${provider} sign-in.`, 'error')
     }
   }
 
