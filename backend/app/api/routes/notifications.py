@@ -74,15 +74,6 @@ def _days_remaining(deadline_str: str) -> int:
         return -1
 
 
-def _frontend_base_url() -> str:
-    configured = (os.environ.get("FRONTEND_URL") or "").strip().rstrip("/")
-    if configured:
-        return configured
-    if os.environ.get("ENV", "development").lower() != "production":
-        return "http://localhost:5173"
-    return ""
-
-
 # ── Routes ────────────────────────────────────────────────────────────────────
 
 @router.post("/deadline-warning")
@@ -116,11 +107,9 @@ async def send_deadline_warning(body: DeadlineWarningRequest, current_user: dict
     # 5. Build email
     project_name = project.get("name", "Your Project")
     subject = f"[{project_name}] ⚠️ Deadline Warning — {days_left} day(s) left"
-    frontend_base_url = _frontend_base_url()
     dashboard_url = (
-        f"{frontend_base_url}/?project_id={body.project_id}"
-        if frontend_base_url
-        else "(frontend URL is not configured)"
+        f"{os.environ.get('FRONTEND_URL', 'http://localhost:5173').rstrip('/')}"
+        f"/?project_id={body.project_id}"
     )
 
     # 6. Send to all members
@@ -175,11 +164,9 @@ async def send_milestone_warning(body: MilestoneWarningRequest, current_user: di
     # 5. Send to all members
     project_name = project.get("name", "Your Project")
     subject = f"[{project_name}] ⚠️ Milestone Due Soon — {body.milestone_title}"
-    frontend_base_url = _frontend_base_url()
     dashboard_url = (
-        f"{frontend_base_url}/?project_id={body.project_id}"
-        if frontend_base_url
-        else "(frontend URL is not configured)"
+        f"{os.environ.get('FRONTEND_URL', 'http://localhost:5173').rstrip('/')}"
+        f"/?project_id={body.project_id}"
     )
 
     sent_to = []

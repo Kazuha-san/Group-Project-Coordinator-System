@@ -57,9 +57,6 @@ export default function LoginPage() {
     event?.preventDefault()
     const trimmed = email.trim()
     if (!trimmed) return showToast('Enter an email address', 'error')
-    if (!apiBase) {
-      return showToast('App configuration is missing (VITE_API_URL). Please contact support.', 'error')
-    }
     setSubmitting(true)
     try {
       const res = await fetch(`${apiBase}/api/users/check-email`, {

@@ -70,15 +70,6 @@ def _build_conflict_labels(conflict: dict, sequence_number: int | None = None) -
     }
 
 
-def _frontend_base_url() -> str:
-    configured = (os.environ.get("FRONTEND_URL") or "").strip().rstrip("/")
-    if configured:
-        return configured
-    if os.environ.get("ENV", "development").lower() != "production":
-        return "http://localhost:5173"
-    return ""
-
-
 def _get_conflict_sequence_number(project_id: str, conflict_id: Optional[str] = None) -> int:
     result = (
         db.table("conflicts")
@@ -504,11 +495,9 @@ async def raise_conflict(body: RaiseConflictRequest, current_user: dict = Depend
 
     leader = users.get(project.get("leader_id")) or {}
     if leader.get("email"):
-        frontend_base_url = _frontend_base_url()
         conflict_link = (
-            f"{frontend_base_url}/?project_id={body.project_id}&user_id={project.get('leader_id')}&conflict_id={conflict_id}"
-            if frontend_base_url
-            else "(frontend URL is not configured)"
+            f"{os.environ.get('FRONTEND_URL', 'http://localhost:5173').rstrip('/')}"
+            f"/?project_id={body.project_id}&user_id={project.get('leader_id')}&conflict_id={conflict_id}"
         )
         subject = f"[{project.get('name', 'Project')}] New Conflict Raised — {body.type} ({body.severity})"
         body_text = (

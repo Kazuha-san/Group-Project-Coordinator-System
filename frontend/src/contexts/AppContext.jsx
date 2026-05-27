@@ -846,11 +846,20 @@ function AppProvider({ children }) {
   }, [])
 
   const oauthLogin = useCallback(async (provider) => {
-    const { error } = await supabase.auth.signInWithOAuth({
+    const { data, error } = await supabase.auth.signInWithOAuth({
       provider,
-      options: { redirectTo: window.location.origin },
+      options: {
+        redirectTo: window.location.origin,
+        skipBrowserRedirect: true,
+      },
     })
     if (error) throw error
+
+    if (!data?.url) {
+      throw new Error('OAuth initialization failed: no redirect URL returned.')
+    }
+
+    window.location.assign(data.url)
   }, [])
 
   const logout = useCallback(async () => {

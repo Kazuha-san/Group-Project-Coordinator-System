@@ -6,13 +6,10 @@ import { supabase } from '../lib/supabase'
 export const API_BASE_URL = (() => {
   const configured = (import.meta.env.VITE_API_URL || '').trim()
   if (configured) return configured.replace(/\/+$/, '')
-  return import.meta.env.DEV ? 'http://localhost:8000' : ''
+  return ''
 })()
 
 function getApiBaseUrl() {
-  if (!API_BASE_URL) {
-    throw new Error('VITE_API_URL is not configured. Set it in your frontend environment variables.')
-  }
   return API_BASE_URL
 }
 

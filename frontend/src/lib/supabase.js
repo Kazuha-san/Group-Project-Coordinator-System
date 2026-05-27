@@ -4,8 +4,18 @@ import { createClient } from '@supabase/supabase-js'
 const url = import.meta.env.VITE_SUPABASE_URL
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY
 
+function normalizeSupabaseUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim().replace(/\/+$/, '')
+  // Common misconfigurations in env vars include pasting /rest/v1 or /auth/v1.
+  return trimmed.replace(/\/(rest|auth)\/v1$/i, '')
+}
+
+const normalizedUrl = normalizeSupabaseUrl(url)
+
 if (!url || !key) {
   console.warn('Missing Supabase env vars. Auth will not work.')
+} else if (normalizedUrl !== String(url).trim().replace(/\/+$/, '')) {
+  console.warn('VITE_SUPABASE_URL appears to include an API path; using normalized project URL instead.')
 }
 
 function createMissingSupabaseClient() {
@@ -74,4 +84,4 @@ function createMissingSupabaseClient() {
   }
 }
 
-export const supabase = url && key ? createClient(url, key) : createMissingSupabaseClient()
+export const supabase = normalizedUrl && key ? createClient(normalizedUrl, key) : createMissingSupabaseClient()
