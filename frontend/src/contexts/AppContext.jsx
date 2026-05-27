@@ -850,6 +850,7 @@ function AppProvider({ children }) {
       provider,
       options: {
         redirectTo: window.location.origin,
+        queryParams: provider === 'google' ? { prompt: 'select_account' } : undefined,
         skipBrowserRedirect: true,
       },
     })
@@ -863,7 +864,7 @@ function AppProvider({ children }) {
   }, [])
 
   const logout = useCallback(async () => {
-    await supabase.auth.signOut()
+    await supabase.auth.signOut({ scope: 'global' })
     setUser(null)
     setSession(null)
     setIsLoggedIn(false)

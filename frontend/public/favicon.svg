@@ -1,26 +1,26 @@
 <svg width="180" height="180" viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <style>
-    @media (prefers-color-scheme: light) {
-      .background { fill: black; }
-      .foreground { fill: white; }
-    }
-    @media (prefers-color-scheme: dark) {
-      .background { fill: white; }
-      .foreground { fill: black; }
-    }
-  </style>
-  <g clip-path="url(#clip0_7960_43945)">
-    <rect class="background" width="180" height="180" rx="37" />
-    <g style="transform: scale(95%); transform-origin: center">
-      <path class="foreground"
-        d="M101.141 53H136.632C151.023 53 162.689 64.6662 162.689 79.0573V112.904H148.112V79.0573C148.112 78.7105 148.098 78.3662 148.072 78.0251L112.581 112.898C112.701 112.902 112.821 112.904 112.941 112.904H148.112V126.672H112.941C98.5504 126.672 86.5638 114.891 86.5638 100.5V66.7434H101.141V100.5C101.141 101.15 101.191 101.792 101.289 102.422L137.56 66.7816C137.255 66.7563 136.945 66.7434 136.632 66.7434H101.141V53Z" />
-      <path class="foreground"
-        d="M65.2926 124.136L14 66.7372H34.6355L64.7495 100.436V66.7372H80.1365V118.47C80.1365 126.278 70.4953 129.958 65.2926 124.136Z" />
-    </g>
-  </g>
   <defs>
-    <clipPath id="clip0_7960_43945">
-      <rect width="180" height="180" fill="white" />
-    </clipPath>
+    <linearGradient id="bg" x1="18" y1="18" x2="162" y2="162" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8fd0ff" />
+      <stop offset="0.45" stop-color="#2563eb" />
+      <stop offset="1" stop-color="#6d28d9" />
+    </linearGradient>
+    <linearGradient id="highlight" x1="42" y1="36" x2="132" y2="140" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffffff" stop-opacity="0.58" />
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.08" />
+    </linearGradient>
+    <linearGradient id="mark" x1="52" y1="54" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f8fbff" />
+      <stop offset="1" stop-color="#dbeafe" />
+    </linearGradient>
   </defs>
+  <rect x="2" y="2" width="176" height="176" rx="38" fill="url(#bg)" />
+  <rect x="6" y="6" width="168" height="168" rx="34" fill="url(#highlight)" opacity="0.55" />
+  <path d="M106 51H132.5C145.031 51 155 61.1858 155 73.75V108.75H141.25V74.75C141.25 73.5594 141.17 72.3872 141.012 71.2402L116.33 95.6C112.573 99.3097 110.5 104.348 110.5 109.575V128H95.5V109.575C95.5 101.935 98.534 94.6036 103.94 89.1808L129.03 64H106V51Z" fill="url(#mark)" opacity="0.98"/>
+  <path d="M60 53H76V104.5L43.5 68.5H62.5L79.75 87.25L94 72V93L76 112.5L60 95.5V53Z" fill="url(#mark)" opacity="0.98"/>
+  <circle cx="81" cy="92" r="13" fill="#2f80ed"/>
+  <circle cx="81" cy="92" r="6.5" fill="#e0f2fe"/>
+  <circle cx="117" cy="116" r="13" fill="#2f80ed"/>
+  <circle cx="117" cy="116" r="6.5" fill="#e0f2fe"/>
+  <path d="M154 117C154 135.778 138.778 151 120 151H60C41.2223 151 26 135.778 26 117V63C26 44.2223 41.2223 29 60 29H120C138.778 29 154 44.2223 154 63V117Z" stroke="rgba(255,255,255,0.32)" stroke-width="2"/>
 </svg>

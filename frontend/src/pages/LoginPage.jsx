@@ -31,8 +31,8 @@ export default function LoginPage() {
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  const apiBase = API_BASE_URL
   const [panelVisible, setPanelVisible] = useState(false)
+  const apiBase = API_BASE_URL
 
   useEffect(() => {
     if (isLoggedIn) {
@@ -68,7 +68,6 @@ export default function LoginPage() {
       if (res.ok && data.exists) {
         setShowPassword(true)
       } else {
-        // Not found — send user to signup flow with email prefilled
         navigate('/signup', { state: { email: trimmed } })
       }
     } catch (err) {
@@ -104,53 +103,84 @@ export default function LoginPage() {
     }
   }
 
-  
+  const closePanel = () => setPanelVisible(false)
+
+  const handleBackdropClick = (event) => {
+    if (event.target === event.currentTarget) {
+      closePanel()
+    }
+  }
+
+  const featurePills = ['AI-powered', 'Team sync', 'GitHub connected']
 
   return (
-    <div className="min-h-screen bg-background text-on-surface antialiased relative overflow-hidden">
-      <div className="absolute inset-x-0 top-0 h-[52vh] bg-[radial-gradient(circle_at_20%_20%,#c3c0ff_0,transparent_32%),radial-gradient(circle_at_82%_18%,#d5e3fc_0,transparent_30%),linear-gradient(135deg,#faf8ff_0%,#eef2ff_52%,#faf8ff_100%)]" />
-      <div className="absolute inset-x-0 bottom-0 h-[44vh] bg-[linear-gradient(180deg,rgba(250,248,255,0)_0%,#faf8ff_62%)]" />
+    <div className="relative min-h-screen overflow-hidden bg-[#edf7ff] text-[#0f172a] antialiased">
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(147,197,253,0.66),transparent_28%),radial-gradient(circle_at_80%_20%,rgba(196,181,253,0.66),transparent_26%),radial-gradient(circle_at_82%_82%,rgba(34,211,238,0.52),transparent_28%),linear-gradient(135deg,#f5f8ff_0%,#efeaff_46%,#e4fbff_100%)]" />
+      <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.4)_0%,rgba(255,255,255,0)_40%,rgba(255,255,255,0.3)_100%)]" />
 
-      <header className="relative z-10 h-16 px-5 sm:px-8 flex items-center justify-between glass-effect border-b border-outline-variant/70">
+      <div className="absolute -left-20 top-24 h-56 w-56 rounded-full bg-[#93c5fd]/25 blur-3xl animate-float-slow" />
+      <div className="absolute right-[-4rem] top-36 h-72 w-72 rounded-full bg-[#c4b5fd]/25 blur-3xl animate-float-reverse" />
+      <div className="absolute bottom-0 left-1/3 h-64 w-64 rounded-full bg-[#67e8f9]/20 blur-3xl animate-float-slow" />
+
+      <header className="relative z-10 h-14 px-5 sm:h-16 sm:px-8 flex items-center glass-effect border-b border-white/70 shadow-[0_8px_28px_rgba(37,99,235,0.06)]">
         <div className="flex items-center gap-3">
-          <div className="h-9 w-9 rounded-lg overflow-hidden shadow-sm">
-            <img src="/placeholder-logo.svg" alt="Nexus" className="h-9 w-9 object-cover" />
+          <div className="h-9 w-9 overflow-hidden rounded-[10px] border border-white/70 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.08)]">
+            <img src="/nexus-logo.png" alt="Nexus" className="h-full w-full object-cover" />
           </div>
           <div>
-            <p className="text-[17px] font-extrabold tracking-tight text-primary">Nexus Connect</p>
+            <p className="font-[600] text-[15px] tracking-[-0.02em] text-[#0f172a] sm:text-[16px]" style={{ fontFamily: 'Syne, sans-serif' }}>Nexus Connect</p>
+            <p className="text-[11px] font-medium text-[#64748b]" style={{ fontFamily: 'DM Sans, sans-serif' }}>AI-powered project coordination</p>
           </div>
         </div>
       </header>
 
-      <main className="relative z-10 min-h-[calc(100vh-4rem)] flex items-center justify-center px-5 sm:px-8 lg:px-14 py-8">
-        <section className="text-center max-w-3xl mx-auto animate-fade-in">
-          <div className="relative">
-            <div className="absolute inset-0 -z-10 mix-blend-screen opacity-60 pointer-events-none">
-              <svg viewBox="0 0 800 400" className="w-full h-48 sm:h-64" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
-                <defs>
-                  <linearGradient id="g1" x1="0" x2="1">
-                    <stop offset="0%" stopColor="#7c3aed" stopOpacity="0.18" />
-                    <stop offset="100%" stopColor="#06b6d4" stopOpacity="0.12" />
-                  </linearGradient>
-                </defs>
-                <rect width="800" height="400" fill="url(#g1)" />
-                <circle cx="120" cy="80" r="80" fill="#4f46e5" fillOpacity="0.08" />
-                <circle cx="680" cy="120" r="110" fill="#06b6d4" fillOpacity="0.06" />
-              </svg>
+      <main className="relative z-10 min-h-[calc(100vh-3.5rem)] sm:min-h-[calc(100vh-4rem)] flex items-center justify-center px-4 py-8 sm:px-6 lg:px-8">
+        <section className="w-full max-w-[620px] text-center animate-fade-in">
+          <div className="mx-auto relative overflow-hidden rounded-[28px] border border-white/70 bg-white/50 px-5 py-10 shadow-[0_28px_90px_rgba(37,99,235,0.13),0_4px_24px_rgba(124,58,237,0.08)] backdrop-blur-[18px] sm:px-10 sm:py-14">
+            <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,rgba(255,255,255,0.7)_0%,rgba(255,255,255,0)_42%)] pointer-events-none" />
+
+            <div className="relative mx-auto mb-6 h-20 w-20 overflow-hidden rounded-[28px] shadow-[0_18px_44px_rgba(37,99,235,0.25)] ring-1 ring-white/80 animate-float-slow sm:h-24 sm:w-24">
+              <img src="/nexus-logo.png" alt="Nexus" className="h-full w-full object-cover" />
             </div>
 
-            <h1 className="mt-6 text-[48px] sm:text-[64px] leading-[0.96] font-black tracking-tight">
-              <span className="ai-gradient-text">Nexus Connect</span>
-            </h1>
-            <p className="mt-4 max-w-xl mx-auto text-lg text-on-surface-variant">Coordinate the project before it coordinates you.</p>
+            <p className="inline-flex items-center gap-2 rounded-full border border-[#8bc5ff]/35 bg-white/55 px-4 py-1 text-[11px] font-bold uppercase tracking-[0.24em] text-[#5167cf] shadow-sm" style={{ fontFamily: 'DM Sans, sans-serif' }}>
+              <span className="h-2 w-2 rounded-full bg-[#06b6d4] shadow-[0_0_0_6px_rgba(6,182,212,0.14)]" />
+              Team coordination system
+            </p>
 
-            <div className="mt-8">
-              <button onClick={() => setPanelVisible(true)} className="h-14 px-8 rounded-full bg-gradient-to-r from-[#4f46e5] to-[#06b6d4] text-white text-lg font-extrabold shadow-xl hover:from-[#3722d0] hover:to-[#039fb1] transition-colors">Get started</button>
+            <h1 className="mt-5 bg-[linear-gradient(90deg,#2563eb_0%,#7c3aed_52%,#06b6d4_100%)] bg-clip-text text-[clamp(42px,7.2vw,66px)] font-black leading-[0.95] tracking-[-0.05em] text-transparent" style={{ fontFamily: 'Syne, sans-serif' }}>
+              Nexus Connect
+            </h1>
+
+            <p className="mx-auto mt-4 max-w-[32rem] text-[16px] leading-[1.7] text-[#24334d] sm:text-[18px]" style={{ fontFamily: 'DM Sans, sans-serif' }}>
+              Coordinate the project before it coordinates you.
+            </p>
+
+            <div className="mt-8 flex flex-col items-center gap-5">
+              <button
+                onClick={() => setPanelVisible(true)}
+                className="group relative inline-flex h-14 w-full max-w-[240px] items-center justify-center overflow-hidden rounded-full bg-[linear-gradient(135deg,#5b21b6_0%,#2563eb_100%)] px-8 text-[15px] font-bold text-white shadow-[0_10px_30px_rgba(37,99,235,0.34)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_14px_38px_rgba(37,99,235,0.44)]"
+                style={{ fontFamily: 'Syne, sans-serif' }}
+              >
+                <span className="absolute inset-0 bg-[linear-gradient(135deg,rgba(255,255,255,0.26)_0%,transparent_55%)] opacity-80" />
+                <span className="relative">Get started</span>
+              </button>
+
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {featurePills.map((pill) => (
+                  <span
+                    key={pill}
+                    className="rounded-full border border-[#8fc8ff]/30 bg-white/55 px-3 py-1 text-[11px] font-semibold tracking-[0.02em] text-[#5262c7] shadow-sm"
+                    style={{ fontFamily: 'DM Sans, sans-serif' }}
+                  >
+                    {pill}
+                  </span>
+                ))}
+              </div>
             </div>
           </div>
         </section>
 
-        {/* Bottom panel — appears after user clicks Get started */}
         {panelVisible && (
           <div className="fixed left-1/2 bottom-8 transform -translate-x-1/2 w-full max-w-[440px] animate-slide-up z-40">
             <div className="bg-surface-container-lowest/95 border border-outline-variant rounded-2xl shadow-xl p-6 sm:p-7">
@@ -215,9 +245,6 @@ export default function LoginPage() {
                   Continue with Google
                 </button>
               </div>
-
-              
-
             </div>
           </div>
         )}

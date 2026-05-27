@@ -76,6 +76,8 @@ export default function UserDropdown({ user = {} }) {
             <div className="px-3 pb-3 pt-1">
               <button
                 onClick={async () => {
+                  const confirmed = window.confirm('Log out of Nexus Connect?')
+                  if (!confirmed) return
                   setOpen(false)
                   await logout()
                   navigate('/', { replace: true })
