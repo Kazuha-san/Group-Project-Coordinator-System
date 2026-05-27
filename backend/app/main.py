@@ -55,27 +55,32 @@ app = FastAPI(title=os.environ.get("APP_NAME", "Project API"), version=os.enviro
 # CORS — allows the React frontend to talk to this backend
 # Note: GitHub Actions agent trigger endpoints do NOT require CORS headers
 # because they are server-to-server calls via curl, not browser calls.
-frontend_origins = os.environ.get("FRONTEND_URL", "http://localhost:5173")
+frontend_origins = os.environ.get("FRONTEND_URL", "").strip()
 frontend_origin_regex = os.environ.get("FRONTEND_ORIGIN_REGEX")
+
+if not frontend_origins and ENV != "production":
+    frontend_origins = "http://localhost:5173"
+
 if frontend_origins.strip() == "*":
     allow_origins = ["*"]
 else:
     allow_origins = [u.strip() for u in frontend_origins.split(",") if u.strip()]
 
 # Always permit local development origins for a seamless offline/hybrid dev experience
-dev_origins = [
-    "http://localhost:5173",
-    "http://localhost:5173/",
-    "http://localhost:5174",
-    "http://localhost:5174/",
-    "http://127.0.0.1:5173",
-    "http://127.0.0.1:5173/",
-    "http://127.0.0.1:5174",
-    "http://127.0.0.1:5174/",
-]
-for origin in dev_origins:
-    if origin not in allow_origins:
-        allow_origins.append(origin)
+if ENV != "production":
+    dev_origins = [
+        "http://localhost:5173",
+        "http://localhost:5173/",
+        "http://localhost:5174",
+        "http://localhost:5174/",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5173/",
+        "http://127.0.0.1:5174",
+        "http://127.0.0.1:5174/",
+    ]
+    for origin in dev_origins:
+        if origin not in allow_origins:
+            allow_origins.append(origin)
 
 app.add_middleware(
     CORSMiddleware,

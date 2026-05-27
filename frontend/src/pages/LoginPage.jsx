@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useApp } from '../contexts/AppContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
+import { API_BASE_URL } from '../services/api'
 
 function ProviderIcon({ provider }) {
   if (provider === 'google') {
@@ -30,7 +31,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+  const apiBase = API_BASE_URL
   const [panelVisible, setPanelVisible] = useState(false)
 
   useEffect(() => {
@@ -56,6 +57,9 @@ export default function LoginPage() {
     event?.preventDefault()
     const trimmed = email.trim()
     if (!trimmed) return showToast('Enter an email address', 'error')
+    if (!apiBase) {
+      return showToast('App configuration is missing (VITE_API_URL). Please contact support.', 'error')
+    }
     setSubmitting(true)
     try {
       const res = await fetch(`${apiBase}/api/users/check-email`, {

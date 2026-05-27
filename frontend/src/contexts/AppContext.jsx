@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useCallback, useMemo, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
 import {
+  API_BASE_URL,
   userApi,
   projectApi,
   taskApi,
@@ -12,7 +13,7 @@ import {
 
 const AppContext = createContext(null)
 
-const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+const apiBase = API_BASE_URL
 const DEV_PROJECTS_KEY = 'nexus_dev_projects'
 const DEV_TASKS_KEY = 'nexus_dev_tasks'
 

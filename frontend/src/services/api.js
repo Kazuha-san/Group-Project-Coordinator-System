@@ -3,7 +3,18 @@
  */
 import { supabase } from '../lib/supabase'
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+export const API_BASE_URL = (() => {
+  const configured = (import.meta.env.VITE_API_URL || '').trim()
+  if (configured) return configured.replace(/\/+$/, '')
+  return import.meta.env.DEV ? 'http://localhost:8000' : ''
+})()
+
+function getApiBaseUrl() {
+  if (!API_BASE_URL) {
+    throw new Error('VITE_API_URL is not configured. Set it in your frontend environment variables.')
+  }
+  return API_BASE_URL
+}
 
 async function getToken() {
   const { data: { session } } = await supabase.auth.getSession()
@@ -12,7 +23,7 @@ async function getToken() {
 
 async function request(path, options = {}) {
   const token = await getToken()
-  const res = await fetch(`${API_URL}${path}`, {
+  const res = await fetch(`${getApiBaseUrl()}${path}`, {
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
@@ -198,7 +209,7 @@ export const aiApi = {
   async streamSteps(projectId, userId, focus = '') {
     const token = await getToken()
     const query = focus.trim() ? `?focus=${encodeURIComponent(focus.trim())}` : ''
-    return fetch(`${API_URL}/api/agents/steps/${projectId}/${userId}${query}`, {
+    return fetch(`${getApiBaseUrl()}/api/agents/steps/${projectId}/${userId}${query}`, {
       headers: token ? { 'Authorization': `Bearer ${token}` } : {},
     })
   },
