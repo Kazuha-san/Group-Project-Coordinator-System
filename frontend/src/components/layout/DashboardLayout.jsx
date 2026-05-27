@@ -3,7 +3,6 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import UserDropdown from '@/components/common/UserDropdown'
 import Notifications from '@/components/common/Notifications'
 import CreateProjectWizard from '@/components/common/CreateProjectWizard'
-import AIAssistantPulse from '@/components/common/AIAssistantPulse'
 import { useApp } from '@/contexts/AppContext'
 
 export default function DashboardLayout({ children, title = 'Nexus', navItems = [], projectName = '' }) {
@@ -11,7 +10,6 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
   const navigate = useNavigate()
   const location = useLocation()
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [showAI, setShowAI] = useState(false)
   const [showCreateProject, setShowCreateProject] = useState(false)
   const [collapsed, setCollapsed] = useState(() => {
     try {
@@ -119,15 +117,6 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
         {/* Page Content */}
         <main className="flex-1 overflow-y-auto">{children}</main>
       </div>
-
-      {/* AI Assistant */}
-      {showAI && <AIAssistantPulse onClose={() => setShowAI(false)} />}
-      <button
-        onClick={() => setShowAI(!showAI)}
-        className="fixed bottom-8 right-8 w-14 h-14 rounded-full ai-gradient-bg shadow-xl flex items-center justify-center hover:shadow-2xl transition-all hover:scale-105 z-50 border-4 border-white"
-      >
-        <span className="material-symbols-outlined text-white text-2xl">{showAI ? 'close' : 'auto_awesome'}</span>
-      </button>
 
       {/* Create Project Wizard */}
       {showCreateProject && <CreateProjectWizard onClose={() => setShowCreateProject(false)} />}
