@@ -1,42 +1,34 @@
-# Group-Project-Coordinator-System
-AI-Powered Group Project Coordinator — an agentic web application that helps student teams manage projects through task assignment, real-time GitHub progress tracking, bottleneck detection, conflict resolution, and an AI-driven step generator that tells your team what to do next.
+# Group-Project-Coordinator-System (Nexus Connect)
 
-## Local development
+**Nexus Connect** is an AI-powered group project coordinator and an agentic web application designed to help student teams seamlessly manage their projects. It acts as an autonomous team leader, guiding users through task assignment, real-time GitHub progress tracking, bottleneck detection, conflict resolution, and an AI-driven step generator that tells your team what to do next.
 
-Backend:
+---
 
-```powershell
-cd backend
-..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
+## 🚀 Live Deployment
 
-Frontend:
+The application has been successfully deployed to production:
+- **Frontend:** Hosted on [Vercel](https://group-project-coordinator-system-sagar-s-projects9.vercel.app)
+- **Backend:** Hosted on [Render](https://nexusconnect-i36k.onrender.com)
 
-```powershell
-cd frontend
-npm.cmd run dev -- --host 127.0.0.1 --port 5173
-```
+---
 
-Open `http://127.0.0.1:5173/`. The backend health check is `http://127.0.0.1:8000/`.
+## ✨ Features
 
-For local prototype testing, `VALIDATE_GITHUB_REPOS=0` lets you create projects without depending on GitHub API availability.
+- **Agentic Task Generation:** AI suggests actionable next steps tailored to your project.
+- **GitHub Integration:** Real-time synchronization of commits, branches, and PRs.
+- **Bottleneck Detection:** Automatically identify stalled tasks and blocked team members.
+- **Conflict Resolution:** A dedicated workflow to handle and resolve team disputes through AI mediation.
+- **Kanban Board:** Interactive drag-and-drop task management interface.
 
-## Local + Ngrok
+---
 
-Use Vite as the frontend server and ngrok to expose it:
+## 🛠 Tech Stack
 
-```powershell
-cd backend
-..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
+- **Frontend:** React, Vite, TailwindCSS (or Vanilla CSS)
+- **Backend:** Python, FastAPI, Uvicorn
+- **Database:** Supabase (PostgreSQL)
+- **AI Integration:** Gemini API (Flash & Pro models)
 
-```powershell
-cd frontend
-npm.cmd run dev:ngrok
-```
 
-```powershell
-ngrok http 5173
-```
-
-The frontend calls `/api/...` through Vite’s dev proxy, so the ngrok-shared page can reach the local backend without a production deploy.
+## 🤝 Contributing
+Contributions, issues, and feature requests are welcome! Feel free to check the issues page if you want to contribute.
