@@ -1,35 +1,62 @@
 import { useState } from 'react'
 import { useApp } from '@/contexts/AppContext'
 
-export default function CreateTaskModal({ onClose, onSubmit }) {
-  const { members: teamMembers, addTask } = useApp()
-  const [title, setTitle] = useState('')
-  const [desc, setDesc] = useState('')
-  const [assignee, setAssignee] = useState('')
-  const [dueDate, setDueDate] = useState('')
-  const [priority, setPriority] = useState('medium')
-  const [creating, setCreating] = useState(false)
+export default function CreateTaskModal({ onClose, onSubmit, task }) {
+  const { members: teamMembers, addTask, updateTask } = useApp()
+  const isEditing = Boolean(task?.id)
+  const [title, setTitle] = useState(task?.title || '')
+  const [desc, setDesc] = useState(task?.description || task?.desc || '')
+  const [assignee, setAssignee] = useState(task?.assigned_to || '')
+  const [dueDate, setDueDate] = useState(task?.due_date || task?.due || '')
+  const [priority, setPriority] = useState(task?.priority || 'medium')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
   const [showAssigneeDropdown, setShowAssigneeDropdown] = useState(false)
 
   const selectedMember = teamMembers.find(m => m.id === assignee)
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    setCreating(true)
+    const trimmedTitle = title.trim()
+    if (!trimmedTitle) {
+      setError('Task title is required.')
+      return
+    }
+    if (!isEditing && (!assignee || !dueDate)) {
+      setError('Choose an assignee and due date before creating the task.')
+      return
+    }
+
+    setSaving(true)
+    setError('')
     try {
-      await addTask({
-        title,
-        description: desc,
-        assigned_to: assignee,
-        due_date: dueDate,
-        priority
-      })
+      const payload = isEditing
+        ? {
+            title: trimmedTitle,
+            description: desc,
+            ...(assignee ? { assigned_to: assignee } : {}),
+            ...(dueDate ? { due_date: dueDate } : {}),
+            priority,
+          }
+        : {
+            title: trimmedTitle,
+            description: desc,
+            assigned_to: assignee,
+            due_date: dueDate,
+            priority,
+          }
+      if (isEditing) {
+        await updateTask(task.id, payload)
+      } else {
+        await addTask(payload)
+      }
       if (onSubmit) onSubmit({ title, desc, assignee, dueDate, priority })
       onClose()
     } catch (err) {
-      console.error('Task creation failed:', err)
+      console.error(`Task ${isEditing ? 'update' : 'creation'} failed:`, err)
+      setError(err?.message || `Task ${isEditing ? 'update' : 'creation'} failed. Please try again.`)
     } finally {
-      setCreating(false)
+      setSaving(false)
     }
   }
 
@@ -37,7 +64,7 @@ export default function CreateTaskModal({ onClose, onSubmit }) {
     <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4 md:p-8">
       <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl p-8 relative flex flex-col gap-4 animate-slide-up">
         <div className="flex items-center justify-between">
-          <h2 className="text-2xl font-semibold text-[#131b2e]">Create New Task</h2>
+          <h2 className="text-2xl font-semibold text-[#131b2e]">{isEditing ? 'Edit Task' : 'Create New Task'}</h2>
           <button onClick={onClose} className="text-[#464555] hover:text-[#131b2e] transition-colors">
             <span className="material-symbols-outlined">close</span>
           </button>
@@ -92,8 +119,11 @@ export default function CreateTaskModal({ onClose, onSubmit }) {
             </div>
           </div>
           <div className="flex flex-col gap-3 mt-2">
-            <button type="submit" disabled={creating || !title.trim()} className="w-full flex items-center justify-center gap-2 rounded-lg bg-[#3525cd] text-white py-3 px-4 text-sm font-semibold transition-all hover:bg-[#4f46e5] disabled:opacity-50 disabled:cursor-not-allowed">
-              {creating ? (<><span className="material-symbols-outlined animate-spin text-xl">progress_activity</span> Creating...</>) : 'Create Task'}
+            {error && (
+              <p className="rounded-lg border border-[#ffdad6] bg-[#fff4f2] px-3 py-2 text-sm font-medium text-[#93000a]">{error}</p>
+            )}
+            <button type="submit" disabled={saving || !title.trim() || (!isEditing && (!assignee || !dueDate))} className="w-full flex items-center justify-center gap-2 rounded-lg bg-[#3525cd] text-white py-3 px-4 text-sm font-semibold transition-all hover:bg-[#4f46e5] disabled:opacity-50 disabled:cursor-not-allowed">
+              {saving ? (<><span className="material-symbols-outlined animate-spin text-xl">progress_activity</span> {isEditing ? 'Saving...' : 'Creating...'}</>) : (isEditing ? 'Save Changes' : 'Create Task')}
             </button>
             <button type="button" onClick={onClose} className="text-center text-sm text-[#464555] hover:text-[#131b2e] underline transition-colors">Cancel</button>
           </div>

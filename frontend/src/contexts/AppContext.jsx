@@ -323,6 +323,7 @@ function AppProvider({ children }) {
         title: task.title,
         description: task.description || '',
         due_date: task.dueDate || task.due_date,
+        priority: task.priority || 'medium',
       })
       await fetchTasksForProject(activeProjectId)
       return res
@@ -331,6 +332,73 @@ function AppProvider({ children }) {
       throw err
     }
   }, [activeProjectId, fetchTasksForProject])
+
+  const updateTask = useCallback(async (taskId, updates) => {
+    if (!activeProjectId || !taskId) return
+    const normalizedUpdatesWithEmptyValues = {
+      ...updates,
+      due_date: updates.dueDate || updates.due_date,
+    }
+    delete normalizedUpdatesWithEmptyValues.dueDate
+    const normalizedUpdates = Object.fromEntries(
+      Object.entries(normalizedUpdatesWithEmptyValues).filter(([, value]) => value !== undefined && value !== '')
+    )
+    const selectedMember = members.find(member => member.id === normalizedUpdates.assigned_to)
+    const applyTaskUpdates = task => ({
+      ...task,
+      ...normalizedUpdates,
+      due: normalizedUpdates.due_date || task.due,
+      assignee: selectedMember ? getInitials(selectedMember.name || selectedMember.email) : task.assignee,
+      users: selectedMember ? { ...(task.users || {}), ...selectedMember } : task.users,
+    })
+
+    try {
+      setKanbanColumns(prev => prev.map(column => ({
+        ...column,
+        tasks: column.tasks.map(task => task.id === taskId ? applyTaskUpdates(task) : task),
+      })))
+
+      if (isDevBypassSession()) {
+        const tasksByProject = readLocalJson(DEV_TASKS_KEY, {})
+        tasksByProject[activeProjectId] = (tasksByProject[activeProjectId] || []).map(task =>
+          task.id === taskId ? applyTaskUpdates(task) : task
+        )
+        writeLocalJson(DEV_TASKS_KEY, tasksByProject)
+        await fetchTasksForProject(activeProjectId)
+        return
+      }
+
+      let { data, error } = await supabase
+        .from('tasks')
+        .update(normalizedUpdates)
+        .eq('id', taskId)
+        .select()
+
+      if (error && normalizedUpdates.priority && /schema cache|priority/i.test(error.message || '')) {
+        const { priority, ...updatesWithoutPriority } = normalizedUpdates
+        const retry = await supabase
+          .from('tasks')
+          .update(updatesWithoutPriority)
+          .eq('id', taskId)
+          .select()
+        data = retry.data
+        error = retry.error
+      }
+
+      if (error) throw error
+      if (!data?.length) {
+        console.warn('Task update returned no rows; keeping the local board update.')
+        return applyTaskUpdates({ id: taskId })
+      }
+
+      await fetchTasksForProject(activeProjectId)
+      return data[0]
+    } catch (err) {
+      console.error('Failed to update task:', err)
+      if (activeProjectId) await fetchTasksForProject(activeProjectId)
+      throw err
+    }
+  }, [activeProjectId, fetchTasksForProject, members])
 
   const moveTask = useCallback(async (taskId, fromColumnId, toColumnId) => {
     if (fromColumnId === toColumnId) return
@@ -1039,7 +1107,7 @@ function AppProvider({ children }) {
     addProject, updateProject, deleteProject, getProjectById,
     selectProject,
     // Tasks / Kanban
-    kanbanColumns, addTask, moveTask, updateTaskProgress,
+    kanbanColumns, addTask, updateTask, moveTask, updateTaskProgress,
     // Team
     members, addMember, removeMember, leaveProject,
     // Conflicts

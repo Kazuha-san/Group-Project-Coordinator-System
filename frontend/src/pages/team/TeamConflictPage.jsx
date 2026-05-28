@@ -45,6 +45,10 @@ export default function TeamConflictPage() {
 
   const selectedConflict = selectedConflictDetail || conflicts.find(conflict => conflict.id === selectedConflictId) || conflicts[0] || null
   const isConflictRaiser = selectedConflict?.raised_by === currentUser?.id
+  const latestResolution = useMemo(() => {
+    const resolutionMessages = (selectedConflict?.messages || []).filter(message => message.kind === 'resolution')
+    return resolutionMessages[resolutionMessages.length - 1] || null
+  }, [selectedConflict])
 
   const taskOptions = useMemo(() => {
     return kanbanColumns.flatMap(column => column.tasks.map(task => ({
@@ -238,7 +242,7 @@ export default function TeamConflictPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+        <div className="flex flex-col gap-6">
           <section className="xl:col-span-5 bg-white border border-[#c7c4d8] rounded-2xl shadow-sm p-6 space-y-5">
             <div className="flex items-start justify-between gap-4">
               <div>
@@ -379,41 +383,66 @@ export default function TeamConflictPage() {
                       <p className="text-sm text-[#515f74] mt-1">Status: {selectedConflict.status}</p>
                     </div>
 
-                    {isConflictRaiser && selectedConflict.status !== 'resolved' ? (
+                    {latestResolution ? (
                       <div className="mb-4 rounded-xl border border-[#c7c4d8] bg-[#f8f9ff] p-4">
-                        <div className="flex items-start justify-between gap-3 mb-3">
+                        <div className="flex items-center justify-between gap-3 mb-3">
                           <div>
-                            <h5 className="text-base font-semibold text-[#131b2e]">Respond to the leader's resolution</h5>
-                            <p className="text-sm text-[#515f74]">Accept it if it's good, or send it back with the new issue.</p>
+                            <h5 className="text-base font-semibold text-[#131b2e]">Leader's resolution</h5>
+                            <p className="text-xs text-[#777587]">Review this before you accept or send it back.</p>
                           </div>
-                          <button
-                            type="button"
-                            onClick={handleAcceptResolution}
-                            disabled={sending}
-                            className="shrink-0 px-4 py-2 rounded-lg bg-[#0f7a4b] text-white font-semibold hover:bg-[#0d6a42] transition-colors disabled:opacity-50"
-                          >
-                            Accept
-                          </button>
+                          <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#dae2fd] text-[#131b2e]">
+                            {formatTimeLabel(latestResolution.created_at)}
+                          </span>
                         </div>
-                        <form onSubmit={handleSendBack} className="space-y-3">
-                          <textarea
-                            rows={3}
-                            value={replyText}
-                            onChange={e => setReplyText(e.target.value)}
-                            placeholder="Send it back with the new issue or extra context..."
-                            className="w-full border border-[#c7c4d8] rounded-lg px-3 py-2.5 text-sm focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none bg-white resize-none"
-                          />
-                          <div className="flex justify-end">
+                        {latestResolution.resolution_title ? (
+                          <p className="text-sm font-semibold text-[#131b2e] mb-1">{latestResolution.resolution_title}</p>
+                        ) : null}
+                        <p className="text-sm text-[#464555] whitespace-pre-wrap">{latestResolution.resolution_body || latestResolution.message}</p>
+                      </div>
+                    ) : null}
+
+                    {isConflictRaiser && selectedConflict.status !== 'resolved' ? (
+                      latestResolution ? (
+                        <div className="mb-4 rounded-xl border border-[#c7c4d8] bg-[#f8f9ff] p-4">
+                          <div className="flex items-start justify-between gap-3 mb-3">
+                            <div>
+                              <h5 className="text-base font-semibold text-[#131b2e]">Respond to the leader's resolution</h5>
+                              <p className="text-sm text-[#515f74]">Accept it if it's good, or send it back with the new issue.</p>
+                            </div>
                             <button
-                              type="submit"
+                              type="button"
+                              onClick={handleAcceptResolution}
                               disabled={sending}
-                              className="px-4 py-2 rounded-lg bg-[#3525cd] text-white font-semibold hover:bg-[#4f46e5] transition-colors disabled:opacity-50"
+                              className="shrink-0 px-4 py-2 rounded-lg bg-[#0f7a4b] text-white font-semibold hover:bg-[#0d6a42] transition-colors disabled:opacity-50"
                             >
-                              Send Back
+                              Accept
                             </button>
                           </div>
-                        </form>
-                      </div>
+                          <form onSubmit={handleSendBack} className="space-y-3">
+                            <textarea
+                              rows={3}
+                              value={replyText}
+                              onChange={e => setReplyText(e.target.value)}
+                              placeholder="Send it back with the new issue or extra context..."
+                              className="w-full border border-[#c7c4d8] rounded-lg px-3 py-2.5 text-sm focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none bg-white resize-none"
+                            />
+                            <div className="flex justify-end">
+                              <button
+                                type="submit"
+                                disabled={sending}
+                                className="px-4 py-2 rounded-lg bg-[#3525cd] text-white font-semibold hover:bg-[#4f46e5] transition-colors disabled:opacity-50"
+                              >
+                                Send Back
+                              </button>
+                            </div>
+                          </form>
+                        </div>
+                      ) : (
+                        <div className="mb-4 rounded-xl border border-[#c7c4d8] bg-[#f8f9ff] p-4">
+                          <h5 className="text-base font-semibold text-[#131b2e]">Waiting for the leader's resolution</h5>
+                          <p className="text-sm text-[#515f74] mt-1">The accept and send-back controls will appear here once the leader posts a resolution.</p>
+                        </div>
+                      )
                     ) : null}
 
                     <div className="flex-1 overflow-y-auto space-y-3 pr-1">

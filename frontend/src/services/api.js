@@ -91,6 +91,13 @@ export const taskApi = {
     })
   },
 
+  async update(taskId, taskData) {
+    return request(`/api/tasks/${taskId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(taskData),
+    })
+  },
+
   async updateStatus(taskId, newStatus) {
     // newStatus must be: 'todo' | 'in_progress' | 'done'
     return request(`/api/tasks/${taskId}/status`, {
@@ -203,13 +210,29 @@ export const aiApi = {
     return request(`/api/agents/bottleneck/${projectId}`)
   },
 
-  async getSummary(projectId) {
-    return request(`/api/agents/summary/${projectId}`)
+  async getSummary(projectId, options = {}) {
+    const query = options.includeTimeline ? '?include_timeline=true' : ''
+    return request(`/api/agents/summary/${projectId}${query}`)
   },
 
-  async streamSteps(projectId, userId, focus = '') {
+  async streamSteps(projectId, userId, options = {}) {
     const token = await getToken()
-    const query = focus.trim() ? `?focus=${encodeURIComponent(focus.trim())}` : ''
+    const params = new URLSearchParams()
+    const focus = (options.focus || '').trim()
+    const mode = (options.mode || '').trim()
+    const taskTitle = (options.taskTitle || '').trim()
+    const taskDescription = (options.taskDescription || '').trim()
+    const taskStatus = (options.taskStatus || '').trim()
+    const taskDueDate = (options.taskDueDate || '').trim()
+    const taskId = (options.taskId || '').trim()
+    if (focus) params.set('focus', focus)
+    if (mode) params.set('mode', mode)
+    if (taskId) params.set('task_id', taskId)
+    if (taskTitle) params.set('task_title', taskTitle)
+    if (taskDescription) params.set('task_description', taskDescription)
+    if (taskStatus) params.set('task_status', taskStatus)
+    if (taskDueDate) params.set('task_due_date', taskDueDate)
+    const query = params.toString() ? `?${params.toString()}` : ''
     return fetch(`${getApiBaseUrl()}/api/agents/steps/${projectId}/${userId}${query}`, {
       headers: token ? { 'Authorization': `Bearer ${token}` } : {},
     })

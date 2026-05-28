@@ -164,6 +164,20 @@ def _build_conflict_thread_context(conflict_id: str) -> dict[str, list[dict]]:
 
     sender_ids = [row.get("sender_id") for row in (messages_result.data or []) if row.get("sender_id")]
     action_ids = [row.get("action_by") for row in (logs_result.data or []) if row.get("action_by")]
+def _parse_conflict_message_payload(message: str) -> dict[str, str]:
+    try:
+        payload = json.loads(message)
+        if isinstance(payload, dict):
+            return {
+                "kind": str(payload.get("kind") or "message"),
+                "title": str(payload.get("title") or "").strip(),
+                "body": str(payload.get("body") or "").strip(),
+            }
+    except Exception:
+        pass
+    return {"kind": "message", "title": "", "body": message}
+
+
     users = _get_users(sender_ids + action_ids)
 
     return {
@@ -604,10 +618,11 @@ async def get_conflict_detail(
     message_users = _get_users(message_sender_ids + [conflict.get("raised_by"), project.get("leader_id")])
     messages = []
     for row in messages_result.data or []:
-        parsed = _parse_resolution_payload(row.get("message") or "") if row.get("kind") == "resolution" else {"title": "", "body": row.get("message") or ""}
+        parsed = _parse_conflict_message_payload(row.get("message") or "")
         messages.append(
             {
                 **row,
+                "kind": parsed.get("kind") or "message",
                 "resolution_title": parsed.get("title") or None,
                 "resolution_body": parsed.get("body") or row.get("message"),
                 "sender": message_users.get(row.get("sender_id")),
@@ -807,9 +822,14 @@ async def send_conflict_message(conflict_id: str, body: ConflictMessageRequest, 
         raise HTTPException(status_code=403, detail="Only the conflict raiser can accept or send back a resolution")
 
     stored_message = body.message
-    if body.kind == "resolution":
-        resolution_title = (body.title or "Resolution").strip()
-        stored_message = json.dumps({"title": resolution_title, "body": body.message})
+    if body.kind in {"resolution", "accept", "send_back"}:
+        payload: dict[str, Any] = {
+            "kind": body.kind,
+            "body": body.message,
+        }
+        if body.kind == "resolution":
+            payload["title"] = (body.title or "Resolution").strip()
+        stored_message = json.dumps(payload)
 
     message_result = (
         db.table("conflict_messages")
@@ -819,7 +839,6 @@ async def send_conflict_message(conflict_id: str, body: ConflictMessageRequest, 
                 "conflict_id": conflict_id,
                 "sender_id": body.sender_id,
                 "message": stored_message,
-                "kind": body.kind,
             }
         )
         .execute()

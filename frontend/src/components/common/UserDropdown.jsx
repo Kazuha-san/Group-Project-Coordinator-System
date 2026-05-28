@@ -1,9 +1,12 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { createPortal } from 'react-dom'
 import { useApp } from '@/contexts/AppContext'
 
 export default function UserDropdown({ user = {} }) {
   const [open, setOpen] = useState(false)
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
+  const [isLoggingOut, setIsLoggingOut] = useState(false)
   const navigate = useNavigate()
   const { logout } = useApp()
 
@@ -75,12 +78,9 @@ export default function UserDropdown({ user = {} }) {
 
             <div className="px-3 pb-3 pt-1">
               <button
-                onClick={async () => {
-                  const confirmed = window.confirm('Log out of Nexus Connect?')
-                  if (!confirmed) return
+                onClick={() => {
                   setOpen(false)
-                  await logout()
-                  navigate('/', { replace: true })
+                  setShowLogoutConfirm(true)
                 }}
                 className="w-full flex items-center gap-2.5 p-2.5 rounded-xl bg-[#fff5f5] border border-[#fecaca] hover:bg-[#fee2e2] transition-colors group"
               >
@@ -91,7 +91,54 @@ export default function UserDropdown({ user = {} }) {
               </button>
             </div>
           </div>
+
         </>
+      )}
+
+      {showLogoutConfirm && createPortal(
+        <div className="fixed inset-0 z-[9999] bg-black/40 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => !isLoggingOut && setShowLogoutConfirm(false)}>
+          <div className="w-full max-w-sm rounded-2xl bg-white border border-[#e2e8f0] shadow-2xl p-5" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#fff1f2] flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-[#e11d48]">logout</span>
+              </div>
+              <div>
+                <h3 className="text-base font-semibold text-[#1e293b]">Log out of Nexus Connect?</h3>
+                <p className="text-sm text-[#64748b] mt-1">You can sign back in anytime to continue your work.</p>
+              </div>
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                className="px-3 py-2 text-sm font-medium text-[#475569] rounded-lg hover:bg-[#f1f5f9] transition-colors"
+                onClick={() => setShowLogoutConfirm(false)}
+                disabled={isLoggingOut}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="px-3 py-2 text-sm font-semibold text-white rounded-lg bg-[#dc2626] hover:bg-[#b91c1c] transition-colors disabled:opacity-60"
+                onClick={async () => {
+                  setIsLoggingOut(true)
+                  try {
+                    setShowLogoutConfirm(false)
+                    setOpen(false)
+                    await logout()
+                    navigate('/', { replace: true })
+                  } finally {
+                    setIsLoggingOut(false)
+                  }
+                }}
+                disabled={isLoggingOut}
+              >
+                {isLoggingOut ? 'Logging out...' : 'Log out'}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
       )}
     </div>
   )

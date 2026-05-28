@@ -49,7 +49,7 @@ export default function LoginPage() {
 
     const ctx = canvas.getContext('2d')
     let W, H, DPR = 1, mouse = { x: 0, y: 0 }
-    let animationFrame
+    let animationFrameId
 
     function resize() {
       DPR = Math.min(window.devicePixelRatio || 1, 2)
@@ -181,9 +181,14 @@ export default function LoginPage() {
     }
 
     function draw() {
+      if (document.hidden) {
+        animationFrameId = requestAnimationFrame(draw)
+        return
+      }
+
       const time = performance.now()
       window.setTimeout(() => {
-        animationFrame = requestAnimationFrame(draw)
+        animationFrameId = requestAnimationFrame(draw)
       }, 1000 / 30)
       ctx.clearRect(0, 0, W, H)
 
@@ -230,7 +235,7 @@ export default function LoginPage() {
     draw()
 
     return () => {
-      cancelAnimationFrame(animationFrame)
+      cancelAnimationFrame(animationFrameId)
       window.removeEventListener('resize', resize)
       document.removeEventListener('mousemove', handleMouseMove)
     }

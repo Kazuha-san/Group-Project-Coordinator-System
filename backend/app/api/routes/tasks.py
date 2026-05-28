@@ -29,10 +29,47 @@ class CreateTaskRequest(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: Optional[str] = Field(default="", max_length=2000)
     due_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    priority: Optional[str] = "medium"
 
 
 class UpdateStatusRequest(BaseModel):
     status: Literal['todo', 'in_progress', 'done']
+
+
+class UpdateTaskRequest(BaseModel):
+    assigned_to: Optional[str] = None
+    title: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    description: Optional[str] = Field(default=None, max_length=2000)
+    due_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    priority: Optional[str] = None
+
+
+def _get_task_with_project(task_id: str):
+    task_result = (
+        db.table("tasks")
+        .select("id, assigned_to, project_id")
+        .eq("id", task_id)
+        .maybe_single()
+        .execute()
+    )
+    task = task_result.data or {}
+    if not task:
+        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
+
+    project_result = (
+        db.table("projects")
+        .select("leader_id")
+        .eq("id", task.get("project_id"))
+        .maybe_single()
+        .execute()
+    )
+    return task, project_result.data or {}
+
+
+def _ensure_can_update_task(task: dict, project: dict, current_user: dict):
+    current_user_id = current_user["user_id"]
+    if task.get("assigned_to") != current_user_id and project.get("leader_id") != current_user_id:
+        raise HTTPException(status_code=403, detail="You do not have permission to update this task")
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
@@ -69,6 +106,7 @@ async def create_task(body: CreateTaskRequest, current_user: dict = Depends(get_
         "description": body.description,
         "status":      "todo",
         "due_date":    body.due_date,
+        "priority":    body.priority,
     }).execute()
 
     if not insert_result.data:
@@ -110,6 +148,33 @@ async def create_task(body: CreateTaskRequest, current_user: dict = Depends(get_
     return task
 
 
+@router.patch("/{task_id}")
+async def update_task(
+    task_id: str,
+    body: UpdateTaskRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Update editable details for an existing task."""
+    task, project = _get_task_with_project(task_id)
+    _ensure_can_update_task(task, project, current_user)
+
+    updates = body.dict(exclude_unset=True)
+    if not updates:
+        raise HTTPException(status_code=400, detail="No task updates were provided")
+
+    result = (
+        db.table("tasks")
+        .update(updates)
+        .eq("id", task_id)
+        .execute()
+    )
+
+    if not result.data:
+        raise HTTPException(status_code=500, detail="Failed to update task")
+
+    return result.data[0]
+
+
 @router.patch("/{task_id}/status")
 async def update_task_status(
     task_id: str,
@@ -124,28 +189,8 @@ async def update_task_status(
             detail=f"Invalid status '{body.status}'. Must be one of: {', '.join(valid_statuses)}",
         )
 
-    task_result = (
-        db.table("tasks")
-        .select("id, assigned_to, project_id")
-        .eq("id", task_id)
-        .maybe_single()
-        .execute()
-    )
-    task = task_result.data or {}
-    if not task:
-        raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
-
-    project_result = (
-        db.table("projects")
-        .select("leader_id")
-        .eq("id", task.get("project_id"))
-        .maybe_single()
-        .execute()
-    )
-    project = project_result.data or {}
-    current_user_id = current_user["user_id"]
-    if task.get("assigned_to") != current_user_id and project.get("leader_id") != current_user_id:
-        raise HTTPException(status_code=403, detail="You do not have permission to update this task")
+    task, project = _get_task_with_project(task_id)
+    _ensure_can_update_task(task, project, current_user)
 
     result = (
         db.table("tasks")

@@ -3,8 +3,10 @@ import { useApp } from '@/contexts/AppContext'
 import CreateTaskModal from '@/components/tasks/CreateTaskModal'
 
 export default function TaskManagement() {
-  const { kanbanColumns: columns, moveTask } = useApp()
+  const { kanbanColumns: columns, moveTask, members } = useApp()
   const [showCreateTask, setShowCreateTask] = useState(false)
+  const [editingTask, setEditingTask] = useState(null)
+  const [viewingTask, setViewingTask] = useState(null)
   const dragItem = useRef(null)
   const dragOverColumn = useRef(null)
 
@@ -52,7 +54,31 @@ export default function TaskManagement() {
     return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
   }
 
-  
+  const getInitials = (value = '') => {
+    return value
+      .split(/[ @._-]+/)
+      .filter(Boolean)
+      .map(part => part[0])
+      .join('')
+      .toUpperCase()
+      .slice(0, 2) || 'NA'
+  }
+
+  const getTaskMember = (task) => {
+    return members.find(member => member.id === task.assigned_to) || task.users || null
+  }
+
+  const getTaskAssigneeInitials = (task) => {
+    const member = getTaskMember(task)
+    const name = member?.name || member?.email || ''
+    if (name) return getInitials(name)
+    return task.assignee && task.assignee !== '??' ? task.assignee : 'NA'
+  }
+
+  const getTaskAssigneeName = (task) => {
+    const member = getTaskMember(task)
+    return member?.name || member?.email || 'Unassigned'
+  }
 
   return (
     <div className="flex flex-col h-full animate-fade-in">
@@ -107,11 +133,39 @@ export default function TaskManagement() {
                   >
                     <div className="flex justify-between items-start mb-2">
                       <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${card.tagColor}`}>{card.tag}</span>
-                      {card.hasConflict && (
-                        <button className="text-[#ba1a1a] hover:bg-[#ffdad6] p-1 rounded transition-colors" title="Raise Conflict">
-                          <span className="material-symbols-outlined text-base">warning</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onMouseDown={e => e.stopPropagation()}
+                          onClick={e => {
+                            e.stopPropagation()
+                            setViewingTask(card)
+                          }}
+                          className="text-[#777587] hover:text-[#3525cd] hover:bg-[#f2f3ff] p-1 rounded transition-colors"
+                          title="View task"
+                          aria-label={`View ${card.title}`}
+                        >
+                          <span className="material-symbols-outlined text-base">visibility</span>
                         </button>
-                      )}
+                        <button
+                          type="button"
+                          onMouseDown={e => e.stopPropagation()}
+                          onClick={e => {
+                            e.stopPropagation()
+                            setEditingTask(card)
+                          }}
+                          className="text-[#777587] hover:text-[#3525cd] hover:bg-[#f2f3ff] p-1 rounded transition-colors"
+                          title="Edit task"
+                          aria-label={`Edit ${card.title}`}
+                        >
+                          <span className="material-symbols-outlined text-base">edit</span>
+                        </button>
+                        {card.hasConflict && (
+                          <button className="text-[#ba1a1a] hover:bg-[#ffdad6] p-1 rounded transition-colors" title="Raise Conflict">
+                            <span className="material-symbols-outlined text-base">warning</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <h4 className={`text-sm font-medium text-[#131b2e] mb-3 ${card.done ? 'line-through text-[#777587]' : ''}`}>{card.title}</h4>
                     <div className="flex justify-between items-center">
@@ -120,7 +174,7 @@ export default function TaskManagement() {
                         <span className="text-xs font-bold">{formatDate(card.due)}</span>
                       </div>
                       <div className="h-6 w-6 rounded-full bg-[#3525cd] text-white flex items-center justify-center text-[10px] font-bold border border-white">
-                        {card.assignee}
+                        {getTaskAssigneeInitials(card)}
                       </div>
                     </div>
                   </div>
@@ -135,6 +189,70 @@ export default function TaskManagement() {
       </div>
 
       {showCreateTask && <CreateTaskModal onClose={() => setShowCreateTask(false)} />}
+      {viewingTask && (
+        <TaskDetailsModal
+          task={viewingTask}
+          assigneeName={getTaskAssigneeName(viewingTask)}
+          assigneeInitials={getTaskAssigneeInitials(viewingTask)}
+          statusLabel={columns.find(col => col.tasks.some(task => task.id === viewingTask.id))?.label || viewingTask.status || 'Task'}
+          formatDate={formatDate}
+          onClose={() => setViewingTask(null)}
+          onEdit={() => {
+            setEditingTask(viewingTask)
+            setViewingTask(null)
+          }}
+        />
+      )}
+      {editingTask && <CreateTaskModal task={editingTask} onClose={() => setEditingTask(null)} />}
+    </div>
+  )
+}
+
+function TaskDetailsModal({ task, assigneeName, assigneeInitials, statusLabel, formatDate, onClose, onEdit }) {
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4 md:p-8">
+      <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl p-8 relative animate-slide-up">
+        <div className="flex items-start justify-between gap-4 mb-6">
+          <div>
+            <div className="flex items-center gap-2 mb-3">
+              <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#dae2fd] text-[#464555]">{task.priority || task.tag || 'Task'}</span>
+              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#f2f3ff] text-[#3525cd]">{statusLabel}</span>
+            </div>
+            <h2 className="text-2xl font-semibold text-[#131b2e] leading-tight">{task.title || 'Untitled task'}</h2>
+          </div>
+          <button onClick={onClose} className="text-[#464555] hover:text-[#131b2e] transition-colors">
+            <span className="material-symbols-outlined">close</span>
+          </button>
+        </div>
+
+        <div className="space-y-5">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wide text-[#777587] mb-2">Description</p>
+            <p className="text-sm leading-6 text-[#464555] whitespace-pre-wrap">{task.description || task.desc || 'No description was provided.'}</p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="rounded-lg border border-[#c7c4d8] p-4">
+              <p className="text-xs font-bold uppercase tracking-wide text-[#777587] mb-2">Assigned To</p>
+              <div className="flex items-center gap-3">
+                <div className="h-8 w-8 rounded-full bg-[#3525cd] text-white flex items-center justify-center text-xs font-bold">
+                  {assigneeInitials}
+                </div>
+                <p className="text-sm font-semibold text-[#131b2e]">{assigneeName}</p>
+              </div>
+            </div>
+            <div className="rounded-lg border border-[#c7c4d8] p-4">
+              <p className="text-xs font-bold uppercase tracking-wide text-[#777587] mb-2">Due Date</p>
+              <p className="text-sm font-semibold text-[#131b2e]">{formatDate(task.due || task.due_date) || 'No due date'}</p>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-3 mt-8">
+          <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-[#c7c4d8] text-sm font-semibold text-[#464555] hover:bg-[#f2f3ff] transition-colors">Close</button>
+          <button type="button" onClick={onEdit} className="px-4 py-2 rounded-lg bg-[#3525cd] text-sm font-semibold text-white hover:bg-[#4f46e5] transition-colors">Edit Task</button>
+        </div>
+      </div>
     </div>
   )
 }

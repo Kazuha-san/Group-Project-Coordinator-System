@@ -1,7 +1,17 @@
+import { useCallback, useState } from 'react'
+import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
+import { useToast } from '@/contexts/ToastContext'
+import { aiApi } from '@/services/api'
 
 export default function ProgressDashboard() {
+  const { projectId } = useParams()
   const { dashboardStats, upcomingDeadlines } = useApp()
+  const { showToast } = useToast()
+  const [summary, setSummary] = useState(null)
+  const [timelineReport, setTimelineReport] = useState('')
+  const [loadingSummary, setLoadingSummary] = useState(false)
+  const [loadingTimeline, setLoadingTimeline] = useState(false)
   const {
     tasksCompleted,
     totalTasks,
@@ -10,6 +20,37 @@ export default function ProgressDashboard() {
     overallProgress,
     statusCounts = {}
   } = dashboardStats
+
+  const fetchSummary = useCallback(async (includeTimeline = false) => {
+    if (!projectId) return
+    if (includeTimeline) {
+      setLoadingTimeline(true)
+    } else {
+      setLoadingSummary(true)
+      setTimelineReport('')
+    }
+
+    try {
+      const res = await aiApi.getSummary(projectId, { includeTimeline })
+      setSummary(res.summary || '')
+      if (includeTimeline) {
+        setTimelineReport(res.timeline_report || 'No timeline report was returned.')
+      }
+      showToast(includeTimeline ? 'Timeline report generated!' : 'Overall report generated!', 'success')
+    } catch {
+      showToast(includeTimeline ? 'Failed to generate timeline report.' : 'Failed to generate overall report.', 'error')
+    } finally {
+      if (includeTimeline) {
+        setLoadingTimeline(false)
+      } else {
+        setLoadingSummary(false)
+      }
+    }
+  }, [projectId, showToast])
+
+  const defaultOverallReport = overallProgress >= 100 && totalTasks > 0
+    ? `The project is 100% complete. Congratulations to the whole team: all ${totalTasks} tracked task${totalTasks === 1 ? '' : 's'} are done, and there is no remaining work in the dashboard. Generate the overall report for a fuller final review, submission, and archive summary.`
+    : `The project is ${overallProgress}% complete with ${tasksCompleted || 0} of ${totalTasks || 0} tasks marked done. Generate an overall report for the latest summariser output.`
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6 animate-fade-in">
@@ -62,39 +103,79 @@ export default function ProgressDashboard() {
 
       {/* Bottom Grid */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {/* Progress */}
-        <div className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm p-6 md:col-span-2 flex flex-col">
-          <div className="flex justify-between items-center mb-6">
-            <h3 className="text-xl font-semibold text-[#131b2e]">Project Progression</h3>
-            <button className="text-[#3525cd] hover:bg-[#f2f3ff] p-2 rounded-full transition-colors">
-              <span className="material-symbols-outlined">more_vert</span>
-            </button>
+        <div className="md:col-span-2 space-y-6">
+          {/* Progress */}
+          <div className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm p-6 flex flex-col">
+            <div className="flex justify-between items-center mb-6">
+              <h3 className="text-xl font-semibold text-[#131b2e]">Project Progression</h3>
+              <button className="text-[#3525cd] hover:bg-[#f2f3ff] p-2 rounded-full transition-colors">
+                <span className="material-symbols-outlined">more_vert</span>
+              </button>
+            </div>
+            <div className="flex-1 flex flex-col justify-center">
+              <div className="flex justify-between mb-2">
+                <span className="text-sm font-medium text-[#464555]">Overall Completion</span>
+                <span className="text-sm font-semibold text-[#3525cd]">{overallProgress}%</span>
+              </div>
+              <div className="w-full bg-[#e2e7ff] rounded-full h-3 mb-8 overflow-hidden">
+                <div className="bg-[#3525cd] h-3 rounded-full transition-all duration-1000" style={{ width: `${overallProgress}%` }} />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
+                  <p className="text-xs font-bold text-[#464555] mb-1 uppercase">To Do</p>
+                  <p className="text-xl font-semibold text-[#131b2e]">{statusCounts.todo || 0}</p>
+                </div>
+                <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
+                  <p className="text-xs font-bold text-[#464555] mb-1 uppercase">In Progress</p>
+                  <p className="text-xl font-semibold text-[#131b2e]">{statusCounts.in_progress || 0}</p>
+                </div>
+                <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
+                  <p className="text-xs font-bold text-[#464555] mb-1 uppercase">Done</p>
+                  <p className="text-xl font-semibold text-[#131b2e]">{statusCounts.done || 0}</p>
+                </div>
+                <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
+                  <p className="text-xs font-bold text-[#464555] mb-1 uppercase">Total Tasks</p>
+                  <p className="text-xl font-semibold text-[#131b2e]">{totalTasks || 0}</p>
+                </div>
+              </div>
+            </div>
           </div>
-          <div className="flex-1 flex flex-col justify-center">
-            <div className="flex justify-between mb-2">
-              <span className="text-sm font-medium text-[#464555]">Overall Completion</span>
-              <span className="text-sm font-semibold text-[#3525cd]">{overallProgress}%</span>
+
+          {/* Summariser Agent */}
+          <div className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm p-6">
+            <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between mb-5">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-[#3525cd]">summarize</span>
+                  <h3 className="text-xl font-semibold text-[#131b2e]">Summariser Agent</h3>
+                </div>
+                <p className="text-sm text-[#515f74] mt-1">Generate an overall project report, with an optional timeline report when needed.</p>
+              </div>
+              <div className="flex flex-wrap gap-3">
+                <button onClick={() => fetchSummary(false)} disabled={loadingSummary || loadingTimeline} className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50">
+                  <span className={`material-symbols-outlined text-lg ${loadingSummary ? 'animate-spin' : ''}`}>{loadingSummary ? 'progress_activity' : 'auto_awesome'}</span>
+                  {loadingSummary ? 'Generating...' : 'Overall Report'}
+                </button>
+                <button onClick={() => fetchSummary(true)} disabled={loadingSummary || loadingTimeline} className="bg-white text-[#3525cd] border border-[#c3c0ff] px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#f2f3ff] transition-colors flex items-center gap-2 disabled:opacity-50">
+                  <span className={`material-symbols-outlined text-lg ${loadingTimeline ? 'animate-spin' : ''}`}>{loadingTimeline ? 'progress_activity' : 'timeline'}</span>
+                  {loadingTimeline ? 'Building...' : 'Timeline Report'}
+                </button>
+              </div>
             </div>
-            <div className="w-full bg-[#e2e7ff] rounded-full h-3 mb-8 overflow-hidden">
-              <div className="bg-[#3525cd] h-3 rounded-full transition-all duration-1000" style={{ width: `${overallProgress}%` }} />
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
-                <p className="text-xs font-bold text-[#464555] mb-1 uppercase">To Do</p>
-                <p className="text-xl font-semibold text-[#131b2e]">{statusCounts.todo || 0}</p>
+
+            <div className="rounded-lg border border-[#eaedff] bg-[#faf8ff] p-5 space-y-5">
+              <div>
+                <h4 className="text-sm font-bold text-[#131b2e] mb-2 uppercase">Overall Report</h4>
+                <p className="text-sm leading-6 text-[#464555] whitespace-pre-line">
+                  {summary || defaultOverallReport}
+                </p>
               </div>
-              <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
-                <p className="text-xs font-bold text-[#464555] mb-1 uppercase">In Progress</p>
-                <p className="text-xl font-semibold text-[#131b2e]">{statusCounts.in_progress || 0}</p>
-              </div>
-              <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
-                <p className="text-xs font-bold text-[#464555] mb-1 uppercase">Done</p>
-                <p className="text-xl font-semibold text-[#131b2e]">{statusCounts.done || 0}</p>
-              </div>
-              <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
-                <p className="text-xs font-bold text-[#464555] mb-1 uppercase">Total Tasks</p>
-                <p className="text-xl font-semibold text-[#131b2e]">{totalTasks || 0}</p>
-              </div>
+              {timelineReport && (
+                <div className="border-t border-[#d8d6e8] pt-5">
+                  <h4 className="text-sm font-bold text-[#131b2e] mb-2 uppercase">Timeline Report</h4>
+                  <p className="text-sm leading-6 text-[#464555] whitespace-pre-line">{timelineReport}</p>
+                </div>
+              )}
             </div>
           </div>
         </div>

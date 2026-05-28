@@ -62,13 +62,35 @@ async def get_bottlenecks(request: Request, project_id: str, current_user: dict 
 
 @router.get("/steps/{project_id}/{user_id}")
 @limiter.limit("5/minute")
-async def stream_steps(request: Request, project_id: str, user_id: str, focus: str | None = Query(None), current_user: dict = Depends(get_current_user)):
+async def stream_steps(
+    request: Request,
+    project_id: str,
+    user_id: str,
+    focus: str | None = Query(None),
+    mode: str | None = Query(None),
+    task_id: str | None = Query(None),
+    task_title: str | None = Query(None),
+    task_description: str | None = Query(None),
+    task_status: str | None = Query(None),
+    task_due_date: str | None = Query(None),
+    current_user: dict = Depends(get_current_user),
+):
     if user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="You can only stream steps for yourself")
 
     async def streamer():
         try:
-            async for chunk in stream_steps_for_member(project_id, user_id, focus):
+            async for chunk in stream_steps_for_member(
+                project_id,
+                user_id,
+                focus,
+                mode,
+                task_id,
+                task_title,
+                task_description,
+                task_status,
+                task_due_date,
+            ):
                 yield chunk
         except Exception as exc:
             yield f"\n[ERROR] {str(exc)}"
@@ -88,9 +110,14 @@ async def get_deadline(request: Request, project_id: str, current_user: dict = D
 
 @router.get("/summary/{project_id}")
 @limiter.limit("5/minute")
-async def get_summary(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
+async def get_summary(
+    request: Request,
+    project_id: str,
+    include_timeline: bool = Query(False),
+    current_user: dict = Depends(get_current_user),
+):
     try:
-        result = await run_summary_agent(project_id)
+        result = await run_summary_agent(project_id, include_timeline=include_timeline)
         return JSONResponse(content=result)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
