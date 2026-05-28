@@ -18,6 +18,7 @@ from app.core.gmail import _send_email
 from app.core.supabase import db
 
 router = APIRouter()
+DEFAULT_FRONTEND_URL = "https://group-project-coordinator-system-sagar-s-projects9.vercel.app"
 
 
 # ── Pydantic schemas ──────────────────────────────────────────────────────────
@@ -108,7 +109,7 @@ async def send_deadline_warning(body: DeadlineWarningRequest, current_user: dict
     project_name = project.get("name", "Your Project")
     subject = f"[{project_name}] ⚠️ Deadline Warning — {days_left} day(s) left"
     dashboard_url = (
-        f"{os.environ.get('FRONTEND_URL', 'http://localhost:5173').rstrip('/')}"
+        f"{os.environ.get('FRONTEND_URL', DEFAULT_FRONTEND_URL).rstrip('/')}"
         f"/?project_id={body.project_id}"
     )
 
@@ -165,7 +166,7 @@ async def send_milestone_warning(body: MilestoneWarningRequest, current_user: di
     project_name = project.get("name", "Your Project")
     subject = f"[{project_name}] ⚠️ Milestone Due Soon — {body.milestone_title}"
     dashboard_url = (
-        f"{os.environ.get('FRONTEND_URL', 'http://localhost:5173').rstrip('/')}"
+        f"{os.environ.get('FRONTEND_URL', DEFAULT_FRONTEND_URL).rstrip('/')}"
         f"/?project_id={body.project_id}"
     )
 

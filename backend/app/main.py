@@ -55,7 +55,8 @@ app = FastAPI(title=os.environ.get("APP_NAME", "Project API"), version=os.enviro
 # CORS — allows the React frontend to talk to this backend
 # Note: GitHub Actions agent trigger endpoints do NOT require CORS headers
 # because they are server-to-server calls via curl, not browser calls.
-frontend_origins = os.environ.get("FRONTEND_URL", "http://localhost:5173")
+PRODUCTION_FRONTEND_URL = "https://group-project-coordinator-system-sagar-s-projects9.vercel.app"
+frontend_origins = os.environ.get("FRONTEND_URL", PRODUCTION_FRONTEND_URL)
 
 if frontend_origins.strip() == "*":
     allow_origins = ["*"]
@@ -63,8 +64,11 @@ else:
     allow_origins = [u.strip() for u in frontend_origins.split(",") if u.strip()]
 
 dev_origins = [
+    PRODUCTION_FRONTEND_URL,
     "http://localhost:5173",
     "http://localhost:5173/",
+    "http://localhost:3000",
+    "http://localhost:3000/",
     "http://localhost:5174",
     "http://localhost:5174/",
     "http://127.0.0.1:5173",
@@ -106,3 +110,9 @@ app.include_router(agents_router.router, prefix="/api/agents", tags=["Agents"])
 @app.get("/")
 def health_check():
     return {"status": "ok", "message": "Project backend is running"}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", 8000)))

@@ -12,15 +12,23 @@ import httpx
 logger = logging.getLogger(__name__)
 
 
+def _required_env(*names: str) -> str:
+    for name in names:
+        value = os.environ.get(name)
+        if value:
+            return value
+    raise KeyError("Missing required environment variable: " + " or ".join(names))
+
+
 async def _get_gmail_access_token() -> str:
     """Exchange the stored OAuth2 refresh token for a short-lived access token."""
     async with httpx.AsyncClient() as client:
         response = await client.post(
             "https://oauth2.googleapis.com/token",
             data={
-                "client_id": os.environ["GOOGLE_CLIENT_ID"],
-                "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
-                "refresh_token": os.environ["GOOGLE_REFRESH_TOKEN"],
+                "client_id": _required_env("GMAIL_CLIENT_ID", "GOOGLE_CLIENT_ID"),
+                "client_secret": _required_env("GMAIL_CLIENT_SECRET", "GOOGLE_CLIENT_SECRET"),
+                "refresh_token": _required_env("GMAIL_REFRESH_TOKEN", "GOOGLE_REFRESH_TOKEN"),
                 "grant_type": "refresh_token",
             },
         )

@@ -3,6 +3,8 @@
  */
 import { supabase } from '../lib/supabase'
 
+const API_TIMEOUT_MS = 10000
+
 export const API_BASE_URL = (() => {
   const configured = (import.meta.env.VITE_API_URL || '').trim()
   if (configured) return configured.replace(/\/+$/, '')
@@ -18,9 +20,28 @@ async function getToken() {
   return session?.access_token || null
 }
 
+export async function apiFetch(url, options = {}) {
+  const controller = new AbortController()
+  const timeoutId = window.setTimeout(() => controller.abort(), API_TIMEOUT_MS)
+
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: options.signal || controller.signal,
+    })
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Backend did not respond within 10 seconds. Please try again.')
+    }
+    throw err
+  } finally {
+    window.clearTimeout(timeoutId)
+  }
+}
+
 async function request(path, options = {}) {
   const token = await getToken()
-  const res = await fetch(`${getApiBaseUrl()}${path}`, {
+  const res = await apiFetch(`${getApiBaseUrl()}${path}`, {
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
@@ -239,7 +260,7 @@ export const aiApi = {
     if (taskStatus) params.set('task_status', taskStatus)
     if (taskDueDate) params.set('task_due_date', taskDueDate)
     const query = params.toString() ? `?${params.toString()}` : ''
-    return fetch(`${getApiBaseUrl()}/api/agents/steps/${projectId}/${userId}${query}`, {
+    return apiFetch(`${getApiBaseUrl()}/api/agents/steps/${projectId}/${userId}${query}`, {
       headers: token ? { 'Authorization': `Bearer ${token}` } : {},
     })
   },

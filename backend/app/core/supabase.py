@@ -24,13 +24,13 @@ load_dotenv()
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 # print("SUPABASE_URL:", repr(SUPABASE_URL))
 
-SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_KEY")
 # Safety check
 if not SUPABASE_URL:
     raise ValueError("SUPABASE_URL is missing from your .env file")
 
 if not SUPABASE_SERVICE_ROLE_KEY:
-    raise ValueError("SUPABASE_SERVICE_ROLE_KEY is missing from your .env file")
+    raise ValueError("SUPABASE_SERVICE_ROLE_KEY or SUPABASE_KEY is missing from your environment")
 
 # Create the Supabase client
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)

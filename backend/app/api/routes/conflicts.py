@@ -17,6 +17,7 @@ from app.core.gmail import _send_email as _send_leader_notification
 from app.core.supabase import db
 
 router = APIRouter()
+DEFAULT_FRONTEND_URL = "https://group-project-coordinator-system-sagar-s-projects9.vercel.app"
 
 
 class RaiseConflictRequest(BaseModel):
@@ -510,7 +511,7 @@ async def raise_conflict(body: RaiseConflictRequest, current_user: dict = Depend
     leader = users.get(project.get("leader_id")) or {}
     if leader.get("email"):
         conflict_link = (
-            f"{os.environ.get('FRONTEND_URL', 'http://localhost:5173').rstrip('/')}"
+            f"{os.environ.get('FRONTEND_URL', DEFAULT_FRONTEND_URL).rstrip('/')}"
             f"/?project_id={body.project_id}&user_id={project.get('leader_id')}&conflict_id={conflict_id}"
         )
         subject = f"[{project.get('name', 'Project')}] New Conflict Raised — {body.type} ({body.severity})"

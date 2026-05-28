@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useCallback, useMemo, useEffect } 
 import { supabase } from '../lib/supabase'
 import {
   API_BASE_URL,
+  apiFetch,
   userApi,
   projectApi,
   taskApi,
@@ -697,7 +698,7 @@ function AppProvider({ children }) {
   const syncUserProfile = async (sessionInstance) => {
     try {
       // Safety net user sync — capture response headers to detect newly-created users
-      const syncRes = await fetch(`${apiBase}/api/users/sync`, {
+      const syncRes = await apiFetch(`${apiBase}/api/users/sync`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -715,7 +716,7 @@ function AppProvider({ children }) {
         return
       }
       // Fetch user profile
-      const res = await fetch(`${apiBase}/api/users/me`, {
+      const res = await apiFetch(`${apiBase}/api/users/me`, {
         headers: { 'Authorization': `Bearer ${sessionInstance.access_token}` },
       })
       if (res.ok) {

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useApp } from '../contexts/AppContext.jsx'
 import { useToast } from '../contexts/ToastContext.jsx'
-import { API_BASE_URL } from '../services/api'
+import { API_BASE_URL, apiFetch } from '../services/api'
 
 function ProviderIcon({ provider }) {
   if (provider === 'google') {
@@ -282,7 +282,7 @@ export default function LoginPage() {
     if (!trimmed) return showToast('Enter an email address', 'error')
     setSubmitting(true)
     try {
-      const res = await fetch(`${apiBase}/api/users/check-email`, {
+      const res = await apiFetch(`${apiBase}/api/users/check-email`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: trimmed }),
