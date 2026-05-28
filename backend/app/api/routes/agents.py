@@ -113,11 +113,19 @@ async def get_deadline(request: Request, project_id: str, current_user: dict = D
 async def get_summary(
     request: Request,
     project_id: str,
-    include_timeline: bool = Query(False),
+    summary_type: str = Query("leader"),
     current_user: dict = Depends(get_current_user),
 ):
     try:
-        result = await run_summary_agent(project_id, include_timeline=include_timeline)
+        if summary_type not in {"leader", "member"}:
+            raise HTTPException(status_code=400, detail="summary_type must be 'leader' or 'member'")
+        result = await run_summary_agent(
+            project_id,
+            summary_type=summary_type,
+            user_id=current_user["user_id"] if summary_type == "member" else None,
+        )
         return JSONResponse(content=result)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))

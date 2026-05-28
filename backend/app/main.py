@@ -33,8 +33,8 @@ async def lifespan(app: FastAPI):
             # Run bottleneck analysis once per day across projects
             from app.core.scheduler import poll_project_bottlenecks, poll_project_deadlines, poll_project_summaries
             scheduler.add_job(poll_project_bottlenecks, "interval", hours=24, id="bottleneck_poll_all_projects", replace_existing=True)
-            # Run deadline checks once per day
-            scheduler.add_job(poll_project_deadlines, "interval", hours=24, id="deadline_poll_all_projects", replace_existing=True)
+            # Refresh shared project timelines twice per day
+            scheduler.add_job(poll_project_deadlines, "interval", hours=12, id="deadline_poll_all_projects", replace_existing=True)
             # Run daily summaries once per day
             scheduler.add_job(poll_project_summaries, "interval", hours=24, id="summary_poll_all_projects", replace_existing=True)
             scheduler.start()

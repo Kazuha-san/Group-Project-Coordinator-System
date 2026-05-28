@@ -4,7 +4,7 @@ import { useToast } from '@/contexts/ToastContext'
 import { aiApi } from '@/services/api'
 
 export default function AIInsightsPage() {
-  const { dashboardStats, conflictList } = useApp()
+  const { dashboardStats, conflictList, teamPerformance } = useApp()
   const { showToast } = useToast()
   const { activeBlockers } = dashboardStats
   const unresolvedConflicts = conflictList.filter(c => c.status !== 'resolved')
@@ -101,6 +101,28 @@ export default function AIInsightsPage() {
             </div>
           )}
         </div>
+
+        <section className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
+          <div className="mb-4">
+            <h3 className="text-xl font-semibold text-[#131b2e]">Team Performance</h3>
+            <p className="text-sm text-[#464555]">Comparative task and repository activity scores for bottleneck review.</p>
+          </div>
+          <div className="space-y-4">
+            {teamPerformance.length > 0 ? teamPerformance.map((p, i) => (
+              <div key={i} className="flex items-center gap-4">
+                <div className={`w-28 text-right text-sm font-medium truncate ${p.isMe ? 'text-[#3525cd] font-bold' : 'text-[#464555]'}`}>{p.name}</div>
+                <div className="flex-1 h-6 bg-[#dae2fd] rounded-r-sm overflow-hidden">
+                  <div className={`h-full rounded-r-sm transition-all duration-1000 ${p.isMe ? 'bg-[#3525cd]' : 'bg-[#c7c4d8]'}`} style={{ width: `${p.score}%` }} />
+                </div>
+                <div className={`w-8 text-sm font-medium ${p.isMe ? 'text-[#3525cd] font-bold' : 'text-[#464555]'}`}>{p.score}</div>
+              </div>
+            )) : (
+              <div className="rounded-lg border border-dashed border-[#c7c4d8] bg-[#faf8ff] p-4 text-sm text-[#464555]">
+                Team performance appears here once members have tasks or GitHub activity.
+              </div>
+            )}
+          </div>
+        </section>
       </div>
     </div>
   )

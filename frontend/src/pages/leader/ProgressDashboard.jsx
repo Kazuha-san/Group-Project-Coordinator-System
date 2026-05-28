@@ -9,9 +9,7 @@ export default function ProgressDashboard() {
   const { dashboardStats, upcomingDeadlines } = useApp()
   const { showToast } = useToast()
   const [summary, setSummary] = useState(null)
-  const [timelineReport, setTimelineReport] = useState('')
   const [loadingSummary, setLoadingSummary] = useState(false)
-  const [loadingTimeline, setLoadingTimeline] = useState(false)
   const {
     tasksCompleted,
     totalTasks,
@@ -21,30 +19,18 @@ export default function ProgressDashboard() {
     statusCounts = {}
   } = dashboardStats
 
-  const fetchSummary = useCallback(async (includeTimeline = false) => {
+  const fetchSummary = useCallback(async () => {
     if (!projectId) return
-    if (includeTimeline) {
-      setLoadingTimeline(true)
-    } else {
-      setLoadingSummary(true)
-      setTimelineReport('')
-    }
+    setLoadingSummary(true)
 
     try {
-      const res = await aiApi.getSummary(projectId, { includeTimeline })
+      const res = await aiApi.getSummary(projectId, { summaryType: 'leader' })
       setSummary(res.summary || '')
-      if (includeTimeline) {
-        setTimelineReport(res.timeline_report || 'No timeline report was returned.')
-      }
-      showToast(includeTimeline ? 'Timeline report generated!' : 'Overall report generated!', 'success')
+      showToast('Overall report generated!', 'success')
     } catch {
-      showToast(includeTimeline ? 'Failed to generate timeline report.' : 'Failed to generate overall report.', 'error')
+      showToast('Failed to generate overall report.', 'error')
     } finally {
-      if (includeTimeline) {
-        setLoadingTimeline(false)
-      } else {
-        setLoadingSummary(false)
-      }
+      setLoadingSummary(false)
     }
   }, [projectId, showToast])
 
@@ -149,16 +135,12 @@ export default function ProgressDashboard() {
                   <span className="material-symbols-outlined text-[#3525cd]">summarize</span>
                   <h3 className="text-xl font-semibold text-[#131b2e]">Summariser Agent</h3>
                 </div>
-                <p className="text-sm text-[#515f74] mt-1">Generate an overall project report, with an optional timeline report when needed.</p>
+                <p className="text-sm text-[#515f74] mt-1">Generate the leader overall progress summary with GitHub, conflict, and deadline status.</p>
               </div>
               <div className="flex flex-wrap gap-3">
-                <button onClick={() => fetchSummary(false)} disabled={loadingSummary || loadingTimeline} className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50">
+                <button onClick={fetchSummary} disabled={loadingSummary} className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50">
                   <span className={`material-symbols-outlined text-lg ${loadingSummary ? 'animate-spin' : ''}`}>{loadingSummary ? 'progress_activity' : 'auto_awesome'}</span>
                   {loadingSummary ? 'Generating...' : 'Overall Report'}
-                </button>
-                <button onClick={() => fetchSummary(true)} disabled={loadingSummary || loadingTimeline} className="bg-white text-[#3525cd] border border-[#c3c0ff] px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#f2f3ff] transition-colors flex items-center gap-2 disabled:opacity-50">
-                  <span className={`material-symbols-outlined text-lg ${loadingTimeline ? 'animate-spin' : ''}`}>{loadingTimeline ? 'progress_activity' : 'timeline'}</span>
-                  {loadingTimeline ? 'Building...' : 'Timeline Report'}
                 </button>
               </div>
             </div>
@@ -170,12 +152,6 @@ export default function ProgressDashboard() {
                   {summary || defaultOverallReport}
                 </p>
               </div>
-              {timelineReport && (
-                <div className="border-t border-[#d8d6e8] pt-5">
-                  <h4 className="text-sm font-bold text-[#131b2e] mb-2 uppercase">Timeline Report</h4>
-                  <p className="text-sm leading-6 text-[#464555] whitespace-pre-line">{timelineReport}</p>
-                </div>
-              )}
             </div>
           </div>
         </div>

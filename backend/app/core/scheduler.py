@@ -39,7 +39,7 @@ async def poll_project_bottlenecks() -> None:
 
 
 async def poll_project_deadlines() -> None:
-    """Run the deadline agent for every project (scheduled job)."""
+    """Refresh the timeline agent for every project (scheduled job)."""
     from app.agents.deadline import run_deadline_agent
 
     result = db.table("projects").select("id").execute()

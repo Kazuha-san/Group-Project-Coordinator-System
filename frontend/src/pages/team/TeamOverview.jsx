@@ -1,14 +1,20 @@
-import { useNavigate } from 'react-router-dom'
+import { useCallback, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
+import { useToast } from '@/contexts/ToastContext'
+import { aiApi } from '@/services/api'
 
 export default function TeamOverview() {
-  const { user, assignedTasksList, teamPerformance, githubSnapshot } = useApp()
+  const { user, assignedTasksList, githubSnapshot } = useApp()
+  const { projectId } = useParams()
+  const { showToast } = useToast()
   const navigate = useNavigate()
+  const [taskSummaries, setTaskSummaries] = useState([])
+  const [loadingSummaries, setLoadingSummaries] = useState(false)
 
   const done = assignedTasksList.filter(task => task.status === 'Done' || task.done).length
   const total = assignedTasksList.length
   const pct = total > 0 ? Math.round((done / total) * 100) : 0
-  const myPerformance = teamPerformance.find(member => member.isMe)
   const githubUsername = (user.github_username || '').toLowerCase()
   const userName = (user.name || '').toLowerCase()
   const myCommits = (githubSnapshot?.commits || []).filter(commit => {
@@ -17,6 +23,20 @@ export default function TeamOverview() {
     return (githubUsername && authorLogin === githubUsername) ||
       (userName && authorName.includes(userName))
   }).length
+
+  const fetchPersonalSummary = useCallback(async () => {
+    if (!projectId) return
+    setLoadingSummaries(true)
+    try {
+      const res = await aiApi.getSummary(projectId, { summaryType: 'member' })
+      setTaskSummaries(res.task_summaries || [])
+      showToast('Personal task summaries generated!', 'success')
+    } catch {
+      showToast('Failed to generate personal task summaries.', 'error')
+    } finally {
+      setLoadingSummaries(false)
+    }
+  }, [projectId, showToast])
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto animate-fade-in">
@@ -42,7 +62,7 @@ export default function TeamOverview() {
             {[
               { icon: 'checklist', bg: 'bg-[#d5e3fc]', value: done, label: 'Tasks Completed' },
               { icon: 'commit', bg: 'bg-[#dae2fd]', value: myCommits, label: 'Code Commits' },
-              { icon: 'military_tech', bg: 'bg-[#a44100]', value: myPerformance?.score || 0, label: 'Overall Score' }
+              { icon: 'assignment', bg: 'bg-[#a44100]', value: total, label: 'Assigned Tasks' }
             ].map((s, i) => (
               <div key={i} className="bg-[#faf8ff] border border-[#c7c4d8] rounded-lg p-4 flex items-center gap-4 min-w-[200px]">
                 <div className={`w-10 h-10 rounded-full flex items-center justify-center text-[#3525cd] ${s.bg}`}>
@@ -83,22 +103,33 @@ export default function TeamOverview() {
         </section>
 
         <section className="lg:col-span-12 bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-          <div className="mb-4">
-            <h3 className="text-xl font-semibold text-[#131b2e]">Team Performance</h3>
-            <p className="text-sm text-[#464555]">Comparative scores across members.</p>
+          <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between mb-5">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-[#3525cd]">summarize</span>
+                <h3 className="text-xl font-semibold text-[#131b2e]">Personal Task Summariser</h3>
+              </div>
+              <p className="text-sm text-[#464555] mt-1">Short summaries and status notes for tasks assigned to you.</p>
+            </div>
+            <button onClick={fetchPersonalSummary} disabled={loadingSummaries} className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50">
+              <span className={`material-symbols-outlined text-lg ${loadingSummaries ? 'animate-spin' : ''}`}>{loadingSummaries ? 'progress_activity' : 'auto_awesome'}</span>
+              {loadingSummaries ? 'Generating...' : 'Generate Summary'}
+            </button>
           </div>
-          <div className="space-y-4">
-            {teamPerformance.length > 0 ? teamPerformance.map((p, i) => (
-              <div key={i} className="flex items-center gap-4">
-                <div className={`w-24 text-right text-sm font-medium truncate ${p.isMe ? 'text-[#3525cd] font-bold' : 'text-[#464555]'}`}>{p.name}</div>
-                <div className="flex-1 h-6 bg-[#dae2fd] rounded-r-sm overflow-hidden">
-                  <div className={`h-full rounded-r-sm transition-all duration-1000 ${p.isMe ? 'bg-[#3525cd]' : 'bg-[#c7c4d8]'}`} style={{ width: `${p.score}%` }} />
+
+          <div className="space-y-3">
+            {taskSummaries.length > 0 ? taskSummaries.map(task => (
+              <div key={task.task_id || task.title} className="rounded-lg border border-[#eaedff] bg-[#faf8ff] p-4">
+                <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
+                  <h4 className="text-sm font-semibold text-[#131b2e]">{task.title}</h4>
+                  <span className="inline-flex w-fit items-center rounded-full bg-[#dae2fd] px-2.5 py-1 text-[11px] font-bold uppercase text-[#464555]">Task Status</span>
                 </div>
-                <div className={`w-8 text-sm font-medium ${p.isMe ? 'text-[#3525cd] font-bold' : 'text-[#464555]'}`}>{p.score}</div>
+                <p className="text-sm leading-6 text-[#464555] mt-2">{task.summary}</p>
+                <p className="text-sm leading-6 text-[#131b2e] mt-2 whitespace-pre-line">{task.status}</p>
               </div>
             )) : (
               <div className="rounded-lg border border-dashed border-[#c7c4d8] bg-[#faf8ff] p-4 text-sm text-[#464555]">
-                Team performance appears here once members have tasks or GitHub activity.
+                Generate a personal summary to review every task assigned to you.
               </div>
             )}
           </div>

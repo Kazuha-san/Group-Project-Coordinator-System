@@ -10,7 +10,7 @@ import TeamConflictPage from '@/pages/team/TeamConflictPage'
 import ConflictDetailsPage from '@/pages/leader/ConflictDetailsPage'
 
 const teamNavItems = [
-  { path: 'overview', icon: 'dashboard', label: 'Team Overview' },
+  { path: 'overview', icon: 'dashboard', label: 'Personal Overview' },
   { path: 'tasks', icon: 'task_alt', label: 'Assigned Tasks' },
   { path: 'timeline', icon: 'timeline', label: 'Timeline View' },
   { path: 'github', icon: 'terminal', label: 'GitHub Monitor' },

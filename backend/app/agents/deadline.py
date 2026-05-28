@@ -1,77 +1,27 @@
 """
-deadline.py — Deadline Tracking Agent
-Breaks the final project deadline into internal milestones.
-Also checks daily if the team is on track and sends warnings.
-"""
+Timeline Agent.
 
-"""
-deadline_agent.py — Deadline Tracking Agent
-Using Gemini 2.5 Flash (matches ProjectSync tech stack)
-
-Usage:
-    python deadline_agent.py
-
-Requires:
-    pip install google-generativeai
-    export GEMINI_API_KEY="your-key-here"
+Builds a shared project timeline from project dates, task due dates, task
+completion state, and generated milestones. The same payload is shown to both
+leaders and team members.
 """
 
 import asyncio
 import json
 import logging
 import re
-from datetime import date, datetime
+import uuid
+from datetime import date, datetime, timedelta
 from typing import List
 
 from app.core.gemini import client, flash_config
 from app.core.supabase import db
-import uuid
 
 logger = logging.getLogger(__name__)
 
 
-# ── HELPERS ───────────────────────────────────────────────────────────────────
-def get_progress_pct(project_stats: dict) -> int:
-    total = project_stats.get("total_tasks") or 0
-    done = project_stats.get("done_tasks") or 0
-    return round((done / total) * 100) if total else 0
-
-
-def days_until_deadline(project_deadline: str) -> int:
-    try:
-        return (date.fromisoformat(project_deadline) - date.today()).days
-    except Exception:
-        return 0
-
-
-def expected_progress_pct(project_stats: dict) -> int:
-    try:
-        created_at_str = project_stats.get("created_at")
-        if not created_at_str:
-            return 0
-        try:
-            start = datetime.fromisoformat(created_at_str.replace("Z", "+00:00")).date()
-        except ValueError:
-            start = date.fromisoformat(created_at_str)
-
-        deadline_str = project_stats.get("deadline")
-        if not deadline_str:
-            return 0
-        deadline = date.fromisoformat(deadline_str)
-
-        today = date.today()
-        total_days = (deadline - start).days
-        if total_days <= 0:
-            return 100
-        elapsed = (today - start).days
-        return round((elapsed / total_days) * 100)
-    except Exception:
-        return 0
-
-
 def _strip_fences(text: str) -> str:
-    """Remove accidental markdown code fences from model output."""
-    cleaned = text.strip()
+    cleaned = (text or "").strip()
     if cleaned.startswith("```") and cleaned.endswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
         cleaned = cleaned.rsplit("```", 1)[0].strip()
@@ -79,222 +29,328 @@ def _strip_fences(text: str) -> str:
 
 
 async def _ask(prompt: str) -> str:
-    """Call Gemini asynchronously and return stripped response text."""
     response = await client.aio.models.generate_content(
-        model='gemini-2.5-flash',
+        model="gemini-2.5-flash",
         contents=prompt,
-        config=flash_config
+        config=flash_config,
     )
     return _strip_fences(getattr(response, "text", getattr(response, "content", "")))
 
 
-# ── 1. GENERATE MILESTONES ────────────────────────────────────────────────────
-async def generate_milestones(project_id: str) -> list[dict]:
-    """
-    Asks Gemini to produce a milestone breakdown from today to the deadline.
-    Saves result to milestones_output.json.
-
-    In production: store in ai_outputs table (type='milestones').
-    """
-    logger.info("DEADLINE AGENT — Generating Milestones for project %s", project_id)
-
-    # 1) Fetch project
-    project_res = db.table("projects").select("id, name, deadline, created_at").eq("id", project_id).maybe_single().execute()
-    project_row = project_res.data or {}
-
-    # Compute task counts from the tasks table
-    tasks_res = db.table("tasks").select("id, status").eq("project_id", project_id).execute()
-    tasks_data = tasks_res.data or []
-
-    # Compute member count from project_members table
-    members_count_res = db.table("project_members").select("user_id").eq("project_id", project_id).execute()
-
-    project_stats = {
-        "id": project_row.get("id", project_id),
-        "name": project_row.get("name", "Unknown"),
-        "deadline": project_row.get("deadline"),
-        "total_tasks": len(tasks_data),
-        "done_tasks": sum(1 for t in tasks_data if t.get("status") in ("done", "completed")),
-        "member_count": len(members_count_res.data or []),
-        "created_at": project_row.get("created_at"),
-    }
-
-    today = date.today().isoformat()
-    days_left = days_until_deadline(project_stats.get("deadline") or "")
-    progress_pct = get_progress_pct(project_stats)
-
-    # 2) Fetch members
-    members_res = db.table("project_members").select("user_id, role, users(id, name)").eq("project_id", project_id).execute()
-    members_rows = members_res.data or []
-    members = []
-    for m in members_rows:
-        user = m.get("users") or {}
-        members.append({"name": user.get("name"), "done": 0, "total": 0})
-
-    members_text = "\n".join(f'- {m["name"]}: {m["done"]}/{m["total"]} tasks done' for m in members)
-
-    prompt = f"""
-You are helping a student team plan their project timeline.
-
-PROJECT: {project_stats.get('name')}
-Start Date: {today}
-Deadline: {project_stats.get('deadline')} ({days_left} days away)
-Total Tasks: {project_stats.get('total_tasks')}
-Current Progress: {project_stats.get('done_tasks')} done ({progress_pct}%)
-Team Size: {project_stats.get('member_count')} members
-
-TEAM PROGRESS:
-{members_text}
-
-Generate a milestone breakdown from today to the deadline.
-Create 4 to 5 milestones spaced evenly between today and the deadline.
-
-Each milestone must have:
-- id                  : "m1", "m2", etc.
-- title               : short milestone name (e.g. "Backend Auth Done")
-- target_date         : ISO date string between today and deadline
-- description         : what should be completed by this date
-- tasks_expected_done : how many of the {project_stats.get('total_tasks')} total tasks should be done by this date
-- completion_criteria : one sentence on how to know this milestone is achieved
-
-Return a JSON array ordered by target_date.
-"""
-
-    logger.debug("Requesting milestones from Gemini for project %s", project_stats.get("name"))
-
+def _parse_date(value: str | None):
+    if not value:
+        return None
     try:
-        raw = await _ask(prompt)
-        cleaned = _strip_fences(raw)
-        milestones: list[dict] = json.loads(cleaned)
-    except Exception as exc:
-        logger.warning("Gemini milestone generation failed, using fallback milestones: %s", exc)
-        # Create 4 realistic fallback milestones based on project deadline
-        from datetime import timedelta
-        deadline_str = project_stats.get("deadline")
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).date()
+    except ValueError:
         try:
-            d_date = date.fromisoformat(deadline_str) if deadline_str else date.today() + timedelta(days=14)
-        except Exception:
-            d_date = date.today() + timedelta(days=14)
-            
-        milestones = [
-            {
-                "id": "m1",
-                "title": "Milestone 1: Project Setup & Baseline",
-                "target_date": (date.today() + timedelta(days=3)).isoformat(),
-                "description": "Establish repository architecture and complete environment configurations.",
-                "tasks_expected_done": max(1, round(project_stats.get('total_tasks', 4) * 0.25)),
-                "completion_criteria": "All team members successfully bypass dev authentication and access the workspace dashboard."
-            },
-            {
-                "id": "m2",
-                "title": "Milestone 2: Functional Prototype Ready",
-                "target_date": (date.today() + timedelta(days=7)).isoformat(),
-                "description": "Implement core routing, data fetching services, and initial visual panels.",
-                "tasks_expected_done": max(2, round(project_stats.get('total_tasks', 4) * 0.50)),
-                "completion_criteria": "The core Kanban workspace operates smoothly with real-time updates and notifications."
-            },
-            {
-                "id": "m3",
-                "title": "Milestone 3: AI Integration & Edge Cases",
-                "target_date": (date.today() + timedelta(days=10)).isoformat(),
-                "description": "Integrate local agent fallbacks, state analysis flows, and user action trails.",
-                "tasks_expected_done": max(3, round(project_stats.get('total_tasks', 4) * 0.75)),
-                "completion_criteria": "The conflicts and bottleneck tabs operate securely with no blank page render loops."
-            },
-            {
-                "id": "m4",
-                "title": "Milestone 4: Final Testing & Optimization",
-                "target_date": d_date.isoformat(),
-                "description": "Conduct thorough visual polish, check responsiveness, and execute stress-testing profiles.",
-                "tasks_expected_done": project_stats.get('total_tasks', 4),
-                "completion_criteria": "The application deploys to the cloud infrastructure with full test suite coverage and 100% green builds."
-            }
-        ]
+            return date.fromisoformat(str(value)[:10])
+        except ValueError:
+            return None
 
-    logger.info("Generated %d milestones for project %s", len(milestones), project_stats.get("name"))
 
-    # Persist milestones to ai_outputs
-    try:
-        db.table("ai_outputs").insert({
-            "id": str(uuid.uuid4()),
-            "project_id": project_id,
-            "type": "milestones",
-            "content": milestones,
-            "created_at": today,
-        }).execute()
-    except Exception as exc:
-        logger.warning("Failed to insert milestones ai_output: %s", exc)
+def _days_until(value: str | None) -> int | None:
+    parsed = _parse_date(value)
+    if not parsed:
+        return None
+    return (parsed - date.today()).days
 
+
+def _progress_pct(total: int, done: int) -> int:
+    return round((done / total) * 100) if total else 0
+
+
+def _expected_progress_pct(start_value: str | None, deadline_value: str | None) -> int:
+    start = _parse_date(start_value)
+    deadline = _parse_date(deadline_value)
+    if not start or not deadline:
+        return 0
+    total_days = (deadline - start).days
+    if total_days <= 0:
+        return 100
+    elapsed = max(0, (date.today() - start).days)
+    return min(100, round((elapsed / total_days) * 100))
+
+
+def _fallback_milestones(project: dict, tasks: List[dict]) -> list[dict]:
+    start = _parse_date(project.get("created_at")) or date.today()
+    deadline = _parse_date(project.get("deadline")) or (date.today() + timedelta(days=14))
+    if deadline < start:
+        deadline = start + timedelta(days=1)
+
+    total_tasks = len(tasks)
+    span_days = max(1, (deadline - start).days)
+    fractions = [0.25, 0.5, 0.75, 1]
+    titles = ["Foundation Complete", "Core Features Ready", "Integration Review", "Final Submission Ready"]
+
+    milestones = []
+    for index, fraction in enumerate(fractions, start=1):
+        target = start + timedelta(days=round(span_days * fraction))
+        if target > deadline:
+            target = deadline
+        expected_done = min(total_tasks, max(1 if total_tasks else 0, round(total_tasks * fraction)))
+        milestones.append({
+            "id": f"m{index}",
+            "title": titles[index - 1],
+            "target_date": target.isoformat(),
+            "description": f"{expected_done} of {total_tasks} tracked task(s) should be complete by this point.",
+            "tasks_expected_done": expected_done,
+            "completion_criteria": "Kanban progress and repository work should match this milestone.",
+        })
     return milestones
 
 
-# ── 2. DAILY PROGRESS CHECK ───────────────────────────────────────────────────
-async def check_daily_progress(project_id: str, milestones: list[dict]) -> dict:
-    """
-    Compares actual vs expected progress, flags upcoming milestones,
-    and asks Gemini to write a warning message if the team is behind.
+async def generate_milestones(project: dict, tasks: List[dict], members: List[dict]) -> list[dict]:
+    total_tasks = len(tasks)
+    done_tasks = sum(1 for task in tasks if task.get("status") in ("done", "completed"))
+    days_left = _days_until(project.get("deadline"))
+    task_lines = "\n".join(
+        f'- "{task.get("title")}" | status: {task.get("status") or "todo"} | due: {task.get("due_date") or "no due date"}'
+        for task in tasks
+    ) or "- No tasks yet."
 
-    In production: send warning via Gmail API and save to ai_outputs.
-    """
-    logger.info("DEADLINE AGENT — Daily Progress Check for project %s", project_id)
+    prompt = f"""
+You are the project timeline agent for a student software project.
 
-    today = date.today().isoformat()
-    # Fetch project stats
-    project_res = db.table("projects").select("id, name, deadline, created_at").eq("id", project_id).maybe_single().execute()
-    project_row = project_res.data or {}
+PROJECT: {project.get('name')}
+Created: {project.get('created_at') or 'unknown'}
+Deadline: {project.get('deadline') or 'unknown'} ({days_left if days_left is not None else 'unknown'} days left)
+Team Size: {len(members)}
+Task Progress: {done_tasks}/{total_tasks} done
 
-    tasks_res = db.table("tasks").select("id, status").eq("project_id", project_id).execute()
-    tasks_data = tasks_res.data or []
+TASKS:
+{task_lines}
 
-    project_stats = {
-        "id": project_row.get("id", project_id),
-        "name": project_row.get("name", "Unknown"),
-        "deadline": project_row.get("deadline"),
-        "total_tasks": len(tasks_data),
-        "done_tasks": sum(1 for t in tasks_data if t.get("status") in ("done", "completed")),
-        "created_at": project_row.get("created_at"),
+Create 4 to 6 timeline milestones using the real project deadline and task due dates.
+Return JSON only as an array ordered by target_date.
+Each milestone must have: id, title, target_date, description, tasks_expected_done, completion_criteria.
+Do not invent external deliverables. Base the timeline on the tasks and dates above.
+"""
+
+    try:
+        parsed = json.loads(await _ask(prompt))
+        if isinstance(parsed, list) and parsed:
+            return parsed
+    except Exception as exc:
+        logger.warning("Timeline milestone generation failed, using fallback: %s", exc)
+    return _fallback_milestones(project, tasks)
+
+
+def _build_timeline_events(project: dict, tasks: List[dict], milestones: List[dict], member_names: dict) -> list[dict]:
+    events = []
+    start_date = _parse_date(project.get("created_at"))
+    if start_date:
+        events.append({
+            "id": "project-start",
+            "date": start_date.isoformat(),
+            "type": "project",
+            "title": "Project Started",
+            "description": f"{project.get('name') or 'Project'} workspace was created.",
+            "status": "done",
+        })
+
+    for milestone in milestones:
+        target_date = _parse_date(milestone.get("target_date"))
+        if not target_date:
+            continue
+        events.append({
+            "id": milestone.get("id") or f"milestone-{target_date.isoformat()}",
+            "date": target_date.isoformat(),
+            "type": "milestone",
+            "title": milestone.get("title") or "Timeline milestone",
+            "description": milestone.get("description") or milestone.get("completion_criteria") or "",
+            "status": "upcoming" if target_date >= date.today() else "past",
+            "tasks_expected_done": milestone.get("tasks_expected_done"),
+        })
+
+    for task in tasks:
+        due_date = _parse_date(task.get("due_date"))
+        if not due_date:
+            continue
+        status = task.get("status") or "todo"
+        events.append({
+            "id": task.get("id"),
+            "date": due_date.isoformat(),
+            "type": "task",
+            "title": task.get("title") or "Task due",
+            "description": task.get("description") or "",
+            "status": "done" if status in ("done", "completed") else ("overdue" if due_date < date.today() else status),
+            "assignee": member_names.get(task.get("assigned_to"), "Unassigned"),
+        })
+
+    deadline = _parse_date(project.get("deadline"))
+    if deadline:
+        events.append({
+            "id": "project-deadline",
+            "date": deadline.isoformat(),
+            "type": "deadline",
+            "title": "Project Deadline",
+            "description": f"Final deadline for {project.get('name') or 'this project'}.",
+            "status": "overdue" if deadline < date.today() else "upcoming",
+        })
+
+    return sorted(events, key=lambda event: (_parse_date(event.get("date")) or date.max, event.get("type") or ""))
+
+
+def _build_calendar_markers(events: List[dict]) -> list[dict]:
+    markers = []
+    for event in events:
+        markers.append({
+            "id": event.get("id"),
+            "date": event.get("date"),
+            "title": event.get("title"),
+            "type": event.get("type"),
+            "status": event.get("status"),
+            "assignee": event.get("assignee"),
+        })
+    return markers
+
+
+def _fallback_achieved_milestones(project: dict, tasks: List[dict], events: List[dict]) -> list[dict]:
+    achieved = []
+    done_tasks = [task for task in tasks if task.get("status") in ("done", "completed")]
+    if done_tasks:
+        achieved.append({
+            "title": "Completed Tasks Recorded",
+            "date": date.today().isoformat(),
+            "summary": f"{len(done_tasks)} task(s) are marked complete in {project.get('name') or 'the project'}.",
+        })
+
+    past_events = [event for event in events if (_parse_date(event.get("date")) or date.max) <= date.today()]
+    for event in past_events[:5]:
+        if event.get("type") in {"project", "milestone", "task"}:
+            achieved.append({
+                "title": event.get("title") or "Timeline item reached",
+                "date": event.get("date"),
+                "summary": event.get("description") or f"{event.get('title')} is now part of the project record.",
+            })
+    return achieved[:6]
+
+
+def _normalise_achieved_milestone(item: dict) -> dict | None:
+    if not isinstance(item, dict):
+        return None
+
+    title = str(item.get("title") or "").strip()
+    parsed_date = _parse_date(item.get("date"))
+    summary = str(item.get("summary") or "").strip()
+    if not title or not parsed_date:
+        return None
+
+    return {
+        "title": title,
+        "date": parsed_date.isoformat(),
+        "summary": summary or f"{title} is now part of the project record.",
     }
 
-    actual_pct = get_progress_pct(project_stats)
-    expected_pct = expected_progress_pct(project_stats)
-    days_left = days_until_deadline(project_stats.get("deadline") or "")
+
+def _merge_achieved_milestones(*groups: list[dict], limit: int = 6) -> list[dict]:
+    merged = []
+    seen = set()
+    for group in groups:
+        for item in group or []:
+            normalised = _normalise_achieved_milestone(item)
+            if not normalised:
+                continue
+            key = (normalised["title"].casefold(), normalised["date"])
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(normalised)
+
+    merged.sort(key=lambda item: item["date"], reverse=True)
+    return merged[:limit]
+
+
+def _load_archived_achieved_milestones(project_id: str) -> list[dict]:
+    try:
+        res = (
+            db.table("ai_outputs")
+            .select("content")
+            .eq("project_id", project_id)
+            .eq("type", "timeline")
+            .order("created_at", desc=True)
+            .limit(5)
+            .execute()
+        )
+    except Exception as exc:
+        logger.warning("Failed to load archived timeline milestones: %s", exc)
+        return []
+
+    archived = []
+    for row in res.data or []:
+        content = row.get("content") or {}
+        archived.extend(content.get("achieved_milestones") or [])
+    return _merge_achieved_milestones(archived)
+
+
+async def generate_achieved_milestones(project: dict, tasks: List[dict], events: List[dict]) -> list[dict]:
+    fallback = _fallback_achieved_milestones(project, tasks, events)
+    completed_text = "\n".join(
+        f'- "{task.get("title")}" completed, due {task.get("due_date") or "no due date"}'
+        for task in tasks
+        if task.get("status") in ("done", "completed")
+    ) or "- No completed tasks yet."
+    past_events_text = "\n".join(
+        f'- {event.get("date")}: {event.get("title")} ({event.get("type")})'
+        for event in events
+        if (_parse_date(event.get("date")) or date.max) <= date.today()
+    ) or "- No past timeline events yet."
+
+    prompt = f"""
+Act as the summariser agent for project milestones already achieved.
+
+PROJECT: {project.get('name')}
+
+COMPLETED TASKS:
+{completed_text}
+
+PAST TIMELINE EVENTS:
+{past_events_text}
+
+Return JSON only with this shape:
+{{"achieved":[{{"title":"", "date":"YYYY-MM-DD", "summary":""}}]}}
+
+Rules:
+- Only list milestones or work that has already happened.
+- Do not include future milestones or recommendations.
+- Keep each summary short and record-like.
+"""
+    try:
+        parsed = json.loads(await _ask(prompt))
+        achieved = parsed.get("achieved", []) if isinstance(parsed, dict) else []
+        if isinstance(achieved, list) and achieved:
+            return _merge_achieved_milestones(achieved, fallback)
+    except Exception as exc:
+        logger.warning("Achieved milestone summary failed, using fallback: %s", exc)
+    return fallback
+
+
+async def check_daily_progress(project: dict, tasks: List[dict], milestones: list[dict]) -> dict:
+    total_tasks = len(tasks)
+    done_tasks = sum(1 for task in tasks if task.get("status") in ("done", "completed"))
+    actual_pct = _progress_pct(total_tasks, done_tasks)
+    expected_pct = _expected_progress_pct(project.get("created_at"), project.get("deadline"))
+    days_left = _days_until(project.get("deadline"))
     is_behind = actual_pct < expected_pct
 
-    logger.info("Today=%s actual=%d expected=%d status=%s days_left=%d", today, actual_pct, expected_pct, ('BEHIND' if is_behind else 'ON_TRACK'), days_left)
-
-    # Check milestones due within 24 hours
-    upcoming = [m for m in milestones if 0 <= (date.fromisoformat(m.get("target_date")) - date.today()).days <= 1]
-
-    if upcoming:
-        logger.warning("%d milestone(s) due within 24 hours for project %s", len(upcoming), project_id)
+    upcoming = []
+    for milestone in milestones:
+        days = _days_until(milestone.get("target_date"))
+        if days is not None and 0 <= days <= 1:
+            upcoming.append(milestone)
 
     warning = None
     if is_behind:
-        warn_prompt = f"""
-The student project team is behind schedule.
+        warning = (
+            f"The project is {expected_pct - actual_pct}% behind the expected timeline. "
+            "Review overdue tasks and adjust the next milestone before the next check-in."
+        )
 
-PROJECT: {project_stats.get('name')}
-Deadline: {project_stats.get('deadline')} ({days_left} days left)
-Actual Progress: {actual_pct}%
-Expected Progress by today: {expected_pct}%
-Gap: {expected_pct - actual_pct}% behind
-
-Write a short warning message (3-4 sentences) for the project leader. Return plain text only.
-"""
-        try:
-            warn_raw = await _ask(warn_prompt)
-            warning = warn_raw.strip()
-        except Exception as exc:
-            logger.warning("Gemini warning generation failed, using fallback warning: %s", exc)
-            warning = f"Alert: The project team '{project_stats.get('name')}' is currently behind the expected milestone trajectory by {expected_pct - actual_pct}%. We recommend scheduling a brief alignment meeting today to adjust task distributions and clear active blockers."
-        logger.info("Generated warning message (len=%d)", len(warning))
-    else:
-        logger.info("Team is on track — no warning needed today for project %s", project_id)
-
-    result = {
-        "project_id": project_id,
-        "type": "deadline_check",
-        "date": today,
+    return {
+        "project_id": project.get("id"),
+        "type": "timeline_check",
+        "date": date.today().isoformat(),
         "actual_pct": actual_pct,
         "expected_pct": expected_pct,
         "is_behind": is_behind,
@@ -303,30 +359,70 @@ Write a short warning message (3-4 sentences) for the project leader. Return pla
         "warning": warning,
     }
 
-    # Persist daily check
+
+async def run_deadline_agent(project_id: str) -> dict:
+    logger.info("TIMELINE AGENT - Building timeline for project %s", project_id)
+
+    project_res = db.table("projects").select("id, name, description, deadline, created_at").eq("id", project_id).maybe_single().execute()
+    project = project_res.data or {"id": project_id, "name": "Unknown", "deadline": None, "created_at": None}
+
+    tasks_res = (
+        db.table("tasks")
+        .select("id, title, description, assigned_to, status, due_date, created_at")
+        .eq("project_id", project_id)
+        .order("due_date", desc=False)
+        .execute()
+    )
+    tasks = tasks_res.data or []
+
+    members_res = db.table("project_members").select("user_id, role, users(id, name, email)").eq("project_id", project_id).execute()
+    members_rows = members_res.data or []
+    members = [row.get("users") or {} for row in members_rows]
+    member_names = {member.get("id"): member.get("name") or member.get("email") for member in members if member.get("id")}
+
+    milestones = await generate_milestones(project, tasks, members)
+    events = _build_timeline_events(project, tasks, milestones, member_names)
+    calendar_markers = _build_calendar_markers(events)
+    generated_achieved = await generate_achieved_milestones(project, tasks, events)
+    archived_achieved = _load_archived_achieved_milestones(project_id)
+    achieved_milestones = _merge_achieved_milestones(generated_achieved, archived_achieved)
+    check = await check_daily_progress(project, tasks, milestones)
+
+    result = {
+        "project": {
+            "id": project.get("id"),
+            "name": project.get("name"),
+            "description": project.get("description"),
+            "created_at": project.get("created_at"),
+            "deadline": project.get("deadline"),
+        },
+        "generated_at": datetime.utcnow().isoformat() + "Z",
+        "refresh_interval_hours": 12,
+        "milestones": milestones,
+        "timeline_events": events,
+        "calendar_markers": calendar_markers,
+        "achieved_milestones": achieved_milestones,
+        "check": check,
+    }
+
+    today = date.today().isoformat()
     try:
         db.table("ai_outputs").insert({
             "id": str(uuid.uuid4()),
             "project_id": project_id,
-            "type": "deadline_check",
+            "type": "timeline",
             "content": result,
             "created_at": today,
         }).execute()
     except Exception as exc:
-        logger.warning("Failed to insert deadline_check ai_output: %s", exc)
+        logger.warning("Failed to insert timeline ai_output: %s", exc)
 
-    logger.info("Saved daily deadline check for project %s", project_id)
-
-
-# ── ENTRY POINT ───────────────────────────────────────────────────────────────
-async def run_deadline_agent(project_id: str) -> dict:
-    milestones = await generate_milestones(project_id)
-    check = await check_daily_progress(project_id, milestones)
-    return {"milestones": milestones, "check": check}
+    return result
 
 
 if __name__ == "__main__":
     import sys
+
     if len(sys.argv) <= 1:
         print("Usage: python -m app.agents.deadline <project_id>")
         sys.exit(2)

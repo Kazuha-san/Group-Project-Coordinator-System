@@ -1121,7 +1121,7 @@ function AppProvider({ children }) {
     refreshGithub,
     // Timeline
     timelineMembers, activityTimeline, upcomingDeadlines: dashboardDeadlines,
-    // Team Overview
+    // Personal Overview
     assignedTasksList, teamPerformance,
     // Computed
     dashboardStats,

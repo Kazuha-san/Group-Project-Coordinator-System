@@ -211,8 +211,14 @@ export const aiApi = {
   },
 
   async getSummary(projectId, options = {}) {
-    const query = options.includeTimeline ? '?include_timeline=true' : ''
+    const params = new URLSearchParams()
+    if (options.summaryType) params.set('summary_type', options.summaryType)
+    const query = params.toString() ? `?${params.toString()}` : ''
     return request(`/api/agents/summary/${projectId}${query}`)
+  },
+
+  async getDeadline(projectId) {
+    return request(`/api/agents/deadline/${projectId}`)
   },
 
   async streamSteps(projectId, userId, options = {}) {
