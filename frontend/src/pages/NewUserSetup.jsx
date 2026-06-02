@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useApp } from '../contexts/AppContext.jsx'
+import { supabase } from '../lib/supabase'
 import { userApi } from '../services/api'
 import { useToast } from '../contexts/ToastContext.jsx'
 // ThemeToggle removed from header to simplify auth flow
 
 export default function NewUserSetup() {
   const navigate = useNavigate()
-  const { signup, login, updateProfile, changePassword, isLoggedIn, authLoading } = useApp()
+  const { user, signup, login, updateProfile, changePassword, isLoggedIn, authLoading } = useApp()
   const { showToast } = useToast()
 
   const [email, setEmail] = useState('')
@@ -22,7 +23,19 @@ export default function NewUserSetup() {
   // (for OAuth users who need to set display name / password)
   const location = useLocation()
   const params = new URLSearchParams(location.search)
+  const queryEmail = params.get('email') || ''
   const needsSetup = params.get('setup') === '1' || location?.state?.needsSetup
+
+  useEffect(() => {
+    if (queryEmail) {
+      setEmail(queryEmail)
+      return
+    }
+
+    if (needsSetup && user?.email) {
+      setEmail(user.email)
+    }
+  }, [needsSetup, queryEmail, user?.email])
 
   useEffect(() => {
     // Only redirect away when the user is logged in AND this is not a setup flow
@@ -76,6 +89,11 @@ export default function NewUserSetup() {
             console.warn('Failed to set password for oauth user:', pwErr)
           }
         }
+        try {
+          await supabase.auth.updateUser({ data: { account_setup_complete: true } })
+        } catch (metadataErr) {
+          console.warn('Failed to mark account setup complete:', metadataErr)
+        }
         showToast('Account setup complete.', 'success')
         navigate('/projects', { replace: true })
       } else {
@@ -106,6 +124,11 @@ export default function NewUserSetup() {
         }
 
         if (signedIn) {
+          try {
+            await supabase.auth.updateUser({ data: { account_setup_complete: true } })
+          } catch (metadataErr) {
+            console.warn('Failed to mark account setup complete:', metadataErr)
+          }
           showToast('Account created successfully.', 'success')
           navigate('/projects', { replace: true })
         }
@@ -164,7 +187,8 @@ export default function NewUserSetup() {
                 value={email}
                 onChange={event => setEmail(event.target.value)}
                 placeholder="you@university.edu"
-                required
+                readOnly={needsSetup}
+                required={!needsSetup}
               />
             </label>
 

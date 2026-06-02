@@ -697,6 +697,9 @@ function AppProvider({ children }) {
   // ─── Auth Session Logic ─────────────────────────────────
   const syncUserProfile = async (sessionInstance) => {
     try {
+      const provider = sessionInstance?.user?.app_metadata?.provider || sessionInstance?.user?.identities?.[0]?.provider || ''
+      const setupComplete = sessionInstance?.user?.user_metadata?.account_setup_complete === true
+
       // Safety net user sync — capture response headers to detect newly-created users
       const syncRes = await apiFetch(`${apiBase}/api/users/sync`, {
         method: 'POST',
@@ -710,9 +713,10 @@ function AppProvider({ children }) {
       // If the server just created the user row (e.g. OAuth first-time sign-in),
       // redirect the browser to the account-completion page so the user can
       // choose a display name and optionally set a password.
-      if (wasCreated) {
+      if (wasCreated || (provider && provider !== 'email' && !setupComplete)) {
         // Use full navigation so the OAuth redirect flow doesn't fight the router
-        window.location.href = '/signup?setup=1'
+        const emailParam = sessionInstance?.user?.email ? `&email=${encodeURIComponent(sessionInstance.user.email)}` : ''
+        window.location.href = `/signup?setup=1${emailParam}`
         return
       }
       // Fetch user profile
