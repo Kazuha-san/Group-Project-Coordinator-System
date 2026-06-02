@@ -803,19 +803,42 @@ function AppProvider({ children }) {
   }
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session: currentSession } }) => {
+    const restoreSession = async () => {
+      let currentSession = null
+
+      try {
+        const hash = window.location.hash || ''
+        const search = window.location.search || ''
+        const hasAuthParams = hash.includes('access_token') || hash.includes('refresh_token') || hash.includes('type=') ||
+          search.includes('access_token') || search.includes('refresh_token') || search.includes('type=')
+
+        if (hasAuthParams && typeof supabase.auth._getSessionFromURL === 'function') {
+          const result = await supabase.auth._getSessionFromURL()
+          currentSession = result?.data?.session || null
+          const cleanSearch = search.replace(/([?&])(access_token|refresh_token|expires_in|token_type|type|error_description|error)=.*?(?=&|$)/g, '$1')
+            .replace(/([?&])$/, '')
+          const cleanUrl = window.location.pathname + (cleanSearch ? `?${cleanSearch}` : '')
+          window.history.replaceState({}, document.title, cleanUrl)
+        }
+      } catch (err) {
+        console.error('Error restoring Supabase OAuth session from URL:', err)
+      }
+
+      if (!currentSession) {
+        const { data: { session } } = await supabase.auth.getSession()
+        currentSession = session
+      }
+
       setSession(currentSession)
       setIsLoggedIn(!!currentSession)
       if (currentSession?.user) {
-        syncUserProfile(currentSession).finally(() => {
-          setAuthLoading(false)
-          setSessionResolved(true)
-        })
-      } else {
-        setAuthLoading(false)
-        setSessionResolved(true)
+        await syncUserProfile(currentSession)
       }
-    })
+      setAuthLoading(false)
+      setSessionResolved(true)
+    }
+
+    restoreSession()
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, newSession) => {
       setSession(newSession)

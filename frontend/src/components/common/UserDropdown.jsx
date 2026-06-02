@@ -14,7 +14,7 @@ export default function UserDropdown({ user = {} }) {
   const name = user.name || 'Developer'
   const role = user.role || 'Project Coordinator'
   const username = user.username || 'developer'
-  const github = user.github || '@dev'
+  const email = user.email || 'no-email@example.com'
 
   return (
     <div className="relative">
@@ -49,12 +49,12 @@ export default function UserDropdown({ user = {} }) {
               </div>
 
               <div className="flex items-center gap-2 p-2 bg-[#f8fafc] rounded-lg mt-1.5">
-                <div className="w-7 h-7 rounded-md bg-[#f1f5f9] flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined text-sm text-[#334155]">code</span>
+                <div className="w-7 h-7 rounded-md bg-[#eef2ff] flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-sm text-[#4f46e5]">alternate_email</span>
                 </div>
                 <div>
-                  <div className="text-[10px] font-semibold text-[#94a3b8] uppercase tracking-wider mb-0.5">GitHub</div>
-                  <div className="text-xs font-semibold text-[#334155]">{github}</div>
+                  <div className="text-[10px] font-semibold text-[#94a3b8] uppercase tracking-wider mb-0.5">Email</div>
+                  <div className="text-xs font-semibold text-[#334155]">{email}</div>
                 </div>
               </div>
             </div>

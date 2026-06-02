@@ -8,13 +8,15 @@ import { useToast } from '../contexts/ToastContext.jsx'
 
 export default function NewUserSetup() {
   const navigate = useNavigate()
-  const { user, signup, login, updateProfile, changePassword } = useApp()
+  const { user, signup, login, updateProfile, changePassword, authLoading, isLoggedIn } = useApp()
   const { showToast } = useToast()
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [username, setUsername] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [error, setError] = useState('')
   const [infoMessage, setInfoMessage] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -188,19 +190,12 @@ export default function NewUserSetup() {
           </div>
 
           <form className="bg-white/95 border border-outline-variant rounded-2xl shadow-xl p-6 sm:p-7 space-y-4" onSubmit={handleSubmit}>
-            <label className="block">
+            <div className="block">
               <span className="text-xs font-bold text-secondary">Email</span>
-              <input
-                className="mt-1.5 h-11 w-full rounded-lg border border-outline-variant bg-surface px-3.5 text-sm font-medium text-on-surface outline-none transition focus:border-primary focus:ring-2 focus:ring-primary-fixed"
-                autoComplete="email"
-                type="email"
-                value={email}
-                onChange={event => setEmail(event.target.value)}
-                placeholder="you@university.edu"
-                readOnly={needsSetup}
-                required={!needsSetup}
-              />
-            </label>
+              <div className="mt-1.5 flex h-11 w-full items-center rounded-lg border border-outline-variant bg-surface px-3.5 text-sm font-medium text-on-surface">
+                {email || 'No email available'}
+              </div>
+            </div>
 
             <label className="block">
               <span className="text-xs font-bold text-secondary">Display name</span>
@@ -210,43 +205,76 @@ export default function NewUserSetup() {
                 type="text"
                 value={username}
                 onChange={event => setUsername(event.target.value)}
-                placeholder="e.g. Jane Doe"
+                placeholder="Enter Username"
                 required
               />
             </label>
 
             <label className="block">
               <span className="text-xs font-bold text-secondary">Password</span>
-              <input
-                className="mt-1.5 h-11 w-full rounded-lg border border-outline-variant bg-surface px-3.5 text-sm font-medium text-on-surface outline-none transition focus:border-primary focus:ring-2 focus:ring-primary-fixed"
-                autoComplete="new-password"
-                type="password"
-                value={password}
-                onChange={event => {
-                  setPassword(event.target.value)
-                  setError('')
-                  setInfoMessage('')
-                }}
-                placeholder="At least 8 characters"
-                required
-              />
+              <div className="relative mt-1.5">
+                <input
+                  className="h-11 w-full rounded-lg border border-outline-variant bg-surface px-3.5 pr-11 text-sm font-medium text-on-surface outline-none transition focus:border-primary focus:ring-2 focus:ring-primary-fixed"
+                  autoComplete="new-password"
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={event => {
+                    setPassword(event.target.value)
+                    setError('')
+                    setInfoMessage('')
+                  }}
+                  placeholder="At least 8 characters"
+                  required
+                />
+                {password && (
+                  <button
+                    type="button"
+                    className="absolute right-3 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-on-surface transition hover:bg-surface/70"
+                    onClick={() => setShowPassword(prev => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    <span className="material-symbols-outlined text-base">
+                      {showPassword ? 'visibility_off' : 'visibility'}
+                    </span>
+                  </button>
+                )}
+              </div>
+              {password && (password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9]/.test(password)) && (
+                <p className="mt-2 text-xs text-on-surface-variant">
+                  Password should contain letters, numbers, and symbols.
+                </p>
+              )}
             </label>
 
             <label className="block">
               <span className="text-xs font-bold text-secondary">Confirm password</span>
-              <input
-                className="mt-1.5 h-11 w-full rounded-lg border border-outline-variant bg-surface px-3.5 text-sm font-medium text-on-surface outline-none transition focus:border-primary focus:ring-2 focus:ring-primary-fixed"
-                autoComplete="new-password"
-                type="password"
-                value={confirmPassword}
-                onChange={event => {
-                  setConfirmPassword(event.target.value)
-                  setError('')
-                  setInfoMessage('')
-                }}
-                placeholder="Re-enter password"
-                required
-              />
+              <div className="relative mt-1.5">
+                <input
+                  className="h-11 w-full rounded-lg border border-outline-variant bg-surface px-3.5 pr-11 text-sm font-medium text-on-surface outline-none transition focus:border-primary focus:ring-2 focus:ring-primary-fixed"
+                  autoComplete="new-password"
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  value={confirmPassword}
+                  onChange={event => {
+                    setConfirmPassword(event.target.value)
+                    setError('')
+                    setInfoMessage('')
+                  }}
+                  placeholder="Re-enter password"
+                  required
+                />
+                {confirmPassword && (
+                  <button
+                    type="button"
+                    className="absolute right-3 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-on-surface transition hover:bg-surface/70"
+                    onClick={() => setShowConfirmPassword(prev => !prev)}
+                    aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                  >
+                    <span className="material-symbols-outlined text-base">
+                      {showConfirmPassword ? 'visibility_off' : 'visibility'}
+                    </span>
+                  </button>
+                )}
+              </div>
             </label>
 
             {infoMessage && (
