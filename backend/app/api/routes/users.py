@@ -28,6 +28,134 @@ from app.core.supabase import supabase          # our DB connection
 router = APIRouter()
 
 
+def _result_data(result):
+    return getattr(result, "data", None) or []
+
+
+def _first_result(result):
+    data = _result_data(result)
+    if isinstance(data, list):
+        return data[0] if data else None
+    return data
+
+
+def _metadata_display_name(current_user: dict) -> str:
+    metadata = current_user.get("user_metadata") or {}
+    metadata_name = (
+        metadata.get("name")
+        or metadata.get("full_name")
+        or metadata.get("display_name")
+    )
+    if metadata_name and str(metadata_name).strip():
+        return str(metadata_name).strip()
+
+    email = current_user.get("email") or ""
+    return email.split("@")[0] if email else "User"
+
+
+def _profile_payload(current_user: dict, updates: dict | None = None) -> dict:
+    user_id = current_user["user_id"]
+    email = (current_user.get("email") or "").strip().lower()
+    return {
+        "id": user_id,
+        "email": email,
+        "name": _metadata_display_name(current_user),
+        **(updates or {}),
+    }
+
+
+def _find_user_profile(current_user: dict) -> dict | None:
+    user_id = current_user["user_id"]
+    email = (current_user.get("email") or "").strip().lower()
+
+    try:
+        by_id = (
+            supabase.table("users")
+            .select("*")
+            .eq("id", user_id)
+            .maybe_single()
+            .execute()
+        )
+    except Exception as exc:
+        print(f"[USERS] Failed to fetch user profile by id {user_id}: {type(exc).__name__}: {exc}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to fetch user profile: {str(exc)}"
+        )
+
+    by_id_row = _first_result(by_id)
+    if by_id_row:
+        return by_id_row
+
+    if not email:
+        return None
+
+    try:
+        by_email = (
+            supabase.table("users")
+            .select("*")
+            .eq("email", email)
+            .maybe_single()
+            .execute()
+        )
+    except Exception as exc:
+        print(f"[USERS] Failed to fetch user profile by email {email}: {type(exc).__name__}: {exc}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to fetch user profile: {str(exc)}"
+        )
+
+    return _first_result(by_email)
+
+
+def _save_user_profile(current_user: dict, updates: dict | None = None) -> dict:
+    existing = _find_user_profile(current_user)
+    payload = _profile_payload(current_user, updates)
+
+    if existing:
+        update_data = {
+            "email": payload["email"] or existing.get("email"),
+        }
+        if updates:
+            update_data.update(updates)
+        elif not existing.get("name"):
+            update_data["name"] = payload["name"]
+        try:
+            result = (
+                supabase.table("users")
+                .update(update_data)
+                .eq("id", existing["id"])
+                .execute()
+            )
+        except Exception as exc:
+            print(f"[USERS] Failed to update user profile {existing['id']}: {type(exc).__name__}: {exc}")
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to update user profile: {str(exc)}"
+            )
+        updated = _first_result(result)
+        if updated:
+            return updated
+        return {**existing, **update_data}
+
+    try:
+        result = supabase.table("users").insert(payload).execute()
+    except Exception as exc:
+        print(f"[USERS] Failed to insert user profile {payload['id']}: {type(exc).__name__}: {exc}")
+        existing_after_conflict = _find_user_profile(current_user)
+        if existing_after_conflict:
+            return existing_after_conflict
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to create user profile: {str(exc)}"
+        )
+
+    created = _first_result(result)
+    if not created:
+        raise HTTPException(status_code=500, detail="Failed to create user profile. Please try again.")
+    return created
+
+
 # ── Data shapes ─────────────────────────────────────────────
 # Pydantic models define what data goes IN and OUT of routes
 # FastAPI uses these to validate and document automatically
@@ -72,39 +200,31 @@ class UserSearchResult(BaseModel):
 #  no matter what happens with the trigger.
 # ════════════════════════════════════════════════════════════
 
-@router.post("/sync", response_model=UserProfile)
+@router.post("/sync")
 def sync_user_after_login(response: Response, current_user: dict = Depends(get_current_user)):
     user_id = current_user["user_id"]
     email   = current_user["email"]
 
-    # Check if this user already has a row in your users table
-    existing = supabase.table("users") \
-        .select("*") \
-        .eq("id", user_id) \
-        .execute()
+    try:
+        existing = _find_user_profile(current_user)
+        if existing:
+            print(f"[SYNC] User {user_id} already exists")
+            return existing
 
-    if existing.data:
-        # Already exists — just return the profile
-        return existing.data[0]
+        print(f"[SYNC] Creating new user: {user_id} ({email})")
+        new_user = _save_user_profile(current_user)
+        print(f"[SYNC] User {user_id} created successfully")
+        response.headers["x-user-created"] = "true"
+        return new_user
 
-    # Does not exist — create the row now (fallback)
-    new_user = supabase.table("users").insert({
-        "id":    user_id,
-        "email": email,
-        "name":  email.split("@")[0],
-        # Use email prefix as a temporary display name
-        # e.g. "john.doe@gmail.com" → name becomes "john.doe"
-    }).execute()
-
-    if not new_user.data:
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"[SYNC] Exception in sync_user_after_login: {type(exc).__name__}: {exc}")
         raise HTTPException(
             status_code=500,
-            detail="Failed to create user profile. Please try again."
+            detail=f"Failed to sync user profile: {str(exc)}"
         )
-
-    # Signal to the frontend that a new user row was created during sync
-    response.headers["x-user-created"] = "true"
-    return new_user.data[0]
 
 
 # ════════════════════════════════════════════════════════════
@@ -118,12 +238,12 @@ def sync_user_after_login(response: Response, current_user: dict = Depends(get_c
 
 @router.post("/check-email")
 def check_email(payload: dict):
-    email = (payload or {}).get("email")
+    email = ((payload or {}).get("email") or "").strip().lower()
     if not email:
         raise HTTPException(status_code=400, detail="Missing email in request body")
 
     result = supabase.table("users").select("id").eq("email", email).limit(1).execute()
-    exists = bool(result and result.data)
+    exists = bool(_result_data(result))
     return {"exists": exists}
 
 
@@ -141,7 +261,7 @@ def search_users(query: str, current_user: dict = Depends(get_current_user)):
         .execute()
     )
 
-    return result.data or []
+    return _result_data(result)
 
 
 # ════════════════════════════════════════════════════════════
@@ -152,23 +272,29 @@ def search_users(query: str, current_user: dict = Depends(get_current_user)):
 #  The JWT token tells us exactly WHO is asking.
 # ════════════════════════════════════════════════════════════
 
-@router.get("/me", response_model=UserProfile)
+@router.get("/me")
 def get_my_profile(current_user: dict = Depends(get_current_user)):
+    return _save_user_profile(current_user)
+
     user_id = current_user["user_id"]
 
-    result = supabase.table("users") \
-        .select("*") \
-        .eq("id", user_id) \
-        .single() \
-        .execute()
+    try:
+        result = supabase.table("users") \
+            .select("*") \
+            .eq("id", user_id) \
+            .maybe_single() \
+            .execute()
+    except Exception as exc:
+        print(f"[USERS] Failed to fetch user profile {user_id}: {type(exc).__name__}: {exc}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to fetch user profile: {str(exc)}"
+        )
     # .single() → expects exactly 1 row back (not a list)
     # If 0 rows found → Supabase raises an error
 
     if not result.data:
-        raise HTTPException(
-            status_code=404,
-            detail="User not found. Try calling POST /users/sync first."
-        )
+        return _save_user_profile(current_user)
 
     return result.data
 
@@ -181,7 +307,7 @@ def get_my_profile(current_user: dict = Depends(get_current_user)):
 #  Other fields stay untouched in the database.
 # ════════════════════════════════════════════════════════════
 
-@router.put("/me", response_model=UserProfile)
+@router.put("/me")
 def update_my_profile(
     body: UpdateProfileRequest,
     current_user: dict = Depends(get_current_user)
@@ -203,13 +329,22 @@ def update_my_profile(
             detail="Nothing to update. Send at least one field."
         )
 
-    result = supabase.table("users") \
-        .update(update_data) \
-        .eq("id", user_id) \
-        .execute()
+    return _save_user_profile(current_user, update_data)
+
+    try:
+        result = supabase.table("users") \
+            .update(update_data) \
+            .eq("id", user_id) \
+            .execute()
+    except Exception as exc:
+        print(f"[USERS] Failed to update user profile {user_id}: {type(exc).__name__}: {exc}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to update user profile: {str(exc)}"
+        )
 
     if not result.data:
-        raise HTTPException(status_code=404, detail="User not found.")
+        return _save_user_profile(current_user, update_data)
 
     return result.data[0]
 

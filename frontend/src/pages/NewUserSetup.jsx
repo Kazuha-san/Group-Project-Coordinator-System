@@ -8,7 +8,7 @@ import { useToast } from '../contexts/ToastContext.jsx'
 
 export default function NewUserSetup() {
   const navigate = useNavigate()
-  const { user, signup, login, updateProfile, changePassword, authLoading, isLoggedIn } = useApp()
+  const { user, signup, login, updateProfile, changePassword, markAccountSetupComplete, authLoading, isLoggedIn } = useApp()
   const { showToast } = useToast()
 
   const [email, setEmail] = useState('')
@@ -49,6 +49,12 @@ export default function NewUserSetup() {
     setError('')
     setInfoMessage('')
 
+    if (!email.trim()) {
+      setError('Please enter your email address')
+      showToast('Please enter your email address', 'error')
+      return
+    }
+
     if (password !== confirmPassword) {
       setError('Passwords do not match')
       showToast('Passwords do not match', 'error')
@@ -78,28 +84,25 @@ export default function NewUserSetup() {
           await updateProfile({ name: username.trim() })
         }
         if (password && password.length >= 8) {
-          try {
-            await changePassword(null, password)
-          } catch (pwErr) {
-            console.warn('Failed to set password for oauth user:', pwErr)
-          }
+          await changePassword(null, password)
         }
-        try {
-          await supabase.auth.updateUser({ data: { account_setup_complete: true } })
-        } catch (metadataErr) {
-          console.warn('Failed to mark account setup complete:', metadataErr)
-        }
+        await markAccountSetupComplete({ name: username.trim() })
         showToast('Account setup complete.', 'success')
         navigate('/projects', { replace: true })
       } else {
         // Regular email/password signup flow
-        await signup(email.trim(), password)
+        const displayName = username.trim()
+        await signup(email.trim(), password, {
+          name: displayName,
+          account_setup_complete: true,
+        })
         // Immediately sign the user in and set the chosen display name.
         // If email confirmation is required, login can fail until the inbox link is used.
         let signedIn = false
         try {
           await login(email.trim(), password)
-          await updateProfile({ name: username.trim() })
+          await userApi.syncProfile()
+          await updateProfile({ name: displayName })
           signedIn = true
         } catch (innerErr) {
           const msg = String(innerErr?.message || '').toLowerCase()
@@ -190,12 +193,23 @@ export default function NewUserSetup() {
           </div>
 
           <form className="bg-white/95 border border-outline-variant rounded-2xl shadow-xl p-6 sm:p-7 space-y-4" onSubmit={handleSubmit}>
-            <div className="block">
+            <label className="block">
               <span className="text-xs font-bold text-secondary">Email</span>
-              <div className="mt-1.5 flex h-11 w-full items-center rounded-lg border border-outline-variant bg-surface px-3.5 text-sm font-medium text-on-surface">
-                {email || 'No email available'}
-              </div>
-            </div>
+              <input
+                className="mt-1.5 h-11 w-full rounded-lg border border-outline-variant bg-surface px-3.5 text-sm font-medium text-on-surface outline-none transition focus:border-primary focus:ring-2 focus:ring-primary-fixed disabled:opacity-70"
+                autoComplete="email"
+                type="email"
+                value={email}
+                onChange={event => {
+                  setEmail(event.target.value)
+                  setError('')
+                  setInfoMessage('')
+                }}
+                placeholder="Enter email address"
+                disabled={needsSetup}
+                required
+              />
+            </label>
 
             <label className="block">
               <span className="text-xs font-bold text-secondary">Display name</span>

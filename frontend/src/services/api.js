@@ -54,9 +54,16 @@ async function request(path, options = {}) {
     try {
       const errJson = await res.json()
       if (errJson && errJson.detail) {
-        errorDetail = errJson.detail
+        errorDetail = typeof errJson.detail === 'string'
+          ? errJson.detail
+          : JSON.stringify(errJson.detail)
       }
-    } catch (_) {}
+    } catch (_) {
+      try {
+        const text = await res.text()
+        if (text) errorDetail = text
+      } catch (_) {}
+    }
     throw new Error(errorDetail)
   }
   return res.json()
@@ -66,6 +73,12 @@ async function request(path, options = {}) {
 // USER / PROFILE
 // ─────────────────────────────────────────────
 export const userApi = {
+  async syncProfile() {
+    return request('/api/users/sync', {
+      method: 'POST',
+    })
+  },
+
   async updateProfile(userId, updates) {
     return request('/api/users/me', {
       method: 'PUT',

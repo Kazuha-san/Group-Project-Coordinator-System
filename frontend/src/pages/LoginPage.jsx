@@ -292,7 +292,7 @@ export default function LoginPage() {
       if (res.ok && data.exists) {
         setShowPassword(true)
       } else {
-        navigate('/signup', { state: { email: trimmed } })
+        showToast('No Nexus account found. Continue with Google to create one first.', 'error')
       }
     } catch (err) {
       showToast('Unable to check email. Try again later.', 'error')

@@ -105,5 +105,6 @@ def get_current_user(
     return {
         'user_id': user_id,
         'email': user_json.get('email', ''),
+        'user_metadata': user_json.get('user_metadata') or {},
     }
     

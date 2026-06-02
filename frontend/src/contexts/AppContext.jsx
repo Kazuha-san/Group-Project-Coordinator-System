@@ -99,16 +99,15 @@ function AppProvider({ children }) {
   const linkGithub = useCallback(() => setIsGithubLinked(true), [])
 
   const updateProfile = useCallback(async (updates) => {
-    if (!user?.id) return
     try {
-      const res = await userApi.updateProfile(user.id, updates)
-      setUser(prev => ({ ...prev, ...updates }))
+      const res = await userApi.updateProfile(user?.id, updates)
+      setUser(prev => prev ? ({ ...prev, ...updates }) : prev)
       return res
     } catch (err) {
       console.error('Failed to update profile:', err)
       throw err
     }
-  }, [user])
+  }, [user?.id])
 
   const changePassword = useCallback(async (currentPassword, newPassword) => {
     // Supabase auth handles updating user details/password directly
@@ -116,6 +115,20 @@ function AppProvider({ children }) {
     if (error) throw error
     return { success: true }
   }, [user])
+
+  const markAccountSetupComplete = useCallback(async (profileUpdates = {}) => {
+    const { error } = await supabase.auth.updateUser({
+      data: {
+        ...profileUpdates,
+        account_setup_complete: true,
+      },
+    })
+    if (error) throw error
+    setNeedsAccountSetup(false)
+    setSetupEmail('')
+    setUser(prev => prev ? ({ ...prev, ...profileUpdates }) : prev)
+    return { success: true }
+  }, [])
 
   // ─── Projects Logic ─────────────────────────────────────
   const fetchProjects = useCallback(async () => {
@@ -750,15 +763,25 @@ function AppProvider({ children }) {
           'Authorization': `Bearer ${sessionInstance.access_token}`,
         },
       })
-      const wasCreated = syncRes?.headers?.get && syncRes.headers.get('x-user-created') === 'true'
 
-      if (wasCreated || (provider && provider !== 'email' && !setupComplete)) {
+      let syncedProfile = null
+      if (syncRes.ok) {
+        try {
+          syncedProfile = await syncRes.json()
+        } catch (_) {}
+      } else {
+        console.warn('Sync failed with status', syncRes.status, '— proceeding with current session state')
+      }
+
+      const wasCreated = syncRes?.ok && syncRes?.headers?.get && syncRes.headers.get('x-user-created') === 'true'
+
+      if (provider && provider !== 'email' && (wasCreated || !setupComplete)) {
         setNeedsAccountSetup(true)
         setSetupEmail(sessionInstance?.user?.email || '')
         setUser({
-          id: sessionInstance.user.id,
-          email: sessionInstance.user.email,
-          name: sessionInstance.user.email?.split('@')[0] || 'User',
+          id: syncedProfile?.id || sessionInstance.user.id,
+          email: syncedProfile?.email || sessionInstance.user.email,
+          name: syncedProfile?.name || sessionInstance.user.email?.split('@')[0] || 'User',
           role: 'member',
         })
         return
@@ -774,8 +797,8 @@ function AppProvider({ children }) {
       if (res.ok) {
         const profile = await res.json()
         setUser({
-          id: sessionInstance.user.id,
-          email: sessionInstance.user.email,
+          id: profile.id || sessionInstance.user.id,
+          email: profile.email || sessionInstance.user.email,
           name: profile.name || sessionInstance.user.email.split('@')[0],
           github_username: profile.github_username,
           avatar_url: profile.avatar_url,
@@ -1166,14 +1189,19 @@ function AppProvider({ children }) {
 
   
 
-  const signup = useCallback(async (email, password) => {
+  const signup = useCallback(async (email, password, metadata = {}) => {
     setAuthLoading(true)
-    const { error } = await supabase.auth.signUp({ email, password })
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: Object.keys(metadata).length ? { data: metadata } : undefined,
+    })
     if (error) {
       setAuthLoading(false)
       throw error
     }
     setAuthLoading(false)
+    return data
   }, [])
 
   // ─── Context Value ──────────────────────────────────────
@@ -1183,7 +1211,7 @@ function AppProvider({ children }) {
     login, oauthLogin, logout, signup,
     isGithubLinked, linkGithub,
     // Profile
-    updateProfile, changePassword,
+    updateProfile, changePassword, markAccountSetupComplete,
     // Projects
     yourProjects: computedYourProjects, assignedProjects: computedAssignedProjects,
     addProject, updateProject, deleteProject, getProjectById,

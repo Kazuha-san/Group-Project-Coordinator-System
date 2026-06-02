@@ -7,7 +7,8 @@ import os
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 # Rate limiting (SlowAPI)
@@ -64,24 +65,22 @@ if frontend_origins.strip() == "*":
 else:
     allow_origins = [u.strip() for u in frontend_origins.split(",") if u.strip()]
 
-# Only add dev origins in development
-if ENV != "production":
-    dev_origins = [
-        PRODUCTION_FRONTEND_URL,
-        "http://localhost:5173",
-        "http://localhost:5173/",
-        "http://localhost:3000",
-        "http://localhost:3000/",
-        "http://localhost:5174",
-        "http://localhost:5174/",
-        "http://127.0.0.1:5173",
-        "http://127.0.0.1:5173/",
-        "http://127.0.0.1:5174",
-        "http://127.0.0.1:5174/",
-    ]
-    for origin in dev_origins:
-        if origin not in allow_origins:
-            allow_origins.append(origin)
+dev_origins = [
+    PRODUCTION_FRONTEND_URL,
+    "http://localhost:5173",
+    "http://localhost:5173/",
+    "http://localhost:3000",
+    "http://localhost:3000/",
+    "http://localhost:5174",
+    "http://localhost:5174/",
+    "http://127.0.0.1:5173",
+    "http://127.0.0.1:5173/",
+    "http://127.0.0.1:5174",
+    "http://127.0.0.1:5174/",
+]
+for origin in dev_origins:
+    if origin not in allow_origins:
+        allow_origins.append(origin)
 
 app.add_middleware(
     CORSMiddleware,
@@ -95,6 +94,15 @@ app.add_middleware(
 # Attach SlowAPI limiter and exception handler to the app
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    print(f"[UNHANDLED] {request.method} {request.url.path}: {type(exc).__name__}: {exc}")
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"{type(exc).__name__}: {str(exc)}"},
+    )
 
 # Import route modules after limiter is available to avoid circular imports
 from app.api.routes import notifications
