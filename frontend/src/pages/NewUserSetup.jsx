@@ -54,6 +54,11 @@ export default function NewUserSetup() {
     setError('')
     setInfoMessage('')
 
+    if (needsSetup && (!isLoggedIn || authLoading)) {
+      showToast('Restoring your Google session. Please wait a moment and try again.', 'error')
+      return
+    }
+
     if (password !== confirmPassword) {
       setError('Passwords do not match')
       showToast('Passwords do not match', 'error')
@@ -253,7 +258,7 @@ export default function NewUserSetup() {
 
             <button
               type="submit"
-              disabled={authLoading || submitting}
+              disabled={authLoading || submitting || (needsSetup && !isLoggedIn)}
               className="h-11 w-full rounded-lg bg-primary text-white text-sm font-extrabold shadow-md transition hover:bg-primary-container disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
               {(authLoading || submitting) && <span className="h-4 w-4 rounded-full border-2 border-white/40 border-t-white animate-spin" />}
