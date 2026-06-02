@@ -17,6 +17,7 @@ from typing import List
 from app.core.gemini import client, flash_config
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
+from app.core.notifications import send_notification_to_team
 
 logger = logging.getLogger(__name__)
 
@@ -489,6 +490,14 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
             })
     except Exception as exc:
         logger.warning("Failed to update periodic memory: %s", exc)
+
+    asyncio.create_task(send_notification_to_team(
+        project_id=project_id,
+        type="summary_ready",
+        title="Daily project summary is ready",
+        message=(summary[:100] + "...") if len(summary) > 100 else summary,
+        link=f"/project/{project_id}/leader/overview",
+    ))
 
     return {"summary_type": "leader", "summary": summary, "sent_to": [m.get("email") for m in members]}
 

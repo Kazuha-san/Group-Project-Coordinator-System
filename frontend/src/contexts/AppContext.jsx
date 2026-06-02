@@ -10,7 +10,8 @@ import {
   conflictApi,
   githubApi,
   driveApi,
-  aiApi
+  aiApi,
+  commsApi
 } from '../services/api'
 
 const AppContext = createContext(null)
@@ -91,6 +92,7 @@ function AppProvider({ children }) {
   const [members, setMembers] = useState([])
   const [conflictList, setConflictList] = useState([])
   const [notificationList, setNotificationList] = useState([])
+  const [unreadWhisperCount, setUnreadWhisperCount] = useState(0)
   const [githubSnapshot, setGithubSnapshot] = useState(null)
   const [driveSnapshot, setDriveSnapshot] = useState(null)
   const [projectDashboard, setProjectDashboard] = useState(null)
@@ -101,7 +103,12 @@ function AppProvider({ children }) {
   const updateProfile = useCallback(async (updates) => {
     try {
       const res = await userApi.updateProfile(user?.id, updates)
-      setUser(prev => prev ? ({ ...prev, ...updates }) : prev)
+      setUser(prev => prev ? ({
+        ...prev,
+        ...updates,
+        created_at: prev.created_at,
+        ...(updates.name ? { username: updates.name } : {}),
+      }) : prev)
       return res
     } catch (err) {
       console.error('Failed to update profile:', err)
@@ -736,6 +743,21 @@ function AppProvider({ children }) {
     setNotificationList(prev => prev.map(n => ({ ...n, read: true })))
   }, [])
 
+  const refreshUnreadWhispers = useCallback(async (projectId) => {
+    if (!user?.id || isDevBypassSession() || !projectId) {
+      setUnreadWhisperCount(0)
+      return 0
+    }
+    try {
+      const { count } = await commsApi.getUnreadCount(projectId)
+      setUnreadWhisperCount(count || 0)
+      return count || 0
+    } catch (err) {
+      console.error('Failed to fetch unread whispers:', err)
+      return 0
+    }
+  }, [user?.id])
+
   // ─── Project Selection ──────────────────────────────────
   const selectProject = useCallback((projectId) => {
     setActiveProjectId(projectId)
@@ -746,8 +768,9 @@ function AppProvider({ children }) {
       fetchGithubSnapshot(projectId)
       fetchDriveSnapshot(projectId)
       fetchProjectDashboard(projectId)
+      refreshUnreadWhispers(projectId)
     }
-  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchGithubSnapshot, fetchDriveSnapshot, fetchProjectDashboard])
+  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchGithubSnapshot, fetchDriveSnapshot, fetchProjectDashboard, refreshUnreadWhispers])
 
   // ─── Auth Session Logic ─────────────────────────────────
   const syncUserProfile = async (sessionInstance) => {
@@ -782,6 +805,8 @@ function AppProvider({ children }) {
           id: syncedProfile?.id || sessionInstance.user.id,
           email: syncedProfile?.email || sessionInstance.user.email,
           name: syncedProfile?.name || sessionInstance.user.email?.split('@')[0] || 'User',
+          username: syncedProfile?.name || sessionInstance.user.email?.split('@')[0] || 'User',
+          created_at: syncedProfile?.created_at || sessionInstance.user?.created_at || undefined,
           role: 'member',
         })
         return
@@ -800,8 +825,10 @@ function AppProvider({ children }) {
           id: profile.id || sessionInstance.user.id,
           email: profile.email || sessionInstance.user.email,
           name: profile.name || sessionInstance.user.email.split('@')[0],
+          username: profile.name || sessionInstance.user.email.split('@')[0],
           github_username: profile.github_username,
           avatar_url: profile.avatar_url,
+          created_at: profile.created_at,
           role: profile.role || 'member',
         })
       } else {
@@ -809,6 +836,7 @@ function AppProvider({ children }) {
           id: sessionInstance.user.id,
           email: sessionInstance.user.email,
           name: sessionInstance.user.email?.split('@')[0] || 'User',
+          username: sessionInstance.user.email?.split('@')[0] || 'User',
           role: 'member',
         })
       }
@@ -820,6 +848,7 @@ function AppProvider({ children }) {
         id: sessionInstance.user.id,
         email: sessionInstance.user.email,
         name: sessionInstance.user.email?.split('@')[0] || 'User',
+        username: sessionInstance.user.email?.split('@')[0] || 'User',
         role: 'member',
       })
     }
@@ -879,6 +908,28 @@ function AppProvider({ children }) {
 
     return () => subscription.unsubscribe()
   }, [])
+
+  useEffect(() => {
+    if (!user?.id || !activeProjectId || isDevBypassSession()) return
+
+    const channel = supabase
+      .channel(`whispers:${user.id}`)
+      .on('postgres_changes', {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'whispers',
+        filter: `receiver_id=eq.${user.id}`,
+      }, (payload) => {
+        if (payload.new.project_id === activeProjectId) {
+          setUnreadWhisperCount(prev => prev + 1)
+        }
+      })
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [user?.id, activeProjectId])
 
   // Sync projects list when user logs in
   useEffect(() => {
@@ -1224,6 +1275,8 @@ function AppProvider({ children }) {
     conflictList, resolveConflict, updateConflictStatus, getConflictById, sendConflictMessage,
     // Notifications
     notificationList, addNotification, markAllNotificationsRead, unreadNotificationCount,
+    // Whispers
+    unreadWhisperCount, refreshUnreadWhispers, setUnreadWhisperCount,
     // GitHub
     heatmapData: computedHeatmapData,
     pullRequests: computedPullRequests,

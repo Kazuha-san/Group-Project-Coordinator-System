@@ -16,6 +16,7 @@ from app.agents.conflict import analyze_conflict
 from app.core.auth import get_current_user
 from app.core.gmail import _send_email as _send_leader_notification
 from app.core.memory import update_realtime_event
+from app.core.notifications import send_notification, send_notification_to_leader
 from app.core.supabase import db
 
 router = APIRouter()
@@ -511,6 +512,24 @@ async def raise_conflict(body: RaiseConflictRequest, current_user: dict = Depend
         }
 
     leader = users.get(project.get("leader_id")) or {}
+    raiser_name = (users.get(body.raised_by) or {}).get("name", "Unknown")
+    asyncio.create_task(send_notification_to_leader(
+        project_id=body.project_id,
+        type="conflict_raised",
+        title=f"New conflict raised: {body.type}",
+        message=f"Raised by {raiser_name}. Severity: {body.severity}",
+        link=f"/project/{body.project_id}/leader/conflicts",
+    ))
+    if body.against:
+        asyncio.create_task(send_notification(
+            user_id=body.against,
+            type="conflict_raised",
+            title="A conflict has been raised involving you",
+            message="Please check the conflicts page",
+            project_id=body.project_id,
+            link=f"/project/{body.project_id}/team/conflicts",
+        ))
+
     if leader.get("email"):
         conflict_link = (
             f"{os.environ.get('FRONTEND_URL', DEFAULT_FRONTEND_URL).rstrip('/')}"
@@ -742,6 +761,15 @@ async def take_conflict_action(conflict_id: str, body: ConflictActionRequest, cu
         db.table("conflicts").update(conflict_updates).eq("id", conflict_id).execute()
 
     if action_type == "resolved":
+        for user_id in {conflict.get("raised_by"), conflict.get("against")}:
+            if user_id:
+                asyncio.create_task(send_notification(
+                    user_id=user_id,
+                    type="conflict_resolved",
+                    title="Your conflict has been resolved",
+                    project_id=conflict.get("project_id"),
+                    link=f"/project/{conflict.get('project_id')}/team/conflicts",
+                ))
         asyncio.create_task(update_realtime_event(
             project_id=conflict.get('project_id'),
             event={
@@ -899,6 +927,26 @@ async def send_conflict_message(conflict_id: str, body: ConflictMessageRequest, 
     ai_suggestion = await _regenerate_conflict_ai(conflict_id)
 
     sender = _get_users([body.sender_id]).get(body.sender_id)
+    recipients = {project.get("leader_id"), conflict.get("raised_by")}
+    if conflict.get("against"):
+        recipients.add(conflict.get("against"))
+    recipients.discard(body.sender_id)
+    labels = _build_conflict_labels(
+        conflict,
+        _get_conflict_sequence_number(conflict.get("project_id"), conflict_id),
+    )
+    sender_name = (sender or {}).get("name") or (sender or {}).get("email") or "Unknown"
+    for recipient_id in recipients:
+        if recipient_id:
+            asyncio.create_task(send_notification(
+                user_id=recipient_id,
+                type="conflict_message",
+                title=f"New message in conflict {labels.get('ticket_number')}",
+                message=f"From {sender_name}",
+                project_id=conflict.get("project_id"),
+                link=f"/project/{conflict.get('project_id')}/leader/conflicts/{conflict_id}",
+            ))
+
     return {
         "id": message_result.data[0]["id"],
         "conflict_id": conflict_id,

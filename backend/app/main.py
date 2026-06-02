@@ -88,7 +88,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["x-user-created"],
+    expose_headers=["x-user-created", "x-unread-count"],
 )
 
 # Attach SlowAPI limiter and exception handler to the app
@@ -106,12 +106,13 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 # Import route modules after limiter is available to avoid circular imports
 from app.api.routes import notifications
-from app.api.routes import conflicts, github, projects, tasks, drive
+from app.api.routes import communications, conflicts, github, projects, tasks, drive
 from app.api.routes import agents as agents_router
 from app.api.routes.users import router as user_router
 
 # Register routers after middleware so CORS is applied to all routes
 app.include_router(notifications.router, prefix="/api/notifications", tags=["Notifications"])
+app.include_router(communications.router, prefix="/api/communications", tags=["Communications"])
 app.include_router(conflicts.router, prefix="/api/conflicts", tags=["Conflicts"])
 app.include_router(tasks.router, prefix="/api/tasks", tags=["Tasks"])
 app.include_router(projects.router, prefix="/api/projects", tags=["Projects"])

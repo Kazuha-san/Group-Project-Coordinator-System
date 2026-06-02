@@ -8,9 +8,11 @@ import TimelineView from '@/pages/team/TimelineView'
 import TeamGithubPage from '@/pages/team/TeamGithubPage'
 import TeamConflictPage from '@/pages/team/TeamConflictPage'
 import ConflictDetailsPage from '@/pages/leader/ConflictDetailsPage'
+import TeamBroadcastPage from '@/pages/team/TeamBroadcastPage'
 
 const teamNavItems = [
   { path: 'overview', icon: 'dashboard', label: 'Personal Overview' },
+  { path: 'announcements', icon: 'campaign', label: 'Announcements' },
   { path: 'tasks', icon: 'task_alt', label: 'Assigned Tasks' },
   { path: 'timeline', icon: 'timeline', label: 'Timeline View' },
   { path: 'github', icon: 'terminal', label: 'GitHub Monitor' },
@@ -35,6 +37,7 @@ export default function TeamDashboard() {
     <DashboardLayout title="Team Dashboard" navItems={navItems} projectName={projectName}>
       <Routes>
         <Route path="overview" element={<TeamOverview />} />
+        <Route path="announcements" element={<TeamBroadcastPage />} />
         <Route path="tasks" element={<AssignedTasks />} />
         <Route path="timeline" element={<TimelineView />} />
         <Route path="github" element={<TeamGithubPage />} />

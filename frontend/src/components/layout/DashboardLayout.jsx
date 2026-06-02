@@ -1,16 +1,19 @@
 import { useState, useEffect } from 'react'
-import { useNavigate, useLocation } from 'react-router-dom'
+import { useNavigate, useLocation, useParams } from 'react-router-dom'
 import UserDropdown from '@/components/common/UserDropdown'
 import Notifications from '@/components/common/Notifications'
 import CreateProjectWizard from '@/components/common/CreateProjectWizard'
+import WhisperPanel from '@/components/common/WhisperPanel'
 import { useApp } from '@/contexts/AppContext'
 
 export default function DashboardLayout({ children, title = 'Nexus', navItems = [], projectName = '' }) {
-  const { user: currentUser } = useApp()
+  const { user: currentUser, unreadWhisperCount } = useApp()
   const navigate = useNavigate()
   const location = useLocation()
+  const { projectId } = useParams()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [showCreateProject, setShowCreateProject] = useState(false)
+  const [isWhisperOpen, setIsWhisperOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('sidebarCollapsed')) || false
@@ -109,6 +112,18 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
             <h2 className="font-bold text-lg text-[#131b2e] hidden sm:block">{title}</h2>
           </div>
           <div className="flex items-center gap-2">
+            <button 
+              onClick={() => setIsWhisperOpen(true)}
+              className="relative p-2 text-[#464555] hover:bg-[#eaedff] hover:text-[#3525cd] rounded-full transition-colors flex items-center justify-center"
+              title="Whispers"
+            >
+              <span className="material-symbols-outlined">forum</span>
+              {unreadWhisperCount > 0 && (
+                <span className="absolute top-0 right-0 w-4 h-4 bg-[#ba1a1a] text-white text-[10px] font-bold flex items-center justify-center rounded-full border-2 border-white">
+                  {unreadWhisperCount > 9 ? '9+' : unreadWhisperCount}
+                </span>
+              )}
+            </button>
             <Notifications />
             <UserDropdown user={currentUser} />
           </div>
@@ -120,6 +135,9 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
 
       {/* Create Project Wizard */}
       {showCreateProject && <CreateProjectWizard onClose={() => setShowCreateProject(false)} />}
+      
+      {/* Whisper Panel */}
+      <WhisperPanel isOpen={isWhisperOpen} onClose={() => setIsWhisperOpen(false)} projectId={projectId} />
     </div>
   )
 }

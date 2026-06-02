@@ -291,3 +291,53 @@ export const aiApi = {
     })
   },
 }
+
+// ─────────────────────────────────────────────
+// COMMUNICATIONS / BROADCASTS & WHISPERS
+// ─────────────────────────────────────────────
+export const commsApi = {
+  // Broadcasts
+  async getBroadcasts(projectId) {
+    return request(`/api/communications/broadcasts/${projectId}`)
+  },
+  async createBroadcast(projectId, data) {
+    return request(`/api/communications/broadcasts/${projectId}`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    })
+  },
+  async pinBroadcast(broadcastId, pinned) {
+    return request(`/api/communications/broadcasts/${broadcastId}/pin`, {
+      method: 'PATCH',
+      body: JSON.stringify({ pinned }),
+    })
+  },
+  async deleteBroadcast(broadcastId) {
+    return request(`/api/communications/broadcasts/${broadcastId}`, {
+      method: 'DELETE',
+    })
+  },
+  async markBroadcastRead(broadcastId) {
+    return request(`/api/communications/broadcasts/${broadcastId}/read`, {
+      method: 'POST',
+    })
+  },
+
+  // Whispers
+  async getConversations(projectId) {
+    return request(`/api/communications/whispers/conversations/${projectId}`)
+  },
+  async getConversation(projectId, partnerId) {
+    return request(`/api/communications/whispers/conversation/${projectId}/${partnerId}`)
+  },
+  async sendWhisper(projectId, data) {
+    return request(`/api/communications/whispers/${projectId}`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    })
+  },
+  async getUnreadCount(projectId) {
+    const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''
+    return request(`/api/communications/whispers/unread-count${query}`)
+  },
+}

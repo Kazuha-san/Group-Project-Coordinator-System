@@ -10,9 +10,11 @@ import ConflictFeedPage from '@/pages/leader/ConflictFeedPage'
 import ConflictDetailsPage from '@/pages/leader/ConflictDetailsPage'
 import GithubMonitorPage from '@/pages/leader/GithubMonitorPage'
 import TimelineManagement from '@/pages/leader/TimelineManagement'
+import BroadcastPage from '@/pages/leader/BroadcastPage'
 
 const leaderNavItems = [
   { path: 'dashboard', icon: 'dashboard', label: 'Progress Dashboard' },
+  { path: 'broadcasts', icon: 'campaign', label: 'Broadcasts' },
   { path: 'tasks', icon: 'grid_view', label: 'Task Management' },
   { path: 'team', icon: 'groups', label: 'Team Management' },
   { path: 'ai-insights', icon: 'auto_awesome', label: 'AI Insights' },
@@ -54,6 +56,7 @@ export default function LeaderDashboard() {
     >
       <Routes>
         <Route path="dashboard" element={<ProgressDashboard />} />
+        <Route path="broadcasts" element={<BroadcastPage />} />
         <Route path="tasks" element={<TaskManagement />} />
         <Route path="team" element={<TeamManagement />} />
         <Route path="ai-insights" element={<AIInsightsPage />} />

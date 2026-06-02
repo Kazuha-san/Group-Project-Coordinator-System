@@ -1,195 +1,116 @@
-"""
-notifications.py — FastAPI routes for deadline warning notifications.
-
-Routes:
-    POST /api/notifications/deadline-warning  — send deadline warning to all project members
-    POST /api/notifications/milestone-warning — send milestone warning to all project members
-"""
-
-import os
 from typing import Optional
-from datetime import date, datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from app.core.auth import get_current_user
-from app.core.gmail import _send_email
 from app.core.supabase import db
 
 router = APIRouter()
-DEFAULT_FRONTEND_URL = "https://group-project-coordinator-system-sagar-s-projects9.vercel.app"
 
 
-# ── Pydantic schemas ──────────────────────────────────────────────────────────
-
-class DeadlineWarningRequest(BaseModel):
-    project_id: str
-    triggered_by: str  # user_id of leader
+class MarkAllReadRequest(BaseModel):
+    project_id: Optional[str] = None
 
 
-class MilestoneWarningRequest(BaseModel):
-    project_id: str
-    milestone_title: str
-    milestone_due_date: str  # YYYY-MM-DD
-    triggered_by: str
+def _unread_count(user_id: str, project_id: str | None = None) -> int:
+    query = (
+        db.table("notifications")
+        .select("id", count="exact")
+        .eq("user_id", user_id)
+        .eq("read", False)
+    )
+    if project_id:
+        query = query.eq("project_id", project_id)
+    result = query.execute()
+    return result.count if result.count is not None else len(result.data or [])
 
 
-# ── Helpers ───────────────────────────────────────────────────────────────────
-
-def _get_project(project_id: str) -> dict:
+def _ensure_owned(notification_id: str, user_id: str) -> dict:
     result = (
-        db.table("projects")
-        .select("id, name, deadline, leader_id")
-        .eq("id", project_id)
+        db.table("notifications")
+        .select("*")
+        .eq("id", notification_id)
+        .eq("user_id", user_id)
         .maybe_single()
         .execute()
     )
-    return result.data or {}
+    notification = result.data or {}
+    if not notification:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    return notification
 
 
-def _get_project_members_emails(project_id: str) -> list[dict]:
+@router.get("")
+async def get_notifications(
+    response: Response,
+    project_id: Optional[str] = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    current_user: dict = Depends(get_current_user),
+):
+    user_id = current_user["user_id"]
+    query = (
+        db.table("notifications")
+        .select("*")
+        .eq("user_id", user_id)
+        .order("created_at", desc=True)
+        .range(offset, offset + limit - 1)
+    )
+    if project_id:
+        query = query.eq("project_id", project_id)
+
+    result = query.execute()
+    response.headers["x-unread-count"] = str(_unread_count(user_id, project_id))
+    return result.data or []
+
+
+@router.get("/unread-count")
+async def get_unread_count(
+    project_id: Optional[str] = Query(default=None),
+    current_user: dict = Depends(get_current_user),
+):
+    return {"count": _unread_count(current_user["user_id"], project_id)}
+
+
+@router.patch("/{notification_id}/read")
+async def mark_notification_read(
+    notification_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    _ensure_owned(notification_id, current_user["user_id"])
     result = (
-        db.table("project_members")
-        .select("user_id, users(name, email)")
-        .eq("project_id", project_id)
+        db.table("notifications")
+        .update({"read": True})
+        .eq("id", notification_id)
+        .eq("user_id", current_user["user_id"])
         .execute()
     )
-    members = []
-    for row in result.data or []:
-        user = row.get("users") or {}
-        if user.get("email"):
-            members.append({
-                "name": user.get("name", "Team Member"),
-                "email": user["email"],
-            })
-    return members
+    return (result.data or [])[0] if result.data else {"id": notification_id, "read": True}
 
 
-def _days_remaining(deadline_str: str) -> int:
-    try:
-        deadline = date.fromisoformat(deadline_str)
-        today = datetime.now(timezone.utc).date()
-        return (deadline - today).days
-    except Exception:
-        return -1
-
-
-# ── Routes ────────────────────────────────────────────────────────────────────
-
-@router.post("/deadline-warning")
-async def send_deadline_warning(body: DeadlineWarningRequest, current_user: dict = Depends(get_current_user)):
-    """
-    Send deadline warning email to all project members.
-    Called when project deadline is within 24 hours or at risk.
-    """
-
-    # 1. Get project
-    project = _get_project(body.project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    # 2. Verify requester is leader
-    if current_user["user_id"] != project.get("leader_id"):
-        raise HTTPException(status_code=403, detail="Only the project leader can send warnings")
-
-    # 3. Calculate days remaining
-    deadline = project.get("deadline")
-    if not deadline:
-        raise HTTPException(status_code=400, detail="Project has no deadline set")
-
-    days_left = _days_remaining(deadline)
-
-    # 4. Get all members
-    members = _get_project_members_emails(body.project_id)
-    if not members:
-        raise HTTPException(status_code=404, detail="No members found for this project")
-
-    # 5. Build email
-    project_name = project.get("name", "Your Project")
-    subject = f"[{project_name}] ⚠️ Deadline Warning — {days_left} day(s) left"
-    dashboard_url = (
-        f"{os.environ.get('FRONTEND_URL', DEFAULT_FRONTEND_URL).rstrip('/')}"
-        f"/?project_id={body.project_id}"
+@router.patch("/read-all")
+async def mark_all_notifications_read(
+    body: MarkAllReadRequest | None = None,
+    current_user: dict = Depends(get_current_user),
+):
+    query = (
+        db.table("notifications")
+        .update({"read": True})
+        .eq("user_id", current_user["user_id"])
+        .eq("read", False)
     )
-
-    # 6. Send to all members
-    sent_to = []
-    for member in members:
-        email_body = (
-            f"Hi {member['name']},\n\n"
-            f"This is a reminder that the project '{project_name}' "
-            f"deadline is approaching.\n\n"
-            f"Deadline:    {deadline}\n"
-            f"Days left:   {days_left} day(s)\n\n"
-            f"Please make sure your tasks are completed on time.\n\n"
-            f"View the dashboard: {dashboard_url}\n\n"
-            f"— ProjectSync"
-        )
-        await _send_email(member["email"], subject, email_body)
-        sent_to.append(member["email"])
-
-    return {
-        "success": True,
-        "project": project_name,
-        "deadline": deadline,
-        "days_left": days_left,
-        "notified": sent_to,
-    }
+    if body and body.project_id:
+        query = query.eq("project_id", body.project_id)
+    query.execute()
+    return {"success": True, "count": 0}
 
 
-@router.post("/milestone-warning")
-async def send_milestone_warning(body: MilestoneWarningRequest, current_user: dict = Depends(get_current_user)):
-    """
-    Send milestone warning email to all project members.
-    Called when a milestone deadline is within 24 hours and not completed.
-    """
-
-    # 1. Get project
-    project = _get_project(body.project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    # 2. Verify requester is leader
-    if current_user["user_id"] != project.get("leader_id"):
-        raise HTTPException(status_code=403, detail="Only the project leader can send warnings")
-
-    # 3. Calculate days remaining
-    days_left = _days_remaining(body.milestone_due_date)
-
-    # 4. Get all members
-    members = _get_project_members_emails(body.project_id)
-    if not members:
-        raise HTTPException(status_code=404, detail="No members found for this project")
-
-    # 5. Send to all members
-    project_name = project.get("name", "Your Project")
-    subject = f"[{project_name}] ⚠️ Milestone Due Soon — {body.milestone_title}"
-    dashboard_url = (
-        f"{os.environ.get('FRONTEND_URL', DEFAULT_FRONTEND_URL).rstrip('/')}"
-        f"/?project_id={body.project_id}"
-    )
-
-    sent_to = []
-    for member in members:
-        email_body = (
-            f"Hi {member['name']},\n\n"
-            f"A milestone in '{project_name}' is due soon and not yet completed.\n\n"
-            f"Milestone:   {body.milestone_title}\n"
-            f"Due Date:    {body.milestone_due_date}\n"
-            f"Days left:   {days_left} day(s)\n\n"
-            f"Please complete your tasks related to this milestone.\n\n"
-            f"View the dashboard: {dashboard_url}\n\n"
-            f"— ProjectSync"
-        )
-        await _send_email(member["email"], subject, email_body)
-        sent_to.append(member["email"])
-
-    return {
-        "success": True,
-        "project": project_name,
-        "milestone": body.milestone_title,
-        "milestone_due_date": body.milestone_due_date,
-        "days_left": days_left,
-        "notified": sent_to,
-    }
+@router.delete("/{notification_id}")
+async def delete_notification(
+    notification_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    _ensure_owned(notification_id, current_user["user_id"])
+    db.table("notifications").delete().eq("id", notification_id).eq("user_id", current_user["user_id"]).execute()
+    return {"deleted": True, "id": notification_id}

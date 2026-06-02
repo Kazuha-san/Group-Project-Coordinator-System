@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from app.core.auth import get_current_user
 from app.core.gmail import _send_gmail_notification
 from app.core.memory import update_realtime_event
+from app.core.notifications import send_notification, send_notification_to_leader
 from app.core.supabase import db
 
 router = APIRouter()
@@ -33,6 +34,7 @@ class CreateTaskRequest(BaseModel):
     description: Optional[str] = Field(default="", max_length=2000)
     due_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     priority: Optional[str] = "medium"
+    depends_on: list[str] = Field(default_factory=list)
 
 
 class UpdateStatusRequest(BaseModel):
@@ -45,6 +47,7 @@ class UpdateTaskRequest(BaseModel):
     description: Optional[str] = Field(default=None, max_length=2000)
     due_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     priority: Optional[str] = None
+    depends_on: Optional[list[str]] = None
 
 
 def _get_task_with_project(task_id: str):
@@ -110,6 +113,7 @@ async def create_task(body: CreateTaskRequest, current_user: dict = Depends(get_
         "status":      "todo",
         "due_date":    body.due_date,
         "priority":    body.priority,
+        "depends_on":  body.depends_on,
     }).execute()
 
     if not insert_result.data:
@@ -138,6 +142,15 @@ async def create_task(body: CreateTaskRequest, current_user: dict = Depends(get_
     project_name = (project_result.data or {}).get("name", "Your Project")
 
     # 5. Send Gmail notification (non-blocking — failure won't 500 the route)
+    asyncio.create_task(send_notification(
+        user_id=body.assigned_to,
+        type="task_assigned",
+        title=f"New task assigned: {body.title}",
+        message=f"Due {body.due_date}. Priority: {body.priority or 'medium'}",
+        project_id=body.project_id,
+        link=f"/project/{body.project_id}/team/tasks",
+    ))
+
     if user.get("email"):
         await _send_gmail_notification(
             to_email=user["email"],
@@ -208,6 +221,7 @@ async def update_task_status(
 
     task, project = _get_task_with_project(task_id)
     _ensure_can_update_task(task, project, current_user)
+    was_done = task.get("status") in ("done", "completed")
 
     result = (
         db.table("tasks")
@@ -215,6 +229,23 @@ async def update_task_status(
         .eq("id", task_id)
         .execute()
     )
+
+    if body.status == "done" and not was_done:
+        member_result = (
+            db.table("users")
+            .select("name, email")
+            .eq("id", current_user["user_id"])
+            .maybe_single()
+            .execute()
+        )
+        member = member_result.data or {}
+        asyncio.create_task(send_notification_to_leader(
+            project_id=task["project_id"],
+            type="task_completed",
+            title=f"Task completed: {task.get('title')}",
+            message=f"Completed by {member.get('name') or member.get('email') or 'a team member'}",
+            link=f"/project/{task['project_id']}/leader/tasks",
+        ))
 
     asyncio.create_task(update_realtime_event(
         project_id=task['project_id'],

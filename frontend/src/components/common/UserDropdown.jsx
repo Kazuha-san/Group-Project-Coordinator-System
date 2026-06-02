@@ -38,16 +38,6 @@ export default function UserDropdown({ user = {} }) {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 p-2 bg-[#f8fafc] rounded-lg mt-1">
-                <div className="w-7 h-7 rounded-md bg-[#eef2ff] flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined text-sm text-[#4f46e5]">alternate_email</span>
-                </div>
-                <div>
-                  <div className="text-[10px] font-semibold text-[#94a3b8] uppercase tracking-wider mb-0.5">Username</div>
-                  <div className="text-xs font-semibold text-[#334155]">{username}</div>
-                </div>
-              </div>
-
               <div className="flex items-center gap-2 p-2 bg-[#f8fafc] rounded-lg mt-1.5">
                 <div className="w-7 h-7 rounded-md bg-[#eef2ff] flex items-center justify-center shrink-0">
                   <span className="material-symbols-outlined text-sm text-[#4f46e5]">alternate_email</span>
@@ -66,7 +56,7 @@ export default function UserDropdown({ user = {} }) {
                 </div>
                 <span className="text-sm text-[#475569] group-hover:text-[#1e293b]">View Profile</span>
               </button>
-              <button onClick={() => { setOpen(false); navigate('/profile') }} className="w-full flex items-center gap-2.5 p-2 rounded-lg hover:bg-[#f8fafc] transition-colors group">
+              <button onClick={() => { setOpen(false); navigate('/settings') }} className="w-full flex items-center gap-2.5 p-2 rounded-lg hover:bg-[#f8fafc] transition-colors group">
                 <div className="w-7 h-7 rounded-md bg-[#eff6ff] flex items-center justify-center shrink-0">
                   <span className="material-symbols-outlined text-[18px] text-[#3b82f6]">settings</span>
                 </div>

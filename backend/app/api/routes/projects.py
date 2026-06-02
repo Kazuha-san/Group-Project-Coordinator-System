@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from app.core.supabase import db
 from app.core.memory import update_realtime_event, initialize_project_memory
+from app.core.notifications import send_notification, send_notification_to_leader
 
 router = APIRouter()
 
@@ -34,6 +35,59 @@ VALIDATE_GITHUB_REPOS = os.environ.get(
 def _first_row(result):
     rows = getattr(result, "data", None) or []
     return rows[0] if rows else None
+
+
+def _count_result(query) -> int:
+    result = query.execute()
+    count = getattr(result, "count", None)
+    if count is not None:
+        return count
+    return len(getattr(result, "data", None) or [])
+
+
+def _project_task_counts(project_id: str) -> dict:
+    total = _count_result(
+        db.table("tasks")
+        .select("id", count="exact")
+        .eq("project_id", project_id)
+    )
+    done = _count_result(
+        db.table("tasks")
+        .select("id", count="exact")
+        .eq("project_id", project_id)
+        .in_("status", ["done", "completed"])
+    )
+    return {
+        "total_tasks": total,
+        "done_tasks": done,
+    }
+
+
+def _project_member_count(project_id: str) -> int:
+    return _count_result(
+        db.table("project_members")
+        .select("user_id", count="exact")
+        .eq("project_id", project_id)
+    )
+
+
+def _without_stored_counts(project: dict) -> dict:
+    return {
+        key: value
+        for key, value in project.items()
+        if key not in {"total_tasks", "done_tasks", "member_count"}
+    }
+
+
+def _with_dynamic_counts(project: dict) -> dict:
+    project_id = project.get("id")
+    if not project_id:
+        return _without_stored_counts(project)
+    return {
+        **_without_stored_counts(project),
+        **_project_task_counts(project_id),
+        "member_count": _project_member_count(project_id),
+    }
 
 
 def _parse_date(value: str | None):
@@ -166,29 +220,9 @@ async def get_user_projects(current_user: dict = Depends(get_current_user)):
         .execute()
     )
     
-    # 3. Dynamically count task stats to bypass RLS securely
-    tasks_res = (
-        db.table("tasks")
-        .select("project_id, status")
-        .in_("project_id", project_ids)
-        .execute()
-    )
-    
-    tasks_by_project = {}
-    for t in (tasks_res.data or []):
-        p_id = t["project_id"]
-        tasks_by_project.setdefault(p_id, []).append(t)
-        
     enriched_projects = []
     for p in (projects_res.data or []):
-        p_tasks = tasks_by_project.get(p["id"], [])
-        total = len(p_tasks)
-        done = len([t for t in p_tasks if t["status"] in ("done", "completed")])
-        enriched_projects.append({
-            **p,
-            "total_tasks": total,
-            "done_tasks": done,
-        })
+        enriched_projects.append(_with_dynamic_counts(p))
         
     return enriched_projects
 
@@ -208,7 +242,7 @@ async def get_project(project_id: str, current_user: dict = Depends(get_current_
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    return project
+    return _with_dynamic_counts(project)
 
 
 @router.get("/{project_id}/dashboard")
@@ -244,11 +278,30 @@ async def get_project_dashboard(project_id: str, current_user: dict = Depends(ge
     tasks = tasks_res.data or []
 
     status_counts = {
-        "todo": len([task for task in tasks if task.get("status") == "todo"]),
-        "in_progress": len([task for task in tasks if task.get("status") == "in_progress"]),
-        "done": len([task for task in tasks if task.get("status") in ("done", "completed")]),
+        "todo": _count_result(
+            db.table("tasks")
+            .select("id", count="exact")
+            .eq("project_id", project_id)
+            .eq("status", "todo")
+        ),
+        "in_progress": _count_result(
+            db.table("tasks")
+            .select("id", count="exact")
+            .eq("project_id", project_id)
+            .eq("status", "in_progress")
+        ),
+        "done": _count_result(
+            db.table("tasks")
+            .select("id", count="exact")
+            .eq("project_id", project_id)
+            .in_("status", ["done", "completed"])
+        ),
     }
-    total_tasks = len(tasks)
+    total_tasks = _count_result(
+        db.table("tasks")
+        .select("id", count="exact")
+        .eq("project_id", project_id)
+    )
     tasks_completed = status_counts["done"]
     overall_progress = round((tasks_completed / total_tasks) * 100) if total_tasks else 0
 
@@ -352,7 +405,7 @@ async def create_project(body: CreateProjectRequest, current_user: dict = Depend
 
     asyncio.create_task(initialize_project_memory(project_id))
 
-    return proj_result.data[0]
+    return _with_dynamic_counts(proj_result.data[0])
 
 
 @router.post("/{project_id}/members/add")
@@ -422,6 +475,29 @@ async def add_member(project_id: str, body: AddMemberRequest, current_user: dict
         "user_id":    target_user_id,
         "role":       "member",
     }).execute()
+
+    project_row = _first_row(
+        db.table("projects")
+        .select("name")
+        .eq("id", project_id)
+        .limit(1)
+        .execute()
+    ) or {}
+    leader_row = _first_row(
+        db.table("users")
+        .select("name, email")
+        .eq("id", current_user["user_id"])
+        .limit(1)
+        .execute()
+    ) or {}
+    asyncio.create_task(send_notification(
+        user_id=target_user_id,
+        type="member_joined",
+        title=f"You have been added to {project_row.get('name') or 'a project'}",
+        message=f"Added by {leader_row.get('name') or leader_row.get('email') or 'your project leader'}",
+        project_id=project_id,
+        link=f"/project/{project_id}/team/overview",
+    ))
 
     asyncio.create_task(update_realtime_event(project_id, {
         "type": "member_joined",
@@ -524,6 +600,14 @@ async def remove_member(
         "user_id", user_id
     ).execute()
 
+    asyncio.create_task(send_notification(
+        user_id=user_id,
+        type="member_left",
+        title="You have been removed from a project",
+        project_id=project_id,
+        link="/projects",
+    ))
+
     asyncio.create_task(update_realtime_event(project_id, {
         "type": "member_left",
         "data": { "member_id": user_id },
@@ -563,6 +647,14 @@ async def leave_project(
     db.table("project_members").delete().eq("project_id", project_id).eq(
         "user_id", user_id
     ).execute()
+
+    asyncio.create_task(send_notification_to_leader(
+        project_id=project_id,
+        type="member_left",
+        title="A team member left the project",
+        message=current_user.get("email"),
+        link=f"/project/{project_id}/leader/team",
+    ))
 
     asyncio.create_task(update_realtime_event(project_id, {
         "type": "member_left",

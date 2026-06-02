@@ -5,6 +5,7 @@ import LoginPage from './pages/LoginPage'
 import NewUserSetup from './pages/NewUserSetup'
 import ProjectView from './pages/ProjectView'
 import ProfilePage from './pages/ProfilePage'
+import SettingsPage from './pages/SettingsPage'
 import LeaderDashboard from './pages/LeaderDashboard'
 import TeamDashboard from './pages/TeamDashboard'
 import ProtectedRoute from './components/common/ProtectedRoute'
@@ -61,6 +62,13 @@ export default function App() {
       <Route path="/profile" element={
         <ProtectedRoute>
           <ProfilePage />
+        </ProtectedRoute>
+      } />
+
+      {/* Settings */}
+      <Route path="/settings" element={
+        <ProtectedRoute>
+          <SettingsPage />
         </ProtectedRoute>
       } />
 
