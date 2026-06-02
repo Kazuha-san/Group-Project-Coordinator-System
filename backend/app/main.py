@@ -64,22 +64,24 @@ if frontend_origins.strip() == "*":
 else:
     allow_origins = [u.strip() for u in frontend_origins.split(",") if u.strip()]
 
-dev_origins = [
-    PRODUCTION_FRONTEND_URL,
-    "http://localhost:5173",
-    "http://localhost:5173/",
-    "http://localhost:3000",
-    "http://localhost:3000/",
-    "http://localhost:5174",
-    "http://localhost:5174/",
-    "http://127.0.0.1:5173",
-    "http://127.0.0.1:5173/",
-    "http://127.0.0.1:5174",
-    "http://127.0.0.1:5174/",
-]
-for origin in dev_origins:
-    if origin not in allow_origins:
-        allow_origins.append(origin)
+# Only add dev origins in development
+if ENV != "production":
+    dev_origins = [
+        PRODUCTION_FRONTEND_URL,
+        "http://localhost:5173",
+        "http://localhost:5173/",
+        "http://localhost:3000",
+        "http://localhost:3000/",
+        "http://localhost:5174",
+        "http://localhost:5174/",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5173/",
+        "http://127.0.0.1:5174",
+        "http://127.0.0.1:5174/",
+    ]
+    for origin in dev_origins:
+        if origin not in allow_origins:
+            allow_origins.append(origin)
 
 app.add_middleware(
     CORSMiddleware,
@@ -87,6 +89,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["x-user-created"],
 )
 
 # Attach SlowAPI limiter and exception handler to the app
