@@ -147,6 +147,16 @@ export default function NewUserSetup() {
     }
   }
 
+  const handleBackToSignIn = async () => {
+    try {
+      await supabase.auth.signOut({ scope: 'global' })
+    } catch (err) {
+      console.warn('Failed to sign out while leaving setup flow:', err)
+    } finally {
+      navigate('/', { replace: true })
+    }
+  }
+
   return (
     <div className="min-h-screen bg-background text-on-surface antialiased relative overflow-hidden">
       <div className="absolute inset-x-0 top-0 h-[48vh] bg-[radial-gradient(circle_at_24%_18%,#c3c0ff_0,transparent_32%),radial-gradient(circle_at_80%_22%,#ffdbcc_0,transparent_28%),linear-gradient(135deg,#faf8ff_0%,#eef2ff_55%,#faf8ff_100%)]" />
@@ -164,9 +174,9 @@ export default function NewUserSetup() {
           </div>
           </Link>
         </div>
-        <Link to="/" className="text-sm font-bold text-primary hover:text-primary-container transition-colors">
+        <button type="button" onClick={handleBackToSignIn} className="text-sm font-bold text-primary hover:text-primary-container transition-colors">
           Back to sign in
-        </Link>
+        </button>
       </header>
 
       <main className="relative z-10 min-h-[calc(100vh-4rem)] flex items-center justify-center px-5 py-8">
