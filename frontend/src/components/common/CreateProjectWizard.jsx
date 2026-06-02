@@ -7,29 +7,70 @@ export default function CreateProjectWizard({ onClose }) {
   const { showToast } = useToast()
   const [step, setStep] = useState(1)
   const [loading, setLoading] = useState(false)
-  const [formData, setFormData] = useState({ name: '', description: '', githubUrl: '', deadline: '' })
+  const [formData, setFormData] = useState({ 
+    name: '', 
+    description: '', 
+    projectType: '', 
+    githubUrl: '', 
+    driveFolderUrl: '',
+    deadline: '' 
+  })
 
   const update = (field, value) => setFormData(prev => ({ ...prev, [field]: value }))
 
-  const handleCreate = async () => {
+  const isSoftwareDevelopment = formData.projectType === 'software'
+
+  const validateStep1 = () => {
     if (!formData.name.trim()) {
       showToast('Project name is required', 'error')
-      setStep(1)
-      return
+      return false
     }
-    if (!formData.githubUrl.trim()) {
-      showToast('GitHub repository URL is required', 'error')
-      return
+    if (!formData.projectType) {
+      showToast('Project type is required', 'error')
+      return false
     }
+    return true
+  }
+
+  const validateStep2 = () => {
+    if (isSoftwareDevelopment) {
+      if (!formData.githubUrl.trim()) {
+        showToast('GitHub repository URL is required', 'error')
+        return false
+      }
+      if (!formData.githubUrl.includes('github.com')) {
+        showToast('Please enter a valid GitHub URL', 'error')
+        return false
+      }
+    } else {
+      if (!formData.driveFolderUrl.trim()) {
+        showToast('Google Drive folder URL is required', 'error')
+        return false
+      }
+      if (!formData.driveFolderUrl.includes('drive.google.com')) {
+        showToast('Please enter a valid Google Drive URL', 'error')
+        return false
+      }
+    }
+    if (!formData.deadline) {
+      showToast('Project deadline is required', 'error')
+      return false
+    }
+    return true
+  }
+
+  const handleCreate = async () => {
+    if (!validateStep2()) return
 
     setLoading(true)
     try {
-      const deadlineVal = formData.deadline || new Date().toISOString().split('T')[0]
       await addProject({
         name: formData.name,
         description: formData.description,
+        projectType: formData.projectType,
         githubUrl: formData.githubUrl,
-        deadline: deadlineVal,
+        driveFolderUrl: formData.driveFolderUrl,
+        deadline: formData.deadline,
         tasksCompleted: 0,
         totalTasks: 0,
         progress: 0
@@ -55,7 +96,7 @@ export default function CreateProjectWizard({ onClose }) {
         <div className="px-8 pt-8 pb-6 border-b border-[#c7c4d8]">
           <h2 className="text-2xl font-semibold text-[#131b2e] mb-4">Create New Project</h2>
           <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-[#515f74]">Step {step} of 2: {step === 1 ? 'Project Details' : 'Repository & Deadline'}</span>
+            <span className="text-sm font-medium text-[#515f74]">Step {step} of 2: {step === 1 ? 'Project Details' : formData.projectType === 'software' ? 'Repository & Deadline' : 'Drive Folder & Deadline'}</span>
             <span className="text-sm font-medium text-[#515f74]">{step === 1 ? '50%' : '100%'}</span>
           </div>
           <div className="w-full h-2 bg-[#e2e7ff] rounded-full overflow-hidden">
@@ -75,23 +116,45 @@ export default function CreateProjectWizard({ onClose }) {
               <textarea className="w-full bg-[#faf8ff] border border-[#c7c4d8] rounded-lg px-4 py-3 text-base text-[#131b2e] placeholder:text-[#777587] focus:border-[#3525cd] focus:ring-2 focus:ring-[#e2dfff] focus:outline-none transition-all shadow-sm resize-none" id="projectDescription" placeholder="Briefly describe the goals and scope of this project..." rows={4} value={formData.description} onChange={e => update('description', e.target.value)} />
               <p className="text-sm text-[#777587]">Provide enough context for your team members.</p>
             </div>
+            <div className="flex flex-col gap-2">
+              <label className="text-sm font-medium text-[#515f74]" htmlFor="projectType">Project Type <span className="text-red-500">*</span></label>
+              <select className="w-full bg-[#faf8ff] border border-[#c7c4d8] rounded-lg px-4 py-3 text-base text-[#131b2e] placeholder:text-[#777587] focus:border-[#3525cd] focus:ring-2 focus:ring-[#e2dfff] focus:outline-none transition-all shadow-sm" id="projectType" value={formData.projectType} onChange={e => update('projectType', e.target.value)}>
+                <option value="">Select project type</option>
+                <option value="software">Software Development</option>
+                <option value="research">Research</option>
+                <option value="business">Business</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
           </div>
         )}
 
         {/* Step 2 */}
         {step === 2 && (
           <div className="px-8 py-6 flex flex-col gap-6 flex-grow">
-            <div className="flex flex-col gap-2">
-              <label className="text-sm font-medium text-[#515f74]" htmlFor="github-url">GitHub Repository URL</label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <span className="material-symbols-outlined text-[#777587]">code</span>
+            {isSoftwareDevelopment ? (
+              <div className="flex flex-col gap-2">
+                <label className="text-sm font-medium text-[#515f74]" htmlFor="github-url">GitHub Repository URL <span className="text-red-500">*</span></label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <span className="material-symbols-outlined text-[#777587]">code</span>
+                  </div>
+                  <input className="w-full pl-10 pr-4 py-2.5 bg-[#faf8ff] border border-[#c7c4d8] rounded-lg text-[#131b2e] placeholder:text-[#777587] focus:outline-none focus:border-[#3525cd] focus:ring-1 focus:ring-[#e2dfff] transition-all" id="github-url" placeholder="https://github.com/organization/repo" type="url" value={formData.githubUrl} onChange={e => update('githubUrl', e.target.value)} />
                 </div>
-                <input className="w-full pl-10 pr-4 py-2.5 bg-[#faf8ff] border border-[#c7c4d8] rounded-lg text-[#131b2e] placeholder:text-[#777587] focus:outline-none focus:border-[#3525cd] focus:ring-1 focus:ring-[#e2dfff] transition-all" id="github-url" placeholder="https://github.com/organization/repo" type="url" value={formData.githubUrl} onChange={e => update('githubUrl', e.target.value)} />
               </div>
-            </div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <label className="text-sm font-medium text-[#515f74]" htmlFor="drive-folder-url">Google Drive Folder URL <span className="text-red-500">*</span></label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <span className="material-symbols-outlined text-[#777587]">folder</span>
+                  </div>
+                  <input className="w-full pl-10 pr-4 py-2.5 bg-[#faf8ff] border border-[#c7c4d8] rounded-lg text-[#131b2e] placeholder:text-[#777587] focus:outline-none focus:border-[#3525cd] focus:ring-1 focus:ring-[#e2dfff] transition-all" id="drive-folder-url" placeholder="https://drive.google.com/drive/folders/..." type="url" value={formData.driveFolderUrl} onChange={e => update('driveFolderUrl', e.target.value)} />
+                </div>
+              </div>
+            )}
             <div className="flex flex-col gap-2">
-              <label className="text-sm font-medium text-[#515f74]" htmlFor="deadline">Project Deadline</label>
+              <label className="text-sm font-medium text-[#515f74]" htmlFor="deadline">Project Deadline <span className="text-red-500">*</span></label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                   <span className="material-symbols-outlined text-[#777587]">calendar_today</span>
@@ -123,7 +186,7 @@ export default function CreateProjectWizard({ onClose }) {
           )}
           {step === 1 ? (
             <button 
-              onClick={() => setStep(2)} 
+              onClick={() => validateStep1() && setStep(2)} 
               className="px-6 py-2 rounded-lg text-sm font-medium bg-[#3525cd] text-white hover:bg-[#4f46e5] shadow-sm flex items-center gap-2 transition-colors"
             >
               Next <span className="material-symbols-outlined text-lg">arrow_forward</span>

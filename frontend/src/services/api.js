@@ -224,6 +224,19 @@ export const githubApi = {
 }
 
 // ─────────────────────────────────────────────
+// GOOGLE DRIVE INTEGRATION
+// ─────────────────────────────────────────────
+export const driveApi = {
+  async getSnapshot(projectId) {
+    return request(`/api/drive/snapshot/${projectId}`)
+  },
+
+  async refresh(projectId) {
+    return request(`/api/drive/snapshot/${projectId}/refresh`, { method: 'POST' })
+  },
+}
+
+// ─────────────────────────────────────────────
 // AI FEATURES
 // ─────────────────────────────────────────────
 export const aiApi = {

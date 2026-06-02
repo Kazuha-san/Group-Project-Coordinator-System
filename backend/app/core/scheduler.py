@@ -12,20 +12,32 @@ scheduler = AsyncIOScheduler()
 
 
 async def poll_all_projects() -> None:
-    from app.api.routes.github import refresh_project_snapshot
+    from app.api.routes.github import refresh_project_snapshot as refresh_github_snapshot
+    from app.api.routes.drive import refresh_project_snapshot as refresh_drive_snapshot
 
     try:
-        result = db.table("projects").select("id, github_repo_url").execute()
+        result = db.table("projects").select("id, github_repo_url, drive_folder_url, project_type").execute()
         projects = result.data or []
     except Exception:
         return
 
     for project in projects:
-        if project.get("github_repo_url"):
-            try:
-                await asyncio.to_thread(refresh_project_snapshot, project["id"], True)
-            except Exception:
-                continue
+        project_type = project.get("project_type", "software")
+        
+        if project_type == "software":
+            # Poll GitHub for software projects
+            if project.get("github_repo_url"):
+                try:
+                    await asyncio.to_thread(refresh_github_snapshot, project["id"], True)
+                except Exception:
+                    continue
+        else:
+            # Poll Drive for non-software projects
+            if project.get("drive_folder_url"):
+                try:
+                    await refresh_drive_snapshot(project["id"], force=True)
+                except Exception:
+                    continue
 
 
 async def poll_project_bottlenecks() -> None:
@@ -77,5 +89,22 @@ async def poll_project_summaries() -> None:
     for project in projects:
         try:
             await run_summary_agent(project["id"])
+        except Exception:
+            continue
+
+
+async def rebuild_all_project_memories() -> None:
+    """Rebuild the realtime context for every project (scheduled job)."""
+    from app.core.memory import rebuild_realtime_context
+
+    try:
+        result = db.table("projects").select("id").execute()
+        projects = result.data or []
+    except Exception:
+        return
+
+    for project in projects:
+        try:
+            await rebuild_realtime_context(project["id"])
         except Exception:
             continue

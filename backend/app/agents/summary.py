@@ -16,6 +16,7 @@ from typing import List
 
 from app.core.gemini import client, flash_config
 from app.core.supabase import db
+from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +101,9 @@ def _build_summary_prompt(project: dict, members: List[dict], activity: dict) ->
     )
 
     return f"""
+PROJECT MEMORY (What has happened so far):
+{project.get('memory_context', 'No history yet.')}
+
 Write a detailed overall project report for a student software development team leader.
 This report is shown on the leader's progress dashboard.
 
@@ -149,6 +153,9 @@ def _build_member_summary_prompt(project: dict, member: dict, tasks: List[dict])
     ) or "- No assigned tasks."
 
     return f"""
+PROJECT MEMORY (What has happened so far):
+{project.get('memory_context', 'No history yet.')}
+
 Write personal task summaries for {member.get('name') or member.get('email') or 'this team member'} in the project "{project.get('name')}".
 
 Assigned tasks:
@@ -279,8 +286,15 @@ def _parse_member_task_summaries(raw: str, tasks: List[dict]) -> List[dict]:
 async def run_summary_agent(project_id: str, summary_type: str = "leader", user_id: str | None = None) -> dict:
     logger.info("SUMMARY AGENT - %s", summary_type)
 
-    project_res = db.table("projects").select("id, name, deadline").eq("id", project_id).maybe_single().execute()
-    project = project_res.data or {"id": project_id, "name": "Unknown", "deadline": None}
+    project_res = db.table("projects").select("id, name, deadline, project_type").eq("id", project_id).maybe_single().execute()
+    project = project_res.data or {"id": project_id, "name": "Unknown", "deadline": None, "project_type": "software"}
+    
+    # 0) Fetch project memory first
+    memory = await get_project_memory(project_id)
+    memory_context = build_memory_context_string(memory.get('realtime', {}), memory.get('periodic', {}))
+    project["memory_context"] = memory_context
+    
+    project_type = project.get("project_type", "software")
 
     members_res = db.table("project_members").select("user_id, role, users(id, name, email)").eq("project_id", project_id).execute()
     members_rows = members_res.data or []
@@ -326,22 +340,37 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
         days_until_deadline = "N/A"
 
     commits = []
-    snap_res = (
-        db.table("ai_outputs")
-        .select("content")
-        .eq("project_id", project_id)
-        .eq("type", "github_snapshot")
-        .order("created_at", desc=True)
-        .limit(1)
-        .execute()
-    )
-    snapshot = (snap_res.data or []) and (snap_res.data[0].get("content") or {})
-    if snapshot:
-        counts = {}
-        for commit in snapshot.get("commits") or []:
-            author = (commit.get("author") or {}).get("login") or (commit.get("author") or {}).get("name") or "unknown"
-            counts[author] = counts.get(author, 0) + 1
-        commits = [{"member": key, "count": value} for key, value in counts.items()]
+    if project_type == "software":
+        snap_res = (
+            db.table("ai_outputs")
+            .select("content")
+            .eq("project_id", project_id)
+            .eq("type", "github_snapshot")
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        snapshot = (snap_res.data or []) and (snap_res.data[0].get("content") or {})
+        if snapshot:
+            counts = {}
+            for commit in snapshot.get("commits") or []:
+                author = (commit.get("author") or {}).get("login") or (commit.get("author") or {}).get("name") or "unknown"
+                counts[author] = counts.get(author, 0) + 1
+            commits = [{"member": key, "count": value} for key, value in counts.items()]
+    else:
+        snap_res = (
+            db.table("ai_outputs")
+            .select("content")
+            .eq("project_id", project_id)
+            .eq("type", "drive_snapshot")
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        snapshot = (snap_res.data or []) and (snap_res.data[0].get("content") or {})
+        if snapshot:
+            contributors = snapshot.get("contributors") or []
+            commits = [{"member": c, "count": 1} for c in contributors]
 
     conflicts_res = (
         db.table("conflicts")
@@ -451,6 +480,15 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
         }).execute()
     except Exception as exc:
         logger.warning("Failed to insert summary ai_output: %s", exc)
+
+    try:
+        if summary_type == "leader":
+            await update_periodic_context(project_id, 'summary', {
+                'highlights': [],
+                'summary': summary[:500] if len(summary) > 500 else summary
+            })
+    except Exception as exc:
+        logger.warning("Failed to update periodic memory: %s", exc)
 
     return {"summary_type": "leader", "summary": summary, "sent_to": [m.get("email") for m in members]}
 

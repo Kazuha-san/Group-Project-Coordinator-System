@@ -16,6 +16,7 @@ import uuid
 
 from app.core.gemini import client, flash_config
 from app.core.supabase import db
+from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +29,7 @@ def _strip_code_fences(text: str) -> str:
     return cleaned
 
 
-def _build_prompt(project: dict, members: List[dict], overdue_tasks: List[dict], open_conflicts: List[dict]) -> str:
+def _build_prompt(project: dict, members: List[dict], overdue_tasks: List[dict], open_conflicts: List[dict], external_data: dict = None) -> str:
     total = project.get("total", 0) or 0
     done = project.get("done", 0) or 0
     pct = round((done / total) * 100) if total else 0
@@ -47,7 +48,22 @@ def _build_prompt(project: dict, members: List[dict], overdue_tasks: List[dict],
         for c in open_conflicts
     )
 
+    external_context = ""
+    if external_data:
+        if external_data.get("type") == "github":
+            commits = external_data.get("commits", [])
+            contributors = external_data.get("contributors", [])
+            external_context = f"\nGITHUB ACTIVITY:\nRecent commits: {len(commits)}\nActive contributors: {len(contributors)}"
+        elif external_data.get("type") == "drive":
+            files = external_data.get("files", [])
+            recent = external_data.get("recent_changes", [])
+            contributors = external_data.get("contributors", [])
+            external_context = f"\nDRIVE ACTIVITY:\nTotal files in folder: {len(files)}\nFiles modified in last 24h: {len(recent)}\nActive contributors: {len(contributors)}"
+
     return f"""
+PROJECT MEMORY (What has happened so far):
+{project.get('memory_context', 'No history yet.')}
+
 Given this project state, identify the top bottlenecks and explain why each is a risk.
 
 PROJECT: {project.get('name')} | Deadline: {project.get('deadline')} | Progress: {done}/{total} tasks ({pct}%)
@@ -59,7 +75,7 @@ OVERDUE TASKS:
 {tasks_text}
 
 OPEN CONFLICTS:
-{conflicts_text}
+{conflicts_text}{external_context}
 
 Return a JSON array. Each item must have:
 - id          : "bn_1", "bn_2", etc.
@@ -81,9 +97,14 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
     Returns:
         List of bottleneck dicts (may be empty on error).
     """
-    # 1) Fetch project
-    project_res = db.table("projects").select("id, name, deadline").eq("id", project_id).maybe_single().execute()
-    project = project_res.data or {"id": project_id, "name": "Unknown", "deadline": None}
+    # 0) Fetch project memory first
+    memory = await get_project_memory(project_id)
+    memory_context = build_memory_context_string(memory.get('realtime', {}), memory.get('periodic', {}))
+
+    # 1) Fetch project with project_type
+    project_res = db.table("projects").select("id, name, deadline, project_type, github_repo_url, drive_folder_url").eq("id", project_id).maybe_single().execute()
+    project = project_res.data or {"id": project_id, "name": "Unknown", "deadline": None, "project_type": "software"}
+    project["memory_context"] = memory_context
 
     # 2) Fetch tasks
     tasks_res = db.table("tasks").select("id, title, assigned_to, status, due_date, created_at").eq("project_id", project_id).execute()
@@ -124,7 +145,30 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
     conflicts_res = db.table("conflicts").select("type, raised_by, description").eq("project_id", project_id).neq("status", "resolved").execute()
     open_conflicts = conflicts_res.data or []
 
-    prompt = _build_prompt({"done": done, "total": total, "name": project.get("name"), "deadline": project.get("deadline")}, members, overdue_tasks, open_conflicts)
+    # 6) Fetch external data (GitHub or Drive based on project_type)
+    external_data = None
+    if project.get("project_type") == "software":
+        # Fetch GitHub snapshot
+        try:
+            github_res = db.table("ai_outputs").select("content").eq("project_id", project_id).eq("type", "github_snapshot").order("created_at", desc=True).limit(1).execute()
+            if github_res.data:
+                content = github_res.data[0].get("content")
+                if isinstance(content, dict):
+                    external_data = {**content, "type": "github"}
+        except Exception as exc:
+            logger.warning(f"Failed to fetch GitHub snapshot: {exc}")
+    else:
+        # Fetch Drive snapshot
+        try:
+            drive_res = db.table("ai_outputs").select("content").eq("project_id", project_id).eq("type", "drive_snapshot").order("created_at", desc=True).limit(1).execute()
+            if drive_res.data:
+                content = drive_res.data[0].get("content")
+                if isinstance(content, dict):
+                    external_data = {**content, "type": "drive"}
+        except Exception as exc:
+            logger.warning(f"Failed to fetch Drive snapshot: {exc}")
+
+    prompt = _build_prompt({"done": done, "total": total, "name": project.get("name"), "deadline": project.get("deadline")}, members, overdue_tasks, open_conflicts, external_data)
 
     # 6) Call Gemini
     try:
@@ -200,6 +244,21 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
         }).execute()
     except Exception as exc:
         logger.warning("Failed to insert ai_outputs row: %s", exc)
+
+    # Store findings in periodic memory
+    try:
+        if bottlenecks:
+            severities = ["low", "medium", "high"]
+            severity_vals = [b.get("severity", "low").lower() for b in bottlenecks]
+            valid_sevs = [s for s in severity_vals if s in severities]
+            max_sev = max(valid_sevs, key=severities.index) if valid_sevs else "low"
+            
+            await update_periodic_context(project_id, 'bottleneck', {
+                'findings': [b.get('description', b.get('title', '')) for b in bottlenecks],
+                'severity': max_sev
+            })
+    except Exception as exc:
+        logger.warning("Failed to update periodic memory: %s", exc)
 
     return bottlenecks
 

@@ -24,7 +24,7 @@ function ProviderIcon({ provider }) {
 }
 
 export default function LoginPage() {
-  const { login, oauthLogin, isLoggedIn, authLoading } = useApp()
+  const { login, oauthLogin, isLoggedIn, authLoading, needsAccountSetup } = useApp()
   const { showToast } = useToast()
   const navigate = useNavigate()
   const canvasRef = useRef(null)
@@ -38,10 +38,11 @@ export default function LoginPage() {
   const subtitle = 'Coordinate the project before it coordinates you.'
 
   useEffect(() => {
+    if (authLoading || needsAccountSetup) return
     if (isLoggedIn) {
       navigate('/projects', { replace: true })
     }
-  }, [isLoggedIn, navigate])
+  }, [authLoading, isLoggedIn, needsAccountSetup, navigate])
 
   useEffect(() => {
     const canvas = canvasRef.current

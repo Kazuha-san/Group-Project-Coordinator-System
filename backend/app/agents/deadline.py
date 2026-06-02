@@ -16,6 +16,7 @@ from typing import List
 
 from app.core.gemini import client, flash_config
 from app.core.supabase import db
+from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +111,9 @@ async def generate_milestones(project: dict, tasks: List[dict], members: List[di
     ) or "- No tasks yet."
 
     prompt = f"""
+PROJECT MEMORY (What has happened so far):
+{project.get('memory_context', 'No history yet.')}
+
 You are the project timeline agent for a student software project.
 
 PROJECT: {project.get('name')}
@@ -366,6 +370,11 @@ async def run_deadline_agent(project_id: str) -> dict:
     project_res = db.table("projects").select("id, name, description, deadline, created_at").eq("id", project_id).maybe_single().execute()
     project = project_res.data or {"id": project_id, "name": "Unknown", "deadline": None, "created_at": None}
 
+    # 0) Fetch project memory first
+    memory = await get_project_memory(project_id)
+    memory_context = build_memory_context_string(memory.get('realtime', {}), memory.get('periodic', {}))
+    project["memory_context"] = memory_context
+
     tasks_res = (
         db.table("tasks")
         .select("id, title, description, assigned_to, status, due_date, created_at")
@@ -416,6 +425,15 @@ async def run_deadline_agent(project_id: str) -> dict:
         }).execute()
     except Exception as exc:
         logger.warning("Failed to insert timeline ai_output: %s", exc)
+
+    try:
+        await update_periodic_context(project_id, 'timeline', {
+            'health': 'behind' if check.get('is_behind') else 'on_track',
+            'warnings': [check['warning']] if check.get('warning') else [],
+            'recommendations': []
+        })
+    except Exception as exc:
+        logger.warning("Failed to update periodic memory: %s", exc)
 
     return result
 

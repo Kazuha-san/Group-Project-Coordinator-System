@@ -21,6 +21,7 @@ from typing import Any, AsyncGenerator
 
 from app.core.gemini import client, pro_config
 from app.core.supabase import db
+from app.core.memory import get_project_memory, build_memory_context_string
 
 ALLOWED_MODES = {"task_chat", "task_steps", "timeline_plan", "status_summary", "todo_list"}
 
@@ -144,6 +145,10 @@ def _build_task_specific_todos(task: dict, focus: str | None = None) -> list[str
 
 
 def _collect_member_context(project_id: str, user_id: str) -> dict:
+    # Fetch project type
+    project_res = db.table("projects").select("project_type").eq("id", project_id).maybe_single().execute()
+    project_type = (project_res.data or {}).get("project_type", "software")
+    
     user_res = db.table("users").select("id, name, github_username").eq("id", user_id).maybe_single().execute()
     user = user_res.data or {"name": "Member", "github_username": ""}
 
@@ -180,41 +185,70 @@ def _collect_member_context(project_id: str, user_id: str) -> dict:
     conflicts = conflicts_res.data or []
     relevant_conflicts = [c for c in conflicts if c.get("raised_by") == user_id or c.get("against") == user_id]
 
-    snap_res = (
-        db.table("ai_outputs")
-        .select("content")
-        .eq("project_id", project_id)
-        .eq("type", "github_snapshot")
-        .order("created_at", desc=True)
-        .limit(1)
-        .execute()
-    )
-    snapshot = _safe_json((snap_res.data[0] or {}).get("content")) if snap_res.data else {}
-
-    commits = snapshot.get("commits") or []
-    github_username = (user.get("github_username") or "").lower()
-    member_name = (user.get("name") or "").lower()
-    member_commits = [
-        c
-        for c in commits
-        if (
-            github_username
-            and github_username == str((c.get("author") or {}).get("login") or "").lower()
+    # Fetch appropriate snapshot based on project_type
+    snapshot = {}
+    if project_type == "software":
+        snap_res = (
+            db.table("ai_outputs")
+            .select("content")
+            .eq("project_id", project_id)
+            .eq("type", "github_snapshot")
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
         )
-        or (
-            member_name
-            and member_name in str((c.get("author") or {}).get("name") or "").lower()
+        snapshot = _safe_json((snap_res.data[0] or {}).get("content")) if snap_res.data else {}
+    else:
+        snap_res = (
+            db.table("ai_outputs")
+            .select("content")
+            .eq("project_id", project_id)
+            .eq("type", "drive_snapshot")
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
         )
-    ]
+        snapshot = _safe_json((snap_res.data[0] or {}).get("content")) if snap_res.data else {}
 
-    issues = snapshot.get("issues") or []
-    pull_requests = snapshot.get("pull_requests") or []
-    open_issues = [i for i in issues if str(i.get("state") or "").lower() == "open"]
-    open_prs = [p for p in pull_requests if str(p.get("state") or "").lower() == "open"]
+    # Extract metrics based on project type
+    member_commits = []
+    open_issues = []
+    open_prs = []
+    
+    if project_type == "software":
+        commits = snapshot.get("commits") or []
+        github_username = (user.get("github_username") or "").lower()
+        member_name = (user.get("name") or "").lower()
+        member_commits = [
+            c
+            for c in commits
+            if (
+                github_username
+                and github_username == str((c.get("author") or {}).get("login") or "").lower()
+            )
+            or (
+                member_name
+                and member_name in str((c.get("author") or {}).get("name") or "").lower()
+            )
+        ]
+        issues = snapshot.get("issues") or []
+        pull_requests = snapshot.get("pull_requests") or []
+        open_issues = [i for i in issues if str(i.get("state") or "").lower() == "open"]
+        open_prs = [p for p in pull_requests if str(p.get("state") or "").lower() == "open"]
+    else:
+        # For Drive projects, use contributor info
+        contributors = snapshot.get("contributors") or []
+        recent_changes = snapshot.get("recent_changes") or []
+        member_name_lower = (user.get("name") or "").lower()
+        member_commits = [
+            f for f in recent_changes
+            if member_name_lower in str((f.get("modifier") or "")).lower()
+        ]
 
     return {
         "user": user,
         "role": role,
+        "project_type": project_type,
         "tasks": tasks,
         "open_tasks": open_tasks,
         "member_commits": member_commits,
@@ -300,6 +334,9 @@ def _build_member_prompt(context: dict, mode: str, focus: str | None = None) -> 
     }
 
     return f"""
+PROJECT MEMORY (What has happened so far):
+{context.get('memory_context', 'No history yet.')}
+
 You are an AI project coach helping one current user in a student project system.
 
 Current user:
@@ -467,7 +504,13 @@ async def stream_steps_for_member(
     Yields plain text chunks suitable for a `StreamingResponse`.
     """
     selected_mode = _normalize_mode(mode)
+    
+    memory = await get_project_memory(project_id)
+    memory_context = build_memory_context_string(memory.get('realtime', {}), memory.get('periodic', {}))
+    
     context = _collect_member_context(project_id, user_id)
+    context["memory_context"] = memory_context
+    
     selected_task = _fetch_selected_task(project_id, user_id, task_id)
     if selected_task:
         context["task"] = selected_task

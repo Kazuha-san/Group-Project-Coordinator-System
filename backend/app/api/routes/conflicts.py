@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
+import asyncio
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 
@@ -14,6 +15,7 @@ from pydantic import BaseModel, Field
 from app.agents.conflict import analyze_conflict
 from app.core.auth import get_current_user
 from app.core.gmail import _send_email as _send_leader_notification
+from app.core.memory import update_realtime_event
 from app.core.supabase import db
 
 router = APIRouter()
@@ -527,6 +529,16 @@ async def raise_conflict(body: RaiseConflictRequest, current_user: dict = Depend
         )
         await _send_leader_notification(leader["email"], subject, body_text)
 
+    asyncio.create_task(update_realtime_event(
+        project_id=body.project_id,
+        event={
+            "type": "conflict_raised",
+            "data": { "conflict_id": conflict_id, "against": body.against },
+            "triggered_by": current_user.get('email', 'User'),
+            "timestamp": _utc_now_iso()
+        }
+    ))
+
     return {
         "conflict": {
             **conflict,
@@ -728,6 +740,17 @@ async def take_conflict_action(conflict_id: str, body: ConflictActionRequest, cu
 
     if conflict_updates:
         db.table("conflicts").update(conflict_updates).eq("id", conflict_id).execute()
+
+    if action_type == "resolved":
+        asyncio.create_task(update_realtime_event(
+            project_id=conflict.get('project_id'),
+            event={
+                "type": "conflict_resolved",
+                "data": { "conflict_id": conflict_id },
+                "triggered_by": current_user.get('email', 'User'),
+                "timestamp": _utc_now_iso()
+            }
+        ))
 
     log_result = (
         db.table("conflict_log")

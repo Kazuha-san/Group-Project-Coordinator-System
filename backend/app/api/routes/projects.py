@@ -11,6 +11,7 @@ Routes:
 import os
 import uuid
 import httpx
+import asyncio
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
@@ -19,6 +20,7 @@ from app.core.auth import get_current_user
 from pydantic import BaseModel, Field
 
 from app.core.supabase import db
+from app.core.memory import update_realtime_event, initialize_project_memory
 
 router = APIRouter()
 
@@ -93,7 +95,9 @@ def _count_commits_this_week(snapshot: dict) -> int:
 class CreateProjectRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     description: Optional[str] = Field(default="", max_length=1000)
-    github_repo_url: str = Field(min_length=1, max_length=300)
+    project_type: str = Field(default="software", pattern="^(software|research|business|other)$")
+    github_repo_url: Optional[str] = Field(default="", max_length=300)
+    drive_folder_url: Optional[str] = Field(default="", max_length=300)
     deadline: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")          # YYYY-MM-DD
     leader_id: str         # UUID of the creating user
 
@@ -298,17 +302,29 @@ async def get_project_dashboard(project_id: str, current_user: dict = Depends(ge
 
 @router.post("/create")
 async def create_project(body: CreateProjectRequest, current_user: dict = Depends(get_current_user)):
-    """Create a new project, validate the GitHub repo, and add the creator as leader."""
+    """Create a new project, validate the GitHub/Drive repo, and add the creator as leader."""
 
     leader_id = current_user["user_id"]
 
-    # 1. Validate GitHub repo URL when enabled. Local prototypes can disable
-    # this to avoid failing project creation when GitHub/network access is down.
-    if VALIDATE_GITHUB_REPOS and not await _validate_github_repo(body.github_repo_url):
-        raise HTTPException(
-            status_code=400,
-            detail="GitHub repository not found or inaccessible. Please check the URL.",
-        )
+    # 1. Validate GitHub repo URL only for software projects when enabled
+    if body.project_type == "software":
+        if not body.github_repo_url:
+            raise HTTPException(
+                status_code=400,
+                detail="GitHub repository URL is required for Software Development projects",
+            )
+        if VALIDATE_GITHUB_REPOS and not await _validate_github_repo(body.github_repo_url):
+            raise HTTPException(
+                status_code=400,
+                detail="GitHub repository not found or inaccessible. Please check the URL.",
+            )
+    else:
+        # For non-software projects, Drive folder URL is required
+        if not body.drive_folder_url:
+            raise HTTPException(
+                status_code=400,
+                detail="Google Drive folder URL is required for non-Software projects",
+            )
 
     project_id = str(uuid.uuid4())
 
@@ -318,7 +334,9 @@ async def create_project(body: CreateProjectRequest, current_user: dict = Depend
         "name":           body.name,
         "description":    body.description,
         "leader_id":      leader_id,
-        "github_repo_url": body.github_repo_url,
+        "project_type":   body.project_type,
+        "github_repo_url": body.github_repo_url or None,
+        "drive_folder_url": body.drive_folder_url or None,
         "deadline":       body.deadline,
     }).execute()
 
@@ -331,6 +349,8 @@ async def create_project(body: CreateProjectRequest, current_user: dict = Depend
         "user_id":    leader_id,
         "role":       "leader",
     }).execute()
+
+    asyncio.create_task(initialize_project_memory(project_id))
 
     return proj_result.data[0]
 
@@ -402,6 +422,13 @@ async def add_member(project_id: str, body: AddMemberRequest, current_user: dict
         "user_id":    target_user_id,
         "role":       "member",
     }).execute()
+
+    asyncio.create_task(update_realtime_event(project_id, {
+        "type": "member_joined",
+        "data": { "member_id": target_user_id, "name": user_row.get("name") },
+        "triggered_by": current_user.get('email', 'User'),
+        "timestamp": datetime.now(timezone.utc).isoformat()
+    }))
 
     # 4. Return updated member list
     members_res = (
@@ -497,6 +524,13 @@ async def remove_member(
         "user_id", user_id
     ).execute()
 
+    asyncio.create_task(update_realtime_event(project_id, {
+        "type": "member_left",
+        "data": { "member_id": user_id },
+        "triggered_by": current_user.get('email', 'User'),
+        "timestamp": datetime.now(timezone.utc).isoformat()
+    }))
+
     return {"success": True}
 
 
@@ -529,5 +563,12 @@ async def leave_project(
     db.table("project_members").delete().eq("project_id", project_id).eq(
         "user_id", user_id
     ).execute()
+
+    asyncio.create_task(update_realtime_event(project_id, {
+        "type": "member_left",
+        "data": { "member_id": user_id },
+        "triggered_by": current_user.get('email', 'User'),
+        "timestamp": datetime.now(timezone.utc).isoformat()
+    }))
 
     return {"success": True}

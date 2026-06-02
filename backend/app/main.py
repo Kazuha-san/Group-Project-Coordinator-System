@@ -31,7 +31,8 @@ async def lifespan(app: FastAPI):
         if not scheduler.running:
             scheduler.add_job(poll_all_projects, "interval", minutes=15, id="github_poll_all_projects", replace_existing=True)
             # Run bottleneck analysis once per day across projects
-            from app.core.scheduler import poll_project_bottlenecks, poll_project_deadlines, poll_project_summaries
+            from app.core.scheduler import poll_project_bottlenecks, poll_project_deadlines, poll_project_summaries, rebuild_all_project_memories
+            scheduler.add_job(rebuild_all_project_memories, "interval", hours=4, id="memory_rebuild_all_projects", replace_existing=True)
             scheduler.add_job(poll_project_bottlenecks, "interval", hours=24, id="bottleneck_poll_all_projects", replace_existing=True)
             # Refresh shared project timelines twice per day
             scheduler.add_job(poll_project_deadlines, "interval", hours=12, id="deadline_poll_all_projects", replace_existing=True)
@@ -94,7 +95,7 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # Import route modules after limiter is available to avoid circular imports
 from app.api.routes import notifications
-from app.api.routes import conflicts, github, projects, tasks
+from app.api.routes import conflicts, github, projects, tasks, drive
 from app.api.routes import agents as agents_router
 from app.api.routes.users import router as user_router
 
@@ -104,6 +105,7 @@ app.include_router(conflicts.router, prefix="/api/conflicts", tags=["Conflicts"]
 app.include_router(tasks.router, prefix="/api/tasks", tags=["Tasks"])
 app.include_router(projects.router, prefix="/api/projects", tags=["Projects"])
 app.include_router(github.router, prefix="/api/github", tags=["GitHub"])
+app.include_router(drive.router, prefix="/api/drive", tags=["Drive"])
 app.include_router(user_router, prefix="/api/users", tags=["Users"])
 app.include_router(agents_router.router, prefix="/api/agents", tags=["Agents"])
 

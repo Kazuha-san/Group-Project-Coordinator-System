@@ -9,6 +9,7 @@ import {
   teamApi,
   conflictApi,
   githubApi,
+  driveApi,
   aiApi
 } from '../services/api'
 
@@ -73,6 +74,9 @@ function AppProvider({ children }) {
   const [session, setSession] = useState(null)
   const [isLoggedIn, setIsLoggedIn] = useState(false)
   const [authLoading, setAuthLoading] = useState(true)
+  const [sessionResolved, setSessionResolved] = useState(false)
+  const [needsAccountSetup, setNeedsAccountSetup] = useState(false)
+  const [setupEmail, setSetupEmail] = useState('')
   const [activeProjectId, setActiveProjectId] = useState(null)
   const [isGithubLinked, setIsGithubLinked] = useState(false)
 
@@ -88,6 +92,7 @@ function AppProvider({ children }) {
   const [conflictList, setConflictList] = useState([])
   const [notificationList, setNotificationList] = useState([])
   const [githubSnapshot, setGithubSnapshot] = useState(null)
+  const [driveSnapshot, setDriveSnapshot] = useState(null)
   const [projectDashboard, setProjectDashboard] = useState(null)
 
   // ─── Profile & GitHub Actions ────────────────────────────
@@ -162,7 +167,9 @@ function AppProvider({ children }) {
           id: projectId,
           name: project.name,
           description: project.description || '',
+          project_type: project.projectType || 'software',
           github_repo_url: project.githubUrl || '',
+          drive_folder_url: project.driveFolderUrl || '',
           deadline: project.deadline,
           leader_id: user.id,
           created_at: new Date().toISOString(),
@@ -188,7 +195,9 @@ function AppProvider({ children }) {
       const res = await projectApi.create({
         name: project.name,
         description: project.description || '',
+        project_type: project.projectType || 'software',
         github_repo_url: project.githubUrl || '',
+        drive_folder_url: project.driveFolderUrl || '',
         deadline: project.deadline,
         leader_id: user.id
       })
@@ -650,6 +659,38 @@ function AppProvider({ children }) {
     }
   }, [activeProjectId])
 
+  // ─── Google Drive Logic ──────────────────────────────────
+  const fetchDriveSnapshot = useCallback(async (projectId) => {
+    if (isDevBypassSession()) {
+      setDriveSnapshot(null)
+      return
+    }
+
+    try {
+      const data = await driveApi.getSnapshot(projectId)
+      setDriveSnapshot(data)
+    } catch (err) {
+      console.error('Failed to fetch Drive snapshot:', err)
+    }
+  }, [])
+
+  const refreshDrive = useCallback(async () => {
+    if (!activeProjectId) return
+    if (isDevBypassSession()) {
+      setDriveSnapshot(null)
+      return null
+    }
+
+    try {
+      const data = await driveApi.refresh(activeProjectId)
+      setDriveSnapshot(data)
+      return data
+    } catch (err) {
+      console.error('Failed to refresh Drive snapshot:', err)
+      throw err
+    }
+  }, [activeProjectId])
+
   const fetchProjectDashboard = useCallback(async (projectId) => {
     if (!projectId || isDevBypassSession()) {
       setProjectDashboard(null)
@@ -690,9 +731,10 @@ function AppProvider({ children }) {
       fetchMembers(projectId)
       fetchConflicts(projectId)
       fetchGithubSnapshot(projectId)
+      fetchDriveSnapshot(projectId)
       fetchProjectDashboard(projectId)
     }
-  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchGithubSnapshot, fetchProjectDashboard])
+  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchGithubSnapshot, fetchDriveSnapshot, fetchProjectDashboard])
 
   // ─── Auth Session Logic ─────────────────────────────────
   const syncUserProfile = async (sessionInstance) => {
@@ -710,15 +752,21 @@ function AppProvider({ children }) {
       })
       const wasCreated = syncRes?.headers?.get && syncRes.headers.get('x-user-created') === 'true'
 
-      // If the server just created the user row (e.g. OAuth first-time sign-in),
-      // redirect the browser to the account-completion page so the user can
-      // choose a display name and optionally set a password.
       if (wasCreated || (provider && provider !== 'email' && !setupComplete)) {
-        // Use full navigation so the OAuth redirect flow doesn't fight the router
-        const emailParam = sessionInstance?.user?.email ? `&email=${encodeURIComponent(sessionInstance.user.email)}` : ''
-        window.location.href = `/signup?setup=1${emailParam}`
+        setNeedsAccountSetup(true)
+        setSetupEmail(sessionInstance?.user?.email || '')
+        setUser({
+          id: sessionInstance.user.id,
+          email: sessionInstance.user.email,
+          name: sessionInstance.user.email?.split('@')[0] || 'User',
+          role: 'member',
+        })
         return
       }
+
+      setNeedsAccountSetup(false)
+      setSetupEmail('')
+
       // Fetch user profile
       const res = await apiFetch(`${apiBase}/api/users/me`, {
         headers: { 'Authorization': `Bearer ${sessionInstance.access_token}` },
@@ -743,6 +791,8 @@ function AppProvider({ children }) {
       }
     } catch (err) {
       console.error('Profile sync failed:', err)
+      setNeedsAccountSetup(false)
+      setSetupEmail('')
       setUser({
         id: sessionInstance.user.id,
         email: sessionInstance.user.email,
@@ -757,22 +807,26 @@ function AppProvider({ children }) {
       setSession(currentSession)
       setIsLoggedIn(!!currentSession)
       if (currentSession?.user) {
-        syncUserProfile(currentSession).then(() => {
+        syncUserProfile(currentSession).finally(() => {
           setAuthLoading(false)
+          setSessionResolved(true)
         })
       } else {
         setAuthLoading(false)
+        setSessionResolved(true)
       }
     })
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, newSession) => {
       setSession(newSession)
       setIsLoggedIn(!!newSession)
+      setSessionResolved(true)
       if (newSession?.user) {
-        // Ensure authLoading is cleared after sync completes
         syncUserProfile(newSession).finally(() => setAuthLoading(false))
       } else {
         setUser(null)
+        setNeedsAccountSetup(false)
+        setSetupEmail('')
         setAuthLoading(false)
       }
     })
@@ -1102,7 +1156,7 @@ function AppProvider({ children }) {
   // ─── Context Value ──────────────────────────────────────
   const value = {
     // Auth
-    user, setUser, isLoggedIn, authLoading,
+    user, setUser, isLoggedIn, authLoading, sessionResolved, needsAccountSetup, setupEmail,
     login, oauthLogin, logout, signup,
     isGithubLinked, linkGithub,
     // Profile
@@ -1124,6 +1178,9 @@ function AppProvider({ children }) {
     pullRequests: computedPullRequests,
     githubSnapshot,
     refreshGithub,
+    // Google Drive
+    driveSnapshot,
+    refreshDrive,
     // Timeline
     timelineMembers, activityTimeline, upcomingDeadlines: dashboardDeadlines,
     // Personal Overview

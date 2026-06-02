@@ -8,7 +8,7 @@ import { useToast } from '../contexts/ToastContext.jsx'
 
 export default function NewUserSetup() {
   const navigate = useNavigate()
-  const { user, signup, login, updateProfile, changePassword, isLoggedIn, authLoading } = useApp()
+  const { user, signup, login, updateProfile, changePassword } = useApp()
   const { showToast } = useToast()
 
   const [email, setEmail] = useState('')
@@ -37,13 +37,6 @@ export default function NewUserSetup() {
     }
   }, [needsSetup, queryEmail, user?.email])
 
-  useEffect(() => {
-    // Only redirect away when the user is logged in AND this is not a setup flow
-    if (isLoggedIn && !needsSetup) {
-      navigate('/projects', { replace: true })
-    }
-  }, [isLoggedIn, needsSetup, navigate])
-
   // Prefill email if passed via navigation state
   useEffect(() => {
     if (location?.state?.email) setEmail(location.state.email)
@@ -53,11 +46,6 @@ export default function NewUserSetup() {
     event.preventDefault()
     setError('')
     setInfoMessage('')
-
-    if (needsSetup && (!isLoggedIn || authLoading)) {
-      showToast('Restoring your Google session. Please wait a moment and try again.', 'error')
-      return
-    }
 
     if (password !== confirmPassword) {
       setError('Passwords do not match')
@@ -79,7 +67,7 @@ export default function NewUserSetup() {
 
     setSubmitting(true)
     try {
-      if (needsSetup && isLoggedIn) {
+      if (needsSetup) {
         // Completed account for an OAuth-created user: update profile and optionally set password
         try {
           await userApi.updateProfile(null, { name: username.trim() })
@@ -140,8 +128,15 @@ export default function NewUserSetup() {
       }
     } catch (err) {
       const message = err.message || 'Signup failed'
-      setError(message)
-      showToast(message, 'error')
+      if (/session|jwt|token/i.test(message)) {
+        const sessionError = 'Session expired, please sign in again.'
+        setError(sessionError)
+        showToast(sessionError, 'error')
+        navigate('/', { replace: true })
+      } else {
+        setError(message)
+        showToast(message, 'error')
+      }
     } finally {
       setSubmitting(false)
     }

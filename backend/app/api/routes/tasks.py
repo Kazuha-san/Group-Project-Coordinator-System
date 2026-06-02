@@ -9,13 +9,16 @@ Gmail uses OAuth2 refresh token flow via google-auth + httpx.
 """
 
 import uuid
+import asyncio
 from typing import Literal, Optional
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.core.auth import get_current_user
 from app.core.gmail import _send_gmail_notification
+from app.core.memory import update_realtime_event
 from app.core.supabase import db
 
 router = APIRouter()
@@ -47,7 +50,7 @@ class UpdateTaskRequest(BaseModel):
 def _get_task_with_project(task_id: str):
     task_result = (
         db.table("tasks")
-        .select("id, assigned_to, project_id")
+        .select("id, title, assigned_to, project_id, status")
         .eq("id", task_id)
         .maybe_single()
         .execute()
@@ -145,6 +148,20 @@ async def create_task(body: CreateTaskRequest, current_user: dict = Depends(get_
             project_name=project_name,
         )
 
+    asyncio.create_task(update_realtime_event(
+        project_id=body.project_id,
+        event={
+            "type": "task_created",
+            "data": {
+                "task_id": task_id,
+                "title": body.title,
+                "assigned_to": user.get('name', 'Unknown')
+            },
+            "triggered_by": current_user.get('email', 'User'),
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        }
+    ))
+
     return task
 
 
@@ -198,5 +215,21 @@ async def update_task_status(
         .eq("id", task_id)
         .execute()
     )
+
+    asyncio.create_task(update_realtime_event(
+        project_id=task['project_id'],
+        event={
+            "type": "task_completed" if body.status in ("done", "completed") else "task_status_changed",
+            "data": {
+                "task_id": task_id,
+                "title": task.get('title'),
+                "assigned_to": task.get('assigned_to'),
+                "old_status": task.get('status'),
+                "new_status": body.status
+            },
+            "triggered_by": current_user.get('email', 'User'),
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        }
+    ))
 
     return result.data[0]
