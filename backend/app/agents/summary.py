@@ -4,6 +4,7 @@ Summary Agent.
 Generates two kinds of project summaries:
 - Leader overall progress dashboard summary.
 - Team member personal task summaries.
+- Leader task-by-task summaries.
 """
 
 import asyncio
@@ -49,6 +50,71 @@ def _name_list(items: List[dict], empty_text: str) -> str:
     if len(names) <= 4:
         return ", ".join(names)
     return f"{', '.join(names[:4])}, and {len(names) - 4} more"
+
+
+def _is_placeholder_task_text(value: str | None) -> bool:
+    text = re.sub(r"\s+", " ", (value or "").strip().lower())
+    if not text:
+        return True
+    placeholder_phrases = {
+        "no description",
+        "none",
+        "n/a",
+        "na",
+        "write some stuff",
+        "some stuff",
+        "do stuff",
+        "test",
+        "todo",
+        "task",
+    }
+    return text in placeholder_phrases or len(text) < 12
+
+
+def _task_detail(task: dict) -> str:
+    description = (task.get("description") or "").strip()
+    return "" if _is_placeholder_task_text(description) else description
+
+
+def _leader_task_summary_for_task(task: dict, member_names: dict) -> dict:
+    status = task.get("status") or "todo"
+    due_date = task.get("due_date")
+    title = task.get("title") or "Untitled task"
+    assignee = member_names.get(task.get("assigned_to"), "Unassigned")
+    detail = _task_detail(task)
+
+    if status in ("done", "completed"):
+        summary = f'{assignee} completed "{title}" according to the Kanban status.'
+        if detail:
+            summary += f" Logged work: {detail}."
+        else:
+            summary += " No detailed completion note is attached, so the leader should verify the final deliverable or commit evidence."
+        status_text = f'"{title}" is complete on the board and ready for leader review.'
+    elif status == "in_progress":
+        summary = f'{assignee} is working on "{title}".'
+        if detail:
+            summary += f" Logged work focus: {detail}."
+        else:
+            summary += " No detailed progress note is attached yet."
+        status_text = f'"{title}" is in progress; ask for the next concrete update if progress is unclear.'
+    else:
+        summary = f'{assignee} is assigned to "{title}", but the task is still waiting to start.'
+        if detail:
+            summary += f" Expected work: {detail}."
+        status_text = f'"{title}" is not started on the board.'
+
+    if due_date:
+        parsed_due = _parse_datetime(due_date)
+        if parsed_due and parsed_due.date() < date.today() and status not in ("done", "completed"):
+            status_text = f'"{title}" is overdue and needs leader follow-up with {assignee}.'
+
+    return {
+        "task_id": task.get("id"),
+        "title": title,
+        "assignee": assignee,
+        "summary": summary,
+        "status": status_text,
+    }
 
 
 def _build_status_sections(activity: dict) -> str:
@@ -171,6 +237,33 @@ Instructions:
 """
 
 
+def _build_leader_task_summary_prompt(project: dict, tasks: List[dict], member_names: dict) -> str:
+    tasks_text = "\n".join(
+        f'- "{t.get("title")}" | id: {t.get("id")} | assignee: {member_names.get(t.get("assigned_to"), "Unassigned")} | status: {t.get("status")} | due: {t.get("due_date") or "no due date"} | description: {t.get("description") or "no description"}'
+        for t in tasks
+    ) or "- No tasks in this project."
+
+    return f"""
+PROJECT MEMORY (What has happened so far):
+{project.get('memory_context', 'No history yet.')}
+
+Write task-by-task summaries for the leader of project "{project.get('name')}".
+
+Project tasks:
+{tasks_text}
+
+Instructions:
+- Return JSON only with this shape: {{"tasks":[{{"task_id":"", "title":"", "assignee":"", "summary":"", "status":""}}]}}
+- Include one item for every project task
+- The assignee must name the person assigned to the task, or "Unassigned"
+- The summary must say what that person did or is expected to do, using the task title, meaningful task description, and current status
+- If the task description is vague or placeholder text such as "write some stuff", do not repeat it; say that no detailed work note is attached
+- For completed tasks, say they are complete according to the Kanban status and suggest leader verification if no detailed note exists
+- The status must be one short sentence that tells the leader whether the task is done, in progress, overdue, or waiting to start
+- Do not invent tasks, assignees, commits, or deadlines
+"""
+
+
 def _build_fallback_overall_report(project: dict, activity: dict) -> str:
     done_count = activity.get("done_count") or 0
     total_count = activity.get("total_count") or 0
@@ -258,6 +351,10 @@ def _fallback_member_task_summaries(tasks: List[dict]) -> List[dict]:
     return summaries
 
 
+def _fallback_leader_task_summaries(tasks: List[dict], member_names: dict) -> List[dict]:
+    return [_leader_task_summary_for_task(task, member_names) for task in tasks]
+
+
 def _parse_member_task_summaries(raw: str, tasks: List[dict]) -> List[dict]:
     try:
         parsed = json.loads(_strip_fences(raw))
@@ -282,6 +379,41 @@ def _parse_member_task_summaries(raw: str, tasks: List[dict]) -> List[dict]:
         })
 
     return summaries or _fallback_member_task_summaries(tasks)
+
+
+def _parse_leader_task_summaries(raw: str, tasks: List[dict], member_names: dict) -> List[dict]:
+    try:
+        parsed = json.loads(_strip_fences(raw))
+        items = parsed.get("tasks", []) if isinstance(parsed, dict) else []
+    except Exception:
+        return _fallback_leader_task_summaries(tasks, member_names)
+
+    task_by_id = {str(task.get("id")): task for task in tasks}
+    task_by_title = {(task.get("title") or "").strip().lower(): task for task in tasks}
+    summaries = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        task = task_by_id.get(str(item.get("task_id"))) or task_by_title.get((item.get("title") or "").strip().lower())
+        if not task:
+            continue
+        assignee = item.get("assignee") or member_names.get(task.get("assigned_to"), "Unassigned")
+        fallback = _leader_task_summary_for_task(task, member_names)
+        summary = item.get("summary") or fallback["summary"]
+        status = item.get("status") or fallback["status"]
+        task_description = (task.get("description") or "").strip().lower()
+        if _is_placeholder_task_text(task_description) and task_description and task_description in summary.lower():
+            summary = fallback["summary"]
+            status = fallback["status"]
+        summaries.append({
+            "task_id": task.get("id"),
+            "title": task.get("title") or item.get("title") or "Untitled task",
+            "assignee": assignee,
+            "summary": summary,
+            "status": status,
+        })
+
+    return summaries or _fallback_leader_task_summaries(tasks, member_names)
 
 
 async def run_summary_agent(project_id: str, summary_type: str = "leader", user_id: str | None = None) -> dict:
@@ -439,6 +571,24 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
             task_summaries = _fallback_member_task_summaries(personal_tasks)
 
         return {"summary_type": "member", "task_summaries": task_summaries}
+
+    if summary_type == "leader_tasks":
+        try:
+            response = await client.aio.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=_build_leader_task_summary_prompt(project, all_tasks, member_names),
+                config=flash_config,
+            )
+            task_summaries = _parse_leader_task_summaries(
+                getattr(response, "text", getattr(response, "content", "")),
+                all_tasks,
+                member_names,
+            )
+        except Exception as exc:
+            logger.warning("Gemini leader task summary call failed, using deterministic task summaries: %s", exc)
+            task_summaries = _fallback_leader_task_summaries(all_tasks, member_names)
+
+        return {"summary_type": "leader_tasks", "task_summaries": task_summaries}
 
     prompt = _build_summary_prompt(project, members, activity)
     try:

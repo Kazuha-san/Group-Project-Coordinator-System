@@ -1,12 +1,19 @@
-import { useState, useRef } from 'react'
+import { useCallback, useState, useRef } from 'react'
+import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
+import { useToast } from '@/contexts/ToastContext'
 import CreateTaskModal from '@/components/tasks/CreateTaskModal'
+import { aiApi } from '@/services/api'
 
 export default function TaskManagement() {
   const { kanbanColumns: columns, moveTask, members } = useApp()
+  const { projectId } = useParams()
+  const { showToast } = useToast()
   const [showCreateTask, setShowCreateTask] = useState(false)
   const [editingTask, setEditingTask] = useState(null)
   const [viewingTask, setViewingTask] = useState(null)
+  const [taskSummaries, setTaskSummaries] = useState([])
+  const [loadingSummaries, setLoadingSummaries] = useState(false)
   const dragItem = useRef(null)
   const dragOverColumn = useRef(null)
 
@@ -80,6 +87,21 @@ export default function TaskManagement() {
     return member?.name || member?.email || 'Unassigned'
   }
 
+  const fetchTaskSummaries = useCallback(async () => {
+    if (!projectId) return
+    setLoadingSummaries(true)
+    try {
+      const res = await aiApi.getSummary(projectId, { summaryType: 'leader_tasks' })
+      setTaskSummaries(res.task_summaries || [])
+      showToast('Task summaries generated.', 'success')
+    } catch (err) {
+      console.error('Failed to generate task summaries:', err)
+      showToast('Failed to generate task summaries.', 'error')
+    } finally {
+      setLoadingSummaries(false)
+    }
+  }, [projectId, showToast])
+
   return (
     <div className="flex flex-col h-full animate-fade-in">
       {/* Header */}
@@ -97,8 +119,8 @@ export default function TaskManagement() {
       
 
       {/* Kanban Board */}
-      <div className="flex-1 overflow-x-auto overflow-y-hidden p-8 bg-[#f2f3ff]">
-        <div className="flex gap-6 h-full min-w-max pb-4">
+      <div className="flex-1 overflow-auto p-8 bg-[#f2f3ff]">
+        <div className="flex gap-6 min-h-[460px] min-w-max pb-4">
           {columns.map(col => (
             <div
               key={col.id}
@@ -186,6 +208,47 @@ export default function TaskManagement() {
             </div>
           ))}
         </div>
+
+        <section className="mt-8 bg-white border border-[#c7c4d8] rounded-lg shadow-sm p-6 min-w-[720px]">
+          <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between mb-5">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-[#3525cd]">summarize</span>
+                <h2 className="text-xl font-semibold text-[#131b2e]">AI Task Summaries</h2>
+              </div>
+              <p className="text-sm text-[#464555] mt-1">Each summary names who owns the task and what they did or need to do.</p>
+            </div>
+            <button
+              type="button"
+              onClick={fetchTaskSummaries}
+              disabled={loadingSummaries}
+              className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50 whitespace-nowrap"
+            >
+              <span className={`material-symbols-outlined text-lg ${loadingSummaries ? 'animate-spin' : ''}`}>{loadingSummaries ? 'progress_activity' : 'auto_awesome'}</span>
+              {loadingSummaries ? 'Generating...' : 'Generate Summaries'}
+            </button>
+          </div>
+
+          <div className="space-y-3">
+            {taskSummaries.length > 0 ? taskSummaries.map(task => (
+              <div key={task.task_id || task.title} className="rounded-lg border border-[#eaedff] bg-[#faf8ff] p-4">
+                <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold text-[#131b2e]">{task.title || 'Untitled task'}</h3>
+                    <p className="text-xs font-bold uppercase text-[#777587] mt-1">Assigned to {task.assignee || 'Unassigned'}</p>
+                  </div>
+                  <span className="inline-flex w-fit items-center rounded-full bg-[#dae2fd] px-2.5 py-1 text-[11px] font-bold uppercase text-[#464555]">AI Summary</span>
+                </div>
+                <p className="text-sm leading-6 text-[#464555] mt-3">{task.summary}</p>
+                <p className="text-sm leading-6 text-[#131b2e] mt-2">{task.status}</p>
+              </div>
+            )) : (
+              <div className="rounded-lg border border-dashed border-[#c7c4d8] bg-[#faf8ff] p-4 text-sm text-[#464555]">
+                Generate summaries to review who is responsible for each task and what work has been done.
+              </div>
+            )}
+          </div>
+        </section>
       </div>
 
       {showCreateTask && <CreateTaskModal onClose={() => setShowCreateTask(false)} />}

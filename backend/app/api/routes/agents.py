@@ -117,8 +117,8 @@ async def get_summary(
     current_user: dict = Depends(get_current_user),
 ):
     try:
-        if summary_type not in {"leader", "member"}:
-            raise HTTPException(status_code=400, detail="summary_type must be 'leader' or 'member'")
+        if summary_type not in {"leader", "member", "leader_tasks"}:
+            raise HTTPException(status_code=400, detail="summary_type must be 'leader', 'member', or 'leader_tasks'")
         result = await run_summary_agent(
             project_id,
             summary_type=summary_type,

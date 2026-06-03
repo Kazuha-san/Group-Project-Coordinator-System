@@ -325,19 +325,18 @@ export const commsApi = {
 
   // Whispers
   async getConversations(projectId) {
-    return request(`/api/communications/whispers/conversations/${projectId}`)
+    return request(`/api/communications/whispers/${encodeURIComponent(projectId)}`)
   },
   async getConversation(projectId, partnerId) {
-    return request(`/api/communications/whispers/conversation/${projectId}/${partnerId}`)
+    return request(`/api/communications/whispers/${encodeURIComponent(projectId)}/${encodeURIComponent(partnerId)}`)
   },
   async sendWhisper(projectId, data) {
-    return request(`/api/communications/whispers/${projectId}`, {
+    return request(`/api/communications/whispers/${encodeURIComponent(projectId)}`, {
       method: 'POST',
       body: JSON.stringify(data),
     })
   },
   async getUnreadCount(projectId) {
-    const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''
-    return request(`/api/communications/whispers/unread-count${query}`)
+    return request(`/api/communications/whispers/${encodeURIComponent(projectId)}/unread-count`)
   },
 }
