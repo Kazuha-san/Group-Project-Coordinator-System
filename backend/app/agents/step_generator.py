@@ -16,14 +16,18 @@ The frontend calls `/api/agents/steps/{project_id}/{user_id}` to show a live typ
 
 from __future__ import annotations
 
+import asyncio
+import os
 from datetime import datetime, timezone
 from typing import Any, AsyncGenerator
 
 from app.core.gemini import client, pro_config
+from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
-from app.core.memory import get_project_memory, build_memory_context_string
+from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 
 ALLOWED_MODES = {"task_chat", "task_steps", "timeline_plan", "status_summary", "todo_list"}
+AI_STREAM_TIMEOUT_SECONDS = float(os.environ.get("AI_STREAM_TIMEOUT_SECONDS", "45"))
 
 
 def _normalize_mode(mode: str | None) -> str:
@@ -145,9 +149,14 @@ def _build_task_specific_todos(task: dict, focus: str | None = None) -> list[str
 
 
 def _collect_member_context(project_id: str, user_id: str) -> dict:
-    # Fetch project type
-    project_res = db.table("projects").select("project_type").eq("id", project_id).maybe_single().execute()
-    project_type = (project_res.data or {}).get("project_type", "software")
+    # Fetch project type and connectors
+    project_res = db.table("projects").select("project_type, github_repo_url, drive_folder_url").eq("id", project_id).maybe_single().execute()
+    project = project_res.data or {}
+    project_type = project.get("project_type", "software")
+    connectors = normalize_project_connectors(project)
+    
+    use_github = bool(connectors.get("github"))
+    use_drive = bool(connectors.get("drive"))
     
     user_res = db.table("users").select("id, name, github_username").eq("id", user_id).maybe_single().execute()
     user = user_res.data or {"name": "Member", "github_username": ""}
@@ -185,9 +194,9 @@ def _collect_member_context(project_id: str, user_id: str) -> dict:
     conflicts = conflicts_res.data or []
     relevant_conflicts = [c for c in conflicts if c.get("raised_by") == user_id or c.get("against") == user_id]
 
-    # Fetch appropriate snapshot based on project_type
+    # Fetch appropriate snapshot based on configured connectors or project_type
     snapshot = {}
-    if project_type == "software":
+    if use_github:
         snap_res = (
             db.table("ai_outputs")
             .select("content")
@@ -198,12 +207,22 @@ def _collect_member_context(project_id: str, user_id: str) -> dict:
             .execute()
         )
         snapshot = _safe_json((snap_res.data[0] or {}).get("content")) if snap_res.data else {}
-    else:
+    elif use_drive:
         snap_res = (
             db.table("ai_outputs")
             .select("content")
             .eq("project_id", project_id)
             .eq("type", "drive_snapshot")
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        snapshot = _safe_json((snap_res.data[0] or {}).get("content")) if snap_res.data else {}
+    else:
+        snap_res = (
+            db.table("ai_outputs")
+            .select("content")
+            .eq("project_id", project_id)
             .order("created_at", desc=True)
             .limit(1)
             .execute()
@@ -533,19 +552,19 @@ async def stream_steps_for_member(
     prompt = _build_member_prompt(context, selected_mode, focus)
 
     try:
-        resp = await client.aio.models.generate_content_stream(
-            model='gemini-2.5-pro',
-            contents=prompt,
-            config=pro_config
-        )
+        async with asyncio.timeout(AI_STREAM_TIMEOUT_SECONDS):
+            resp = await client.aio.models.generate_content_stream(
+                model='gemini-2.5-pro',
+                contents=prompt,
+                config=pro_config
+            )
 
-        async for chunk in resp:
-            text = getattr(chunk, "text", None) or getattr(chunk, "content", None) or ''
-            if text:
-                yield text
+            async for chunk in resp:
+                text = getattr(chunk, "text", None) or getattr(chunk, "content", None) or ''
+                if text:
+                    yield text
     except Exception as exc:
         import logging
-        import asyncio
         logging.getLogger(__name__).warning("Gemini step stream failed, streaming mode fallback: %s", exc)
 
         fallback_text = _build_fallback(selected_mode, context, focus)
@@ -581,7 +600,18 @@ async def generate_steps_for_member(
         task_due_date,
     ):
         parts.append(chunk)
-    return "".join(parts)
+    result = "".join(parts)
+    # Update periodic context with the latest step generator output
+    try:
+        await update_periodic_context(project_id, 'step_generator', {
+            'last_response': result,
+            'mode': mode,
+            'user_id': user_id,
+        })
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning("Failed to update periodic context for step generator: %s", exc)
+    return result
 
 
 __all__ = ["stream_steps_for_member", "generate_steps_for_member"]

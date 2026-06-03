@@ -13,10 +13,11 @@ import asyncio
 from typing import Literal, Optional
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.core.auth import get_current_user
+from app.core.limiter import limiter
 from app.core.gmail import _send_gmail_notification
 from app.core.memory import update_realtime_event
 from app.core.notifications import send_notification, send_notification_to_leader
@@ -81,7 +82,8 @@ def _ensure_can_update_task(task: dict, project: dict, current_user: dict):
 # ── Routes ────────────────────────────────────────────────────────────────────
 
 @router.get("/project/{project_id}")
-async def get_project_tasks(project_id: str, current_user: dict = Depends(get_current_user)):
+@limiter.limit("60/minute")
+async def get_project_tasks(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
     """Fetch all tasks for a given project."""
     tasks_res = (
         db.table("tasks")
@@ -95,7 +97,8 @@ async def get_project_tasks(project_id: str, current_user: dict = Depends(get_cu
 
 
 @router.post("/create")
-async def create_task(body: CreateTaskRequest, current_user: dict = Depends(get_current_user)):
+@limiter.limit("20/minute")
+async def create_task(request: Request, body: CreateTaskRequest, current_user: dict = Depends(get_current_user)):
     """
     Insert a new task into Supabase (status='todo') and send a Gmail
     notification to the assigned user.
@@ -152,14 +155,14 @@ async def create_task(body: CreateTaskRequest, current_user: dict = Depends(get_
     ))
 
     if user.get("email"):
-        await _send_gmail_notification(
+        asyncio.create_task(_send_gmail_notification(
             to_email=user["email"],
             name=user.get("name", "Team Member"),
             title=body.title,
             description=body.description or "",
             due_date=body.due_date,
             project_name=project_name,
-        )
+        ))
 
     asyncio.create_task(update_realtime_event(
         project_id=body.project_id,
@@ -179,7 +182,9 @@ async def create_task(body: CreateTaskRequest, current_user: dict = Depends(get_
 
 
 @router.patch("/{task_id}")
+@limiter.limit("30/minute")
 async def update_task(
+    request: Request,
     task_id: str,
     body: UpdateTaskRequest,
     current_user: dict = Depends(get_current_user),
@@ -206,7 +211,9 @@ async def update_task(
 
 
 @router.patch("/{task_id}/status")
+@limiter.limit("45/minute")
 async def update_task_status(
+    request: Request,
     task_id: str,
     body: UpdateStatusRequest,
     current_user: dict = Depends(get_current_user),
@@ -264,3 +271,74 @@ async def update_task_status(
     ))
 
     return result.data[0]
+
+
+@router.post("/{task_id}/report")
+@limiter.limit("30/minute")
+async def submit_task_report(
+    request: Request,
+    task_id: str,
+    body: 'TaskReportRequest',
+    current_user: dict = Depends(get_current_user),
+):
+    """Submit a task completion report (description + files)."""
+    # Import here to avoid forward-reference issues with Pydantic type
+    from pydantic import BaseModel
+
+    class TaskReportRequest(BaseModel):
+        description: Optional[str] = Field(default="", max_length=5000)
+        files: Optional[list[dict]] = Field(default_factory=list)
+
+    task, project = _get_task_with_project(task_id)
+
+    # Only the assigned user can submit the completion report for now
+    if task.get("assigned_to") != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Only the assigned user can submit a task report")
+
+    report_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    insert_payload = {
+        "id": report_id,
+        "task_id": task_id,
+        "project_id": task.get("project_id"),
+        "submitted_by": current_user["user_id"],
+        "submitted_at": now,
+        "description": body.description,
+        "files": body.files,
+    }
+
+    res = db.table("task_reports").insert(insert_payload).execute()
+    if not res.data:
+        raise HTTPException(status_code=500, detail="Failed to save task report")
+
+    # Notify leader asynchronously
+    asyncio.create_task(send_notification_to_leader(
+        project_id=task.get("project_id"),
+        type="task_report_submitted",
+        title=f"Report submitted: {task.get('title')}",
+        message=f"{current_user.get('email') or current_user.get('user_id')} submitted a completion report.",
+        link=f"/project/{task.get('project_id')}/leader/tasks",
+    ))
+
+    return {"report_id": report_id, "submitted_at": now}
+
+
+@router.get("/{task_id}/reports")
+@limiter.limit("60/minute")
+async def get_task_reports(request: Request, task_id: str, current_user: dict = Depends(get_current_user)):
+    """Return all reports submitted for a task. Restricted to project leader or assignee."""
+    task, project = _get_task_with_project(task_id)
+    leader_id = project.get("leader_id")
+
+    if current_user["user_id"] != leader_id and current_user["user_id"] != task.get("assigned_to"):
+        raise HTTPException(status_code=403, detail="You are not allowed to view reports for this task")
+
+    res = (
+        db.table("task_reports")
+        .select("id, task_id, project_id, submitted_by, submitted_at, description, files")
+        .eq("task_id", task_id)
+        .order("submitted_at", desc=True)
+        .execute()
+    )
+
+    return res.data or []

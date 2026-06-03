@@ -276,28 +276,6 @@ def search_users(query: str, current_user: dict = Depends(get_current_user)):
 def get_my_profile(current_user: dict = Depends(get_current_user)):
     return _save_user_profile(current_user)
 
-    user_id = current_user["user_id"]
-
-    try:
-        result = supabase.table("users") \
-            .select("*") \
-            .eq("id", user_id) \
-            .maybe_single() \
-            .execute()
-    except Exception as exc:
-        print(f"[USERS] Failed to fetch user profile {user_id}: {type(exc).__name__}: {exc}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to fetch user profile: {str(exc)}"
-        )
-    # .single() → expects exactly 1 row back (not a list)
-    # If 0 rows found → Supabase raises an error
-
-    if not result.data:
-        return _save_user_profile(current_user)
-
-    return result.data
-
 
 # ════════════════════════════════════════════════════════════
 #  ROUTE 3 — PUT /users/me
@@ -330,23 +308,6 @@ def update_my_profile(
         )
 
     return _save_user_profile(current_user, update_data)
-
-    try:
-        result = supabase.table("users") \
-            .update(update_data) \
-            .eq("id", user_id) \
-            .execute()
-    except Exception as exc:
-        print(f"[USERS] Failed to update user profile {user_id}: {type(exc).__name__}: {exc}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to update user profile: {str(exc)}"
-        )
-
-    if not result.data:
-        return _save_user_profile(current_user, update_data)
-
-    return result.data[0]
 
 
 # ════════════════════════════════════════════════════════════

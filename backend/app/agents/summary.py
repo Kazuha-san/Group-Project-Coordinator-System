@@ -16,6 +16,7 @@ from datetime import date, datetime
 from typing import List
 
 from app.core.gemini import client, flash_config
+from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 from app.core.notifications import send_notification_to_team
@@ -141,11 +142,30 @@ def _build_status_sections(activity: dict) -> str:
     return "\n\n".join([github_status, conflict_status, deadline_status])
 
 
-def _build_summary_prompt(project: dict, members: List[dict], activity: dict) -> str:
-    completed_text = "\n".join(
-        f'  - "{t.get("title")}" completed by {t.get("done_by")}'
-        for t in activity.get("tasks_completed_since_last_summary", [])
-    )
+def _build_summary_prompt(project: dict, members: List[dict], activity: dict, reports_map: dict | None = None) -> str:
+    def _format_completed_with_reports(tasks: List[dict]) -> str:
+        lines = []
+        for t in tasks:
+            line = f'  - "{t.get("title")}" completed by {t.get("done_by")}'
+            # Add report context if available
+            if reports_map:
+                task_reports = reports_map.get(t.get("id"), [])
+                if task_reports:
+                    report = task_reports[0]
+                    files = report.get("files", [])
+                    if files:
+                        file_paths = []
+                        for f in files:
+                            if isinstance(f, dict) and f.get("name"):
+                                file_paths.append(f.get("name"))
+                            elif isinstance(f, str):
+                                file_paths.append(f)
+                        if file_paths:
+                            line += f" (files: {', '.join(file_paths[:2])})"
+            lines.append(line)
+        return "\n".join(lines) if lines else ""
+    
+    completed_text = _format_completed_with_reports(activity.get("tasks_completed_since_last_summary", [])) or "  - No newly completed tasks"
     in_progress_text = "\n".join(
         f'  - "{t.get("title")}" - {t.get("assignee")}'
         for t in activity.get("tasks_in_progress", [])
@@ -200,6 +220,7 @@ UPCOMING DEADLINES:
 Instructions:
 - Write 4 short sections with labels: Overall status, Work completed, Risks and follow-up, Leader next step
 - Be specific about completed work, remaining work, blockers, GitHub activity, and deadline health
+- When available, include file paths and project data locations from submitted task completion reports in your analysis
 - After the report, add three short status sections with labels: GitHub status, Conflict status, Deadline status
 - Each status section must be only 2-3 short lines with simple explanations
 - Keep it between 250 and 450 words
@@ -237,9 +258,46 @@ Instructions:
 """
 
 
-def _build_leader_task_summary_prompt(project: dict, tasks: List[dict], member_names: dict) -> str:
+def _build_leader_task_summary_prompt(project: dict, tasks: List[dict], member_names: dict, reports_map: dict | None = None) -> str:
+    def _format_report_info(reports: List[dict]) -> str:
+        if not reports:
+            return ""
+        latest_report = reports[0]
+        info_parts = [f"reports: {len(reports)}"]
+        
+        # Add description snippet
+        desc = latest_report.get("description", "")
+        if desc:
+            info_parts.append(f"latest: {desc[:120].replace(chr(10), ' ')}")
+        
+        # Add file paths from reports
+        files = latest_report.get("files", [])
+        if files:
+            file_paths = []
+            for f in files:
+                if isinstance(f, dict):
+                    # Handle file objects with name/url properties
+                    if f.get("name"):
+                        file_paths.append(f.get("name"))
+                    elif f.get("url"):
+                        file_paths.append(f.get("url"))
+                elif isinstance(f, str):
+                    # Handle simple string paths
+                    file_paths.append(f)
+            if file_paths:
+                info_parts.append(f"files: {', '.join(file_paths[:3])}")
+        
+        return " | " + " | ".join(info_parts)
+    
     tasks_text = "\n".join(
-        f'- "{t.get("title")}" | id: {t.get("id")} | assignee: {member_names.get(t.get("assigned_to"), "Unassigned")} | status: {t.get("status")} | due: {t.get("due_date") or "no due date"} | description: {t.get("description") or "no description"}'
+        (
+            f'- "{t.get("title")}" | id: {t.get("id")} | assignee: {member_names.get(t.get("assigned_to"), "Unassigned")} | status: {t.get("status")} | due: {t.get("due_date") or "no due date"} | description: {t.get("description") or "no description"}'
+            + (
+                _format_report_info(reports_map.get(t.get("id"), []))
+                if reports_map
+                else ""
+            )
+        )
         for t in tasks
     ) or "- No tasks in this project."
 
@@ -257,11 +315,12 @@ Instructions:
 - Include one item for every project task
 - The assignee must name the person assigned to the task, or "Unassigned"
 - The summary must say what that person did or is expected to do, using the task title, meaningful task description, and current status
-- If the task description is vague or placeholder text such as "write some stuff", do not repeat it; say that no detailed work note is attached
-- For completed tasks, say they are complete according to the Kanban status and suggest leader verification if no detailed note exists
+- When available, use submitted task completion reports to enrich summaries with concrete deliverables, work outputs, and file paths mentioned in the reports
+- Reference specific file paths and locations (e.g., "member submitted report with files: X, Y") to help the leader understand where project work artifacts are stored
 - The status must be one short sentence that tells the leader whether the task is done, in progress, overdue, or waiting to start
 - Do not invent tasks, assignees, commits, or deadlines
 """
+
 
 
 def _build_fallback_overall_report(project: dict, activity: dict) -> str:
@@ -277,10 +336,11 @@ def _build_fallback_overall_report(project: dict, activity: dict) -> str:
     is_complete = total_count > 0 and done_count == total_count
 
     title = f"Overall Report - {project.get('name')} - {date.today().strftime('%B %d, %Y')}"
+    memory = f"PROJECT MEMORY:\n{project.get('memory_context', 'No history yet.')}"
     status_sections = _build_status_sections(activity)
     if is_complete:
         return (
-            f"{title}\n\n"
+            f"{title}\n\n{memory}\n\n"
             "Overall status\n"
             "The project is 100% complete. Congratulations to the whole team: every tracked task is done, "
             "and there is no remaining todo or in-progress work on the dashboard. This is the point where "
@@ -301,7 +361,7 @@ def _build_fallback_overall_report(project: dict, activity: dict) -> str:
         )
 
     return (
-        f"{title}\n\n"
+        f"{title}\n\n{memory}\n\n"
         "Overall status\n"
         f"The project is {progress} complete, with {done_count} of {total_count} tracked task(s) marked done "
         f"and {activity.get('days_until_deadline')} remaining until the project deadline. There are "
@@ -419,15 +479,20 @@ def _parse_leader_task_summaries(raw: str, tasks: List[dict], member_names: dict
 async def run_summary_agent(project_id: str, summary_type: str = "leader", user_id: str | None = None) -> dict:
     logger.info("SUMMARY AGENT - %s", summary_type)
 
-    project_res = db.table("projects").select("id, name, deadline, project_type").eq("id", project_id).maybe_single().execute()
+    project_res = db.table("projects").select("id, name, deadline, project_type, github_repo_url, drive_folder_url").eq("id", project_id).maybe_single().execute()
     project = project_res.data or {"id": project_id, "name": "Unknown", "deadline": None, "project_type": "software"}
+    project["connectors"] = normalize_project_connectors(project)
     
     # 0) Fetch project memory first
     memory = await get_project_memory(project_id)
     memory_context = build_memory_context_string(memory.get('realtime', {}), memory.get('periodic', {}))
     project["memory_context"] = memory_context
     
+    connectors = project.get("connectors") or {}
     project_type = project.get("project_type", "software")
+    
+    use_github = bool(connectors.get("github"))
+    use_drive = bool(connectors.get("drive"))
 
     members_res = db.table("project_members").select("user_id, role, users(id, name, email)").eq("project_id", project_id).execute()
     members_rows = members_res.data or []
@@ -473,7 +538,8 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
         days_until_deadline = "N/A"
 
     commits = []
-    if project_type == "software":
+    snapshot = {}
+    if use_github:
         snap_res = (
             db.table("ai_outputs")
             .select("content")
@@ -490,7 +556,7 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
                 author = (commit.get("author") or {}).get("login") or (commit.get("author") or {}).get("name") or "unknown"
                 counts[author] = counts.get(author, 0) + 1
             commits = [{"member": key, "count": value} for key, value in counts.items()]
-    else:
+    elif use_drive:
         snap_res = (
             db.table("ai_outputs")
             .select("content")
@@ -504,6 +570,16 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
         if snapshot:
             contributors = snapshot.get("contributors") or []
             commits = [{"member": c, "count": 1} for c in contributors]
+    else:
+        snap_res = (
+            db.table("ai_outputs")
+            .select("content")
+            .eq("project_id", project_id)
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        snapshot = (snap_res.data or []) and (snap_res.data[0].get("content") or {})
 
     conflicts_res = (
         db.table("conflicts")
@@ -574,9 +650,28 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
 
     if summary_type == "leader_tasks":
         try:
+            # Fetch any submitted task reports and include them in the prompt to enrich summaries
+            try:
+                reports_res = (
+                    db.table("task_reports")
+                    .select("task_id, submitted_by, submitted_at, description, files")
+                    .eq("project_id", project_id)
+                    .order("submitted_at", desc=True)
+                    .execute()
+                )
+                reports_rows = reports_res.data or []
+                reports_map = {}
+                for r in reports_rows:
+                    tid = r.get("task_id")
+                    if not tid:
+                        continue
+                    reports_map.setdefault(tid, []).append(r)
+            except Exception:
+                reports_map = {}
+
             response = await client.aio.models.generate_content(
                 model="gemini-2.5-flash",
-                contents=_build_leader_task_summary_prompt(project, all_tasks, member_names),
+                contents=_build_leader_task_summary_prompt(project, all_tasks, member_names, reports_map),
                 config=flash_config,
             )
             task_summaries = _parse_leader_task_summaries(
@@ -590,7 +685,26 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
 
         return {"summary_type": "leader_tasks", "task_summaries": task_summaries}
 
-    prompt = _build_summary_prompt(project, members, activity)
+    # Fetch task reports for overall summary context
+    try:
+        reports_res = (
+            db.table("task_reports")
+            .select("task_id, submitted_by, submitted_at, description, files")
+            .eq("project_id", project_id)
+            .order("submitted_at", desc=True)
+            .execute()
+        )
+        reports_rows = reports_res.data or []
+        reports_map = {}
+        for r in reports_rows:
+            tid = r.get("task_id")
+            if not tid:
+                continue
+            reports_map.setdefault(tid, []).append(r)
+    except Exception:
+        reports_map = {}
+
+    prompt = _build_summary_prompt(project, members, activity, reports_map)
     try:
         response = await client.aio.models.generate_content(
             model="gemini-2.5-flash",

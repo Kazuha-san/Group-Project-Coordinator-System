@@ -4,6 +4,12 @@
 import { supabase } from '../lib/supabase'
 
 const API_TIMEOUT_MS = 10000
+const AI_STREAM_TIMEOUT_MS = 45000
+const DEFAULT_MUTATION_COOLDOWN_MS = 1200
+const REFRESH_COOLDOWN_MS = 10000
+const AI_COOLDOWN_MS = 5000
+const inFlightRequests = new Map()
+const mutationCooldowns = new Map()
 
 export const API_BASE_URL = (() => {
   const configured = (import.meta.env.VITE_API_URL || '').trim()
@@ -22,16 +28,18 @@ async function getToken() {
 
 export async function apiFetch(url, options = {}) {
   const controller = new AbortController()
-  const timeoutId = window.setTimeout(() => controller.abort(), API_TIMEOUT_MS)
+  const timeoutMs = options.timeoutMs || API_TIMEOUT_MS
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs)
+  const { timeoutMs: _timeoutMs, ...fetchOptions } = options
 
   try {
     return await fetch(url, {
-      ...options,
+      ...fetchOptions,
       signal: options.signal || controller.signal,
     })
   } catch (err) {
     if (err?.name === 'AbortError') {
-      throw new Error('Backend did not respond within 10 seconds. Please try again.')
+      throw new Error(`Backend did not respond within ${Math.round(timeoutMs / 1000)} seconds. Please try again.`)
     }
     throw err
   } finally {
@@ -39,34 +47,71 @@ export async function apiFetch(url, options = {}) {
   }
 }
 
-async function request(path, options = {}) {
-  const token = await getToken()
-  const res = await apiFetch(`${getApiBaseUrl()}${path}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-      ...options.headers,
-    },
-    ...options,
-  })
-  if (!res.ok) {
-    let errorDetail = `API error: ${res.status}`
-    try {
-      const errJson = await res.json()
-      if (errJson && errJson.detail) {
-        errorDetail = typeof errJson.detail === 'string'
-          ? errJson.detail
-          : JSON.stringify(errJson.detail)
-      }
-    } catch (_) {
-      try {
-        const text = await res.text()
-        if (text) errorDetail = text
-      } catch (_) {}
-    }
-    throw new Error(errorDetail)
+function getRequestKey(path, options = {}) {
+  const method = (options.method || 'GET').toUpperCase()
+  return `${method}:${path}:${options.body || ''}`
+}
+
+function ensureCooldown(key, cooldownMs) {
+  const now = Date.now()
+  const availableAt = mutationCooldowns.get(key) || 0
+  if (availableAt > now) {
+    const waitSeconds = Math.ceil((availableAt - now) / 1000)
+    throw new Error(`Please wait ${waitSeconds}s before trying again.`)
   }
-  return res.json()
+  mutationCooldowns.set(key, now + cooldownMs)
+}
+
+async function request(path, options = {}) {
+  const method = (options.method || 'GET').toUpperCase()
+  const requestKey = getRequestKey(path, options)
+
+  if (method === 'GET' && !options.skipDedupe && inFlightRequests.has(requestKey)) {
+    return inFlightRequests.get(requestKey)
+  }
+
+  if (options.cooldownMs) {
+    ensureCooldown(requestKey, options.cooldownMs)
+  } else if (method !== 'GET') {
+    ensureCooldown(requestKey, options.cooldownMs || DEFAULT_MUTATION_COOLDOWN_MS)
+  }
+
+  const token = await getToken()
+  const requestPromise = (async () => {
+    const res = await apiFetch(`${getApiBaseUrl()}${path}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+        ...options.headers,
+      },
+    })
+    if (!res.ok) {
+      let errorDetail = `API error: ${res.status}`
+      try {
+        const errJson = await res.json()
+        if (errJson && errJson.detail) {
+          errorDetail = typeof errJson.detail === 'string'
+            ? errJson.detail
+            : JSON.stringify(errJson.detail)
+        }
+      } catch (_) {
+        try {
+          const text = await res.text()
+          if (text) errorDetail = text
+        } catch (_) {}
+      }
+      throw new Error(errorDetail)
+    }
+    return res.json()
+  })()
+
+  if (method === 'GET' && !options.skipDedupe) {
+    inFlightRequests.set(requestKey, requestPromise)
+    requestPromise.finally(() => inFlightRequests.delete(requestKey))
+  }
+
+  return requestPromise
 }
 
 // ─────────────────────────────────────────────
@@ -105,7 +150,7 @@ export const projectApi = {
   },
 
   async create(projectData) {
-    // projectData must include: name, description, github_repo_url, deadline, leader_id
+    // projectData must include: name, description, connectors, deadline, leader_id
     return request('/api/projects/create', {
       method: 'POST',
       body: JSON.stringify(projectData),
@@ -138,6 +183,17 @@ export const taskApi = {
       method: 'PATCH',
       body: JSON.stringify({ status: newStatus }),
     })
+  },
+  
+  async submitReport(taskId, payload) {
+    return request(`/api/tasks/${taskId}/report`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async getReports(taskId) {
+    return request(`/api/tasks/${taskId}/reports`)
   },
 }
 
@@ -232,7 +288,7 @@ export const githubApi = {
   },
 
   async refresh(projectId) {
-    return request(`/api/github/poll/${projectId}`, { method: 'POST' })
+    return request(`/api/github/poll/${projectId}`, { method: 'POST', cooldownMs: REFRESH_COOLDOWN_MS, timeoutMs: 20000 })
   },
 }
 
@@ -245,7 +301,11 @@ export const driveApi = {
   },
 
   async refresh(projectId) {
-    return request(`/api/drive/snapshot/${projectId}/refresh`, { method: 'POST' })
+    return request(`/api/drive/refresh/${projectId}`, { method: 'POST', cooldownMs: REFRESH_COOLDOWN_MS, timeoutMs: 30000 })
+  },
+
+  async getStatus(projectId) {
+    return request(`/api/drive/status/${projectId}`)
   },
 }
 
@@ -254,18 +314,18 @@ export const driveApi = {
 // ─────────────────────────────────────────────
 export const aiApi = {
   async getBottlenecks(projectId) {
-    return request(`/api/agents/bottleneck/${projectId}`)
+    return request(`/api/agents/bottleneck/${projectId}`, { timeoutMs: 30000 })
   },
 
   async getSummary(projectId, options = {}) {
     const params = new URLSearchParams()
     if (options.summaryType) params.set('summary_type', options.summaryType)
     const query = params.toString() ? `?${params.toString()}` : ''
-    return request(`/api/agents/summary/${projectId}${query}`)
+    return request(`/api/agents/summary/${projectId}${query}`, { timeoutMs: 30000 })
   },
 
   async getDeadline(projectId) {
-    return request(`/api/agents/deadline/${projectId}`)
+    return request(`/api/agents/deadline/${projectId}`, { timeoutMs: 30000 })
   },
 
   async streamSteps(projectId, userId, options = {}) {
@@ -286,8 +346,11 @@ export const aiApi = {
     if (taskStatus) params.set('task_status', taskStatus)
     if (taskDueDate) params.set('task_due_date', taskDueDate)
     const query = params.toString() ? `?${params.toString()}` : ''
+    const cooldownKey = `AI_STREAM:${projectId}:${userId}`
+    ensureCooldown(cooldownKey, AI_COOLDOWN_MS)
     return apiFetch(`${getApiBaseUrl()}/api/agents/steps/${projectId}/${userId}${query}`, {
       headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+      timeoutMs: AI_STREAM_TIMEOUT_MS,
     })
   },
 }

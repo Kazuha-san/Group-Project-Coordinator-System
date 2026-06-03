@@ -61,8 +61,9 @@ export default function ConflictDetailsPage() {
   const [resolutionDraft, setResolutionDraft] = useState('')
   const [resolutionTitle, setResolutionTitle] = useState('')
   const [memberResponse, setMemberResponse] = useState('')
-  const [resolution, setResolution] = useState('')
-  const [notes, setNotes] = useState('')
+  const [showResolveModal, setShowResolveModal] = useState(false)
+  const [finalResolutionTitle, setFinalResolutionTitle] = useState('')
+  const [finalResolutionDetails, setFinalResolutionDetails] = useState('')
   const [auditEditMode, setAuditEditMode] = useState(false)
 
   const conflict = contextConflict || detail?.conflict || null
@@ -155,7 +156,7 @@ export default function ConflictDetailsPage() {
       <div className="flex-grow flex flex-col items-center justify-center p-12 text-center">
         <span className="material-symbols-outlined text-6xl text-[#3525cd] mb-4 animate-pulse">progress_activity</span>
         <h3 className="text-2xl font-bold text-[#131b2e] mb-2">Loading conflict details</h3>
-        <p className="text-base text-[#464555] mb-6">Fetching the latest conflict thread and AI analysis from the backend.</p>
+        <p className="text-base text-[#464555] mb-6">Fetching the latest and AI analysis from the backend.</p>
       </div>
     )
   }
@@ -230,33 +231,28 @@ export default function ConflictDetailsPage() {
     }
   }
 
-  const handleSaveDraft = () => {
-    showToast('Draft resolution saved!', 'info')
-  }
-
-  const handleSubmitResolution = async () => {
-    if (!resolution || resolution === 'Select an action...') {
-      showToast('Please select a resolution action first.', 'error')
+  const handleConfirmResolve = async () => {
+    if (!finalResolutionTitle.trim()) {
+      showToast('Please enter the proposed solution before resolving.', 'error')
+      return
+    }
+    if (!finalResolutionDetails.trim()) {
+      showToast('Please add the final resolution details before closing the conflict.', 'error')
       return
     }
 
     try {
-      await resolveConflict(conflict.id, resolution, notes)
-      showToast('Conflict resolved successfully!', 'success')
-      navigate(-1)
-    } catch (err) {
-      showToast('Failed to resolve conflict.', 'error')
-    }
-  }
-
-  const handleMarkResolved = async () => {
-    try {
-      await resolveConflict(conflict.id, resolution || 'Marked resolved after agreement', notes)
+      await resolveConflict(conflict.id, finalResolutionTitle.trim(), finalResolutionDetails.trim())
       showToast('Conflict marked as resolved!', 'success')
+      setShowResolveModal(false)
       navigate(-1)
     } catch (err) {
       showToast('Failed to mark conflict as resolved.', 'error')
     }
+  }
+
+  const handleMarkResolved = () => {
+    setShowResolveModal(true)
   }
 
   const handleDeleteAuditEntry = async (logId) => {
@@ -400,42 +396,6 @@ export default function ConflictDetailsPage() {
             )}
           </div>
 
-          {/* Coordinator Action Panel */}
-          <div className="bg-[#ffffff] rounded-xl border border-[#c7c4d8] p-6 shadow-sm">
-            <h3 className="text-[20px] font-semibold text-[#131b2e] mb-4">Coordinator Action</h3>
-            <div className="space-y-4">
-              <div>
-                <label className="block text-[12px] font-semibold tracking-[0.05em] text-[#131b2e] mb-1" htmlFor="decision">Proposed Resolution</label>
-                <select
-                  id="decision"
-                  value={resolution}
-                  onChange={(e) => setResolution(e.target.value)}
-                  className="w-full bg-[#ffffff] border border-[#c7c4d8] rounded-lg px-3 py-2 text-[16px] text-[#131b2e] focus:ring-[#3525cd] focus:border-[#3525cd] outline-none"
-                >
-                  <option value="">Select an action...</option>
-                  <option value="Schedule Mediation Meeting">Schedule Mediation Meeting</option>
-                  <option value="Enforce Technical Constraints">Enforce Technical Constraints</option>
-                  <option value="Request Alternative Designs">Request Alternative Designs</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[12px] font-semibold tracking-[0.05em] text-[#131b2e] mb-1" htmlFor="notes">Internal Notes</label>
-                <textarea
-                  id="notes"
-                  rows="3"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Add private notes for the audit trail..."
-                  className="w-full bg-[#ffffff] border border-[#c7c4d8] rounded-lg px-3 py-2 text-[16px] text-[#131b2e] focus:ring-[#3525cd] focus:border-[#3525cd] placeholder:text-[#464555] outline-none resize-none"
-                />
-              </div>
-              <div className="flex justify-end gap-2">
-                <button onClick={handleSaveDraft} className="px-4 py-2 text-[14px] font-medium text-[#464555] bg-[#faf8ff] hover:bg-[#f2f3ff] rounded-lg transition-colors border border-[#c7c4d8]">Save Draft</button>
-                <button onClick={handleSubmitResolution} className="px-4 py-2 text-[14px] font-medium text-[#ffffff] bg-[#3525cd] hover:bg-[#3323cc] rounded-lg transition-colors">Submit Resolution</button>
-              </div>
-            </div>
-          </div>
-
           {isLeaderView ? (
             <div className="bg-[#ffffff] rounded-xl border border-[#c7c4d8] p-6 shadow-sm">
               <h3 className="text-[20px] font-semibold text-[#131b2e] mb-2">Write Resolution</h3>
@@ -483,16 +443,40 @@ export default function ConflictDetailsPage() {
             </div>
           )}
 
-          {/* Communication Thread */}
+
           <div className="bg-[#ffffff] rounded-xl border border-[#c7c4d8] p-6 shadow-sm flex flex-col h-[400px]">
             <h3 className="text-[20px] font-semibold text-[#131b2e] mb-4">Discussion</h3>
             <div className="flex-1 overflow-y-auto space-y-4 mb-4 pr-2">
               {detailLoading ? (
                 <div className="text-sm text-[#777587]">Loading discussion from the backend...</div>
               ) : messages.length > 0 ? messages.map(msg => {
-                const senderName = msg.sender?.name || (msg.sender_id === currentUser?.id ? currentUser?.name : 'Team Member') || 'Team Member'
-                const isMe = msg.sender_id === currentUser?.id
-                const initials = senderName.split(' ').map(part => part[0]).join('').toUpperCase().slice(0, 2) || '??'
+                const senderName = msg.sender?.name || (msg.sender_id === currentUser?.id ? currentUser?.name : 'Team Member') || 'Team Member';
+                const isMe = msg.sender_id === currentUser?.id;
+                const initials = senderName.split(' ').map(part => part[0]).join('').toUpperCase().slice(0, 2) || '??';
+
+                // Determine content based on kind
+                let content;
+                if (msg.kind === 'resolution') {
+                  const parsed = parseResolutionPayload(msg.message || '');
+                  content = (
+                    <div className="space-y-2">
+                      <span className="inline-block px-2.5 py-0.5 bg-[#e0f7fa] text-[#006064] rounded-full text-xs font-bold">Resolution Proposal</span>
+                      <p className="font-semibold text-[#131b2e]">{parsed.title}</p>
+                      <p className="text-[#464555] whitespace-pre-wrap">{parsed.body}</p>
+                    </div>
+                  );
+                } else if (msg.kind === 'accept' || msg.kind === 'send_back') {
+                  const label = msg.kind === 'accept' ? 'Accepted' : 'Sent Back';
+                  const badgeColor = msg.kind === 'accept' ? 'bg-[#e6f8ee] text-[#0f7a4b]' : 'bg-[#ffdad6] text-[#93000a]';
+                  content = (
+                    <div className="space-y-1">
+                      <span className={`inline-block px-2.5 py-0.5 ${badgeColor} rounded-full text-xs font-bold`}>{label}</span>
+                      {msg.message && <p className="text-[#464555] whitespace-pre-wrap">{msg.message}</p>}
+                    </div>
+                  );
+                } else {
+                  content = <p className={`text-[14px] ${isMe ? 'text-white' : 'text-[#464555]'}`}>{msg.message}</p>;
+                }
 
                 return (
                   <div key={msg.id} className={`flex gap-3 ${isMe ? 'flex-row-reverse' : ''}`}>
@@ -504,7 +488,7 @@ export default function ConflictDetailsPage() {
                         <span className={`text-[12px] font-semibold tracking-[0.05em] ${isMe ? 'text-white' : 'text-[#131b2e]'}`}>{senderName}</span>
                         <span className={`text-[10px] text-xs ${isMe ? 'text-white/80 mr-2' : 'text-[#464555] ml-2'}`}>{formatTimeLabel(msg.created_at)}</span>
                       </div>
-                      <p className={`text-[14px] ${isMe ? 'text-white' : 'text-[#464555]'}`}>{msg.message}</p>
+                      {content}
                     </div>
                   </div>
                 )
@@ -625,6 +609,54 @@ export default function ConflictDetailsPage() {
 
         </div>
       </div>
+
+      {showResolveModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-2xl rounded-[28px] bg-white shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[#e8eaf6] px-6 py-4">
+              <div>
+                <h3 className="text-[22px] font-semibold text-[#131b2e]">Finalize Resolution</h3>
+                <p className="text-sm text-[#52525b] mt-1">Complete the final action taken and close this conflict.</p>
+              </div>
+              <button type="button" onClick={() => setShowResolveModal(false)} className="text-[#475569] hover:text-[#111827] rounded-full p-2">
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </div>
+            <div className="space-y-5 p-6">
+              <div>
+                <label className="block text-[12px] font-semibold tracking-[0.05em] text-[#131b2e] mb-2" htmlFor="final-solution">Proposed Solution</label>
+                <input
+                  id="final-solution"
+                  type="text"
+                  value={finalResolutionTitle}
+                  onChange={(e) => setFinalResolutionTitle(e.target.value)}
+                  placeholder="Summarize the final action taken"
+                  className="w-full bg-[#f8f9ff] border border-[#c7c4d8] rounded-2xl px-4 py-3 text-[16px] text-[#131b2e] focus:ring-[#3525cd] focus:border-[#3525cd] outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[12px] font-semibold tracking-[0.05em] text-[#131b2e] mb-2" htmlFor="final-details">Details</label>
+                <textarea
+                  id="final-details"
+                  rows="5"
+                  value={finalResolutionDetails}
+                  onChange={(e) => setFinalResolutionDetails(e.target.value)}
+                  placeholder="Record the final resolution details that close this conflict."
+                  className="w-full bg-[#f8f9ff] border border-[#c7c4d8] rounded-2xl px-4 py-3 text-[16px] text-[#131b2e] focus:ring-[#3525cd] focus:border-[#3525cd] outline-none resize-none"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-3 border-t border-[#e8eaf6] bg-[#fafbff] px-6 py-4">
+              <button type="button" onClick={() => setShowResolveModal(false)} className="px-4 py-2 text-sm font-medium text-[#475569] bg-[#f8fafc] border border-[#e5e7eb] rounded-2xl hover:bg-[#eef2ff] transition-colors">
+                Cancel
+              </button>
+              <button type="button" onClick={handleConfirmResolve} className="px-4 py-2 text-sm font-semibold text-white bg-[#3525cd] rounded-2xl hover:bg-[#2b31b2] transition-colors">
+                Close Conflict
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

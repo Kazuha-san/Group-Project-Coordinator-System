@@ -5,6 +5,14 @@ export default function ProfilePage() {
   const navigate = useNavigate()
   const { user: currentUser } = useApp()
 
+  if (!currentUser) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#faf8ff]">
+        <div className="text-center text-sm text-[#475569]">Loading profile...</div>
+      </div>
+    )
+  }
+
   return (
     <div className="min-h-screen bg-[#faf8ff]">
       <header className="bg-white border-b border-[#c7c4d8] h-16 flex items-center px-8">

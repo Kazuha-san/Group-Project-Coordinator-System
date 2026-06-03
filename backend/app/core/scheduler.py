@@ -1,4 +1,4 @@
-"""scheduler.py — APScheduler jobs for periodic GitHub polling."""
+"""scheduler.py — APScheduler jobs for periodic polling (GitHub, Drive, AI agents)."""
 
 from __future__ import annotations
 
@@ -7,37 +7,71 @@ import asyncio
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from app.core.supabase import db
+from app.core.project_utils import normalize_project_connectors
 
 scheduler = AsyncIOScheduler()
 
 
+
 async def poll_all_projects() -> None:
     from app.api.routes.github import refresh_project_snapshot as refresh_github_snapshot
-    from app.api.routes.drive import refresh_project_snapshot as refresh_drive_snapshot
+    from app.api.routes.drive_routes import refresh_project_snapshot as refresh_drive_snapshot
 
     try:
-        result = db.table("projects").select("id, github_repo_url, drive_folder_url, project_type").execute()
+        result = db.table("projects").select("id, github_repo_url, drive_folder_url").execute()
         projects = result.data or []
     except Exception:
         return
 
     for project in projects:
-        project_type = project.get("project_type", "software")
+        connectors = normalize_project_connectors(project)
         
-        if project_type == "software":
-            # Poll GitHub for software projects
-            if project.get("github_repo_url"):
-                try:
-                    await asyncio.to_thread(refresh_github_snapshot, project["id"], True)
-                except Exception:
-                    continue
-        else:
-            # Poll Drive for non-software projects
-            if project.get("drive_folder_url"):
-                try:
-                    await refresh_drive_snapshot(project["id"], force=True)
-                except Exception:
-                    continue
+        # Poll GitHub if configured
+        if connectors.get("github"):
+            try:
+                await asyncio.to_thread(refresh_github_snapshot, project["id"], True)
+            except Exception:
+                continue
+        
+        # Poll Drive if configured
+        if connectors.get("drive"):
+            try:
+                await refresh_drive_snapshot(project["id"], force=True)
+            except Exception:
+                continue
+
+
+async def drive_poll_all_projects() -> None:
+    """Run the Drive snapshot agent for every project that has 'drive' configured in connectors.
+
+    Called every 30 minutes by the scheduler.  A failure on one project never
+    stops the loop — it is caught and logged, then we continue to the next.
+    """
+    from app.agents.drive_agent import run_drive_snapshot_agent
+
+    try:
+        result = db.table("projects").select("id, github_repo_url, drive_folder_url").execute()
+        projects = result.data or []
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning("drive_poll_all_projects: failed to fetch projects: %s", exc)
+        return
+
+    import logging
+    log = logging.getLogger(__name__)
+    for project in projects:
+        connectors = normalize_project_connectors(project)
+        # Only run if drive is configured
+        if not connectors.get("drive"):
+            continue
+        
+        project_id = project["id"]
+        try:
+            await run_drive_snapshot_agent(project_id)
+            log.info("drive_poll_all_projects: refreshed project %s", project_id)
+        except Exception as exc:
+            log.warning("drive_poll_all_projects: failed for project %s: %s", project_id, exc)
+            continue
 
 
 async def poll_project_bottlenecks() -> None:

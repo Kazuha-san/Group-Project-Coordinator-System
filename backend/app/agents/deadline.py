@@ -101,7 +101,175 @@ def _fallback_milestones(project: dict, tasks: List[dict]) -> list[dict]:
     return milestones
 
 
-async def generate_milestones(project: dict, tasks: List[dict], members: List[dict]) -> list[dict]:
+async def generate_full_timeline(project: dict, tasks: List[dict], members: List[dict]) -> dict:
+    """Generate a comprehensive timeline analysis using Gemini.
+
+    Returns a dict matching the new schema:
+    {
+        "timeline_analysis": {...},
+        "task_distribution": [...],
+        "milestones": [...],
+        "completed_task_history": [...],
+        "warnings": [...],
+        "recommendations": [...]
+    }
+    """
+    # --- Data collection ----------------------------------------------------
+    # Project basics
+    created_at = _parse_date(project.get("created_at"))
+    deadline = _parse_date(project.get("deadline"))
+    today = date.today()
+    days_total = (deadline - created_at).days if deadline and created_at else None
+    days_remaining = (deadline - today).days if deadline else None
+    days_elapsed = days_total - days_remaining if days_total is not None and days_remaining is not None else None
+
+    # Tasks enriched with derived fields
+    enriched_tasks = []
+    for t in tasks:
+        due = _parse_date(t.get("due_date"))
+        days_until_due = (due - today).days if due else None
+        is_overdue = due < today and t.get("status") not in ("done", "completed") if due else False
+        enriched_tasks.append({
+            "id": t.get("id"),
+            "title": t.get("title"),
+            "description": t.get("description"),
+            "status": t.get("status"),
+            "priority": t.get("priority"),
+            "due_date": t.get("due_date"),
+            "created_at": t.get("created_at"),
+            "assigned_to": t.get("assigned_to"),
+            "days_until_due": days_until_due,
+            "is_overdue": is_overdue,
+        })
+
+    # Task categories
+    completed_tasks = [t for t in enriched_tasks if t["status"] in ("done", "completed")]
+    in_progress_tasks = [t for t in enriched_tasks if t["status"] == "in_progress"]
+    todo_tasks = [t for t in enriched_tasks if t["status"] == "todo"]
+    overdue_tasks = [t for t in enriched_tasks if t["is_overdue"]]
+
+    # Member workload
+    member_stats = []
+    for m in members:
+        member_id = m.get("id")
+        member_tasks = [t for t in enriched_tasks if t["assigned_to"] == member_id]
+        tasks_done = [t for t in member_tasks if t["status"] in ("done", "completed")]
+        tasks_overdue = [t for t in member_tasks if t["is_overdue"]]
+        member_stats.append({
+            "id": member_id,
+            "name": m.get("name") or m.get("email"),
+            "role": m.get("role"),
+            "tasks_assigned": len(member_tasks),
+            "tasks_done": len(tasks_done),
+            "tasks_overdue": len(tasks_overdue),
+            "current_load": len([t for t in member_tasks if t["status"] in ("in_progress", "todo")]),
+        })
+
+    # Progress calculations
+    total_tasks = len(enriched_tasks)
+    completion_rate = (len(completed_tasks) / total_tasks * 100) if total_tasks else 0
+    expected_completion_rate = (days_elapsed / days_total * 100) if days_total and days_elapsed else 0
+    is_behind = completion_rate < expected_completion_rate
+    deficit = max(0, expected_completion_rate - completion_rate)
+
+    # Previous milestones & recent agent outputs
+    previous_milestones = []
+    try:
+        res = (
+            db.table("ai_outputs")
+            .select("content")
+            .eq("project_id", project.get("id"))
+            .eq("type", "milestones")
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        if res.data:
+            previous_milestones = res.data[0].get("content", {}).get("milestones", [])
+    except Exception as exc:
+        logger.warning("Failed to load previous milestones: %s", exc)
+
+    recent_agent_outputs = []
+    try:
+        res = (
+            db.table("ai_outputs")
+            .select("content")
+            .eq("project_id", project.get("id"))
+            .order("created_at", desc=True)
+            .limit(3)
+            .execute()
+        )
+        recent_agent_outputs = [row.get("content") for row in res.data or []]
+    except Exception as exc:
+        logger.warning("Failed to fetch recent agent outputs: %s", exc)
+
+    # Existing calendar events
+    existing_calendar_events = []
+    try:
+        res = (
+            db.table("ai_outputs")
+            .select("content")
+            .eq("project_id", project.get("id"))
+            .eq("type", "calendar_sync")
+            .execute()
+        )
+        for row in res.data or []:
+            ev = row.get("content") or {}
+            if ev.get("event_id"):
+                existing_calendar_events.append(ev)
+    except Exception as exc:
+        logger.warning("Failed to load calendar sync events: %s", exc)
+
+    # ---------------- Gemini Prompt ----------------------------------------
+    prompt = f"""
+    PROJECT: {project.get('name') or 'Unnamed'}
+    Description: {project.get('description') or ''}
+    Created: {project.get('created_at') or ''}
+    Deadline: {project.get('deadline') or ''}
+    Days Total: {days_total or 'N/A'}
+    Days Elapsed: {days_elapsed or 'N/A'}
+    Days Remaining: {days_remaining or 'N/A'}
+
+    MEMBERS ({len(member_stats)}):\n{json.dumps(member_stats, indent=2)}
+
+    TASKS ({total_tasks}):\n{json.dumps(enriched_tasks, indent=2)}
+
+    Provide the JSON response exactly as the schema described in the specification, no extra text.
+    """
+    try:
+        response_text = await _ask(prompt)
+        data = json.loads(response_text)
+        # Ensure required top‑level keys exist, otherwise fallback
+        required_keys = {
+            "timeline_analysis",
+            "task_distribution",
+            "milestones",
+            "completed_task_history",
+            "warnings",
+            "recommendations",
+        }
+        if not isinstance(data, dict) or not required_keys.issubset(data.keys()):
+            raise ValueError("Missing required keys in Gemini response")
+        return data
+    except Exception as exc:
+        logger.warning("Smart timeline Gemini generation failed: %s", exc)
+        # Fallback to legacy milestones only
+        legacy = await generate_milestones(project, tasks, members)
+        return {
+            "timeline_analysis": {
+                "health": "behind" if is_behind else "on_track",
+                "completion_rate": completion_rate,
+                "expected_rate": expected_completion_rate,
+                "deficit": deficit,
+                "summary": f"Project is {'behind' if is_behind else 'on track'}.",
+            },
+            "task_distribution": [],
+            "milestones": legacy,
+            "completed_task_history": [],
+            "warnings": [],
+            "recommendations": [],
+        }
+
     total_tasks = len(tasks)
     done_tasks = sum(1 for task in tasks if task.get("status") in ("done", "completed"))
     days_left = _days_until(project.get("deadline"))
@@ -389,9 +557,15 @@ async def run_deadline_agent(project_id: str) -> dict:
     members = [row.get("users") or {} for row in members_rows]
     member_names = {member.get("id"): member.get("name") or member.get("email") for member in members if member.get("id")}
 
-    milestones = await generate_milestones(project, tasks, members)
+    # ---------------------------------------------------------------
+    # Generate comprehensive timeline data
+    timeline_data = await generate_full_timeline(project, tasks, members)
+
+    # Build timeline events using the plain milestone list (fallback still works)
+    milestones = timeline_data.get("milestones", [])
     events = _build_timeline_events(project, tasks, milestones, member_names)
     calendar_markers = _build_calendar_markers(events)
+
     generated_achieved = await generate_achieved_milestones(project, tasks, events)
     archived_achieved = _load_archived_achieved_milestones(project_id)
     achieved_milestones = _merge_achieved_milestones(generated_achieved, archived_achieved)
@@ -407,6 +581,9 @@ async def run_deadline_agent(project_id: str) -> dict:
         },
         "generated_at": datetime.utcnow().isoformat() + "Z",
         "refresh_interval_hours": 12,
+        # Smart timeline sections
+        "timeline_analysis": timeline_data.get("timeline_analysis"),
+        "task_distribution": timeline_data.get("task_distribution"),
         "milestones": milestones,
         "timeline_events": events,
         "calendar_markers": calendar_markers,

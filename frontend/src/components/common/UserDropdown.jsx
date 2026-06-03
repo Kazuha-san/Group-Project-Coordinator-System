@@ -3,18 +3,19 @@ import { useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import { useApp } from '@/contexts/AppContext'
 
-export default function UserDropdown({ user = {} }) {
+export default function UserDropdown({ user }) {
+  const safeUser = user || {}
   const [open, setOpen] = useState(false)
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const navigate = useNavigate()
   const { logout } = useApp()
 
-  const initials = user.initials || 'DV'
-  const name = user.name || 'Developer'
-  const role = user.role || 'Project Coordinator'
-  const username = user.username || 'developer'
-  const email = user.email || 'no-email@example.com'
+  const initials = safeUser.initials || 'DV'
+  const name = safeUser.name || 'Developer'
+  const role = safeUser.role || 'Project Coordinator'
+  const username = safeUser.username || 'developer'
+  const email = safeUser.email || 'no-email@example.com'
 
   return (
     <div className="relative">

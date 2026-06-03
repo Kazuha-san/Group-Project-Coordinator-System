@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import CreateTaskModal from '@/components/tasks/CreateTaskModal'
-import { aiApi } from '@/services/api'
+import { aiApi, taskApi } from '@/services/api'
 
 export default function TaskManagement() {
   const { kanbanColumns: columns, moveTask, members } = useApp()
@@ -14,6 +14,9 @@ export default function TaskManagement() {
   const [viewingTask, setViewingTask] = useState(null)
   const [taskSummaries, setTaskSummaries] = useState([])
   const [loadingSummaries, setLoadingSummaries] = useState(false)
+  const [showReportsModal, setShowReportsModal] = useState(false)
+  const [reportsList, setReportsList] = useState([])
+  const [reportsLoading, setReportsLoading] = useState(false)
   const dragItem = useRef(null)
   const dragOverColumn = useRef(null)
 
@@ -25,6 +28,7 @@ export default function TaskManagement() {
 
   const handleDragEnd = (e) => {
     e.target.classList.remove('dragging')
+    dragItem.current = null
   }
 
   const handleDragOver = (e) => {
@@ -149,26 +153,14 @@ export default function TaskManagement() {
                     draggable
                     onDragStart={(e) => handleDragStart(e, card.id, col.id)}
                     onDragEnd={handleDragEnd}
-                    className={`bg-white border rounded-lg shadow-sm p-4 hover:shadow-md transition-all cursor-grab active:cursor-grabbing
+                    onClick={() => setViewingTask(card)}
+                    className={`bg-white border rounded-lg shadow-sm p-4 hover:shadow-md transition-all cursor-pointer active:scale-[0.99]
                       ${card.overdue ? 'border-[#3525cd] border-2 -rotate-1 drag-shadow' : 'border-[#c7c4d8]'}
                       ${card.done ? 'opacity-70' : ''}`}
                   >
                     <div className="flex justify-between items-start mb-2">
                       <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${card.tagColor}`}>{card.tag}</span>
                       <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onMouseDown={e => e.stopPropagation()}
-                          onClick={e => {
-                            e.stopPropagation()
-                            setViewingTask(card)
-                          }}
-                          className="text-[#777587] hover:text-[#3525cd] hover:bg-[#f2f3ff] p-1 rounded transition-colors"
-                          title="View task"
-                          aria-label={`View ${card.title}`}
-                        >
-                          <span className="material-symbols-outlined text-base">visibility</span>
-                        </button>
                         <button
                           type="button"
                           onMouseDown={e => e.stopPropagation()}
@@ -181,6 +173,28 @@ export default function TaskManagement() {
                           aria-label={`Edit ${card.title}`}
                         >
                           <span className="material-symbols-outlined text-base">edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onMouseDown={e => e.stopPropagation()}
+                          onClick={async (e) => {
+                            e.stopPropagation()
+                            setReportsLoading(true)
+                            try {
+                              const res = await taskApi.getReports(card.id)
+                              setReportsList(res || [])
+                              setShowReportsModal(true)
+                            } catch (err) {
+                              console.error('Failed to fetch reports:', err)
+                              showToast('Failed to fetch reports or permission denied', 'error')
+                            } finally {
+                              setReportsLoading(false)
+                            }
+                          }}
+                          className="text-[#777587] hover:text-[#3525cd] hover:bg-[#f2f3ff] p-1 rounded transition-colors"
+                          title="View reports"
+                        >
+                          <span className="material-symbols-outlined text-base">description</span>
                         </button>
                         {card.hasConflict && (
                           <button className="text-[#ba1a1a] hover:bg-[#ffdad6] p-1 rounded transition-colors" title="Raise Conflict">
@@ -265,6 +279,40 @@ export default function TaskManagement() {
             setViewingTask(null)
           }}
         />
+      )}
+      {showReportsModal && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/40">
+          <div className="bg-white rounded-lg shadow-lg max-w-3xl w-full p-6">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="text-lg font-semibold">Task Reports</h3>
+              <button onClick={() => setShowReportsModal(false)} className="text-gray-500">Close</button>
+            </div>
+            <div className="space-y-4 max-h-[60vh] overflow-y-auto">
+              {reportsLoading ? (
+                <div>Loading...</div>
+              ) : reportsList.length === 0 ? (
+                <div className="text-sm text-gray-600">No reports submitted yet.</div>
+              ) : reportsList.map(r => (
+                <div key={r.id} className="border rounded p-3 bg-[#faf8ff]">
+                  <div className="text-xs text-gray-500 mb-1">Submitted by: {r.submitted_by} • {new Date(r.submitted_at).toLocaleString()}</div>
+                  <div className="text-sm text-gray-800 whitespace-pre-wrap">{r.description || 'No description provided.'}</div>
+                  {r.files && r.files.length > 0 && (
+                    <div className="mt-2 text-sm">
+                      <div className="font-semibold">Files:</div>
+                      <ul className="list-disc ml-5">
+                        {r.files.map((f, i) => (
+                          <li key={i} className="truncate">
+                            {f.url ? (<a className="text-[#3525cd] hover:underline" href={f.url} target="_blank" rel="noreferrer">{f.name || f.url}</a>) : (f.name)}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
       {editingTask && <CreateTaskModal task={editingTask} onClose={() => setEditingTask(null)} />}
     </div>

@@ -3,6 +3,15 @@ import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { aiApi } from '@/services/api'
 
+const CATEGORY_LABELS = {
+  commit_silence: "Commit Silence",
+  overdue_task: "Overdue",
+  low_velocity: "Low Velocity",
+  conflict: "Conflict",
+  deadline_risk: "Deadline Risk",
+  blocked_dependency: "Blocked",
+};
+
 export default function AIInsightsPage() {
   const { dashboardStats, conflictList, teamPerformance } = useApp()
   const { showToast } = useToast()
@@ -76,25 +85,30 @@ export default function AIInsightsPage() {
             </div>
           ) : bottlenecks.length > 0 ? bottlenecks.map((b, i) => (
             <div key={i} className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm p-6 hover:shadow-md transition-shadow">
-              <div className="flex justify-between items-start mb-4">
-                <h4 className="text-lg font-semibold text-[#131b2e]">{b.title}</h4>
-                <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${(b.severity || '').toLowerCase() === 'high' ? 'bg-[#ffdad6] text-[#93000a]' : 'bg-[#ffdbcc] text-[#7b2f00]'}`}>{b.severity || 'Medium'}</span>
-              </div>
-              <div className="flex items-center gap-3 mb-3">
-                <div className="w-8 h-8 rounded-full bg-[#4f46e5] text-white flex items-center justify-center text-xs font-bold">{b.initials || b.member?.slice(0, 2).toUpperCase() || '??'}</div>
-                <div>
-                  <p className="text-sm font-medium text-[#131b2e]">{b.member || 'Team Member'}</p>
-                  <p className="text-xs text-[#777587]">{b.impact || ''} - {b.days || ''}</p>
-                </div>
-              </div>
-              <div className="bg-[#eaedff] border border-[#c3c0ff] rounded-lg p-3 mt-4">
-                <div className="flex items-center gap-1 mb-1">
-                  <span className="material-symbols-outlined text-[#3525cd] text-sm">auto_awesome</span>
-                  <span className="text-xs font-bold text-[#3525cd]">AI Suggestion</span>
-                </div>
-                <p className="text-sm text-[#464555]">{b.suggestion || b.recommendation || 'Review the bottleneck and adjust task assignments.'}</p>
-              </div>
-            </div>
+  <div className="flex justify-between items-start mb-4">
+    <h4 className="text-lg font-semibold text-[#131b2e]">{b.title}</h4>
+    <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${(b.severity || '').toLowerCase() === 'high' ? 'bg-[#ffdad6] text-[#93000a]' : 'bg-[#ffdbcc] text-[#7b2f00]'}`}>{b.severity || 'Medium'}</span>
+    {b.category && (
+      <span className="ml-2 px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#e0e0e0] text-[#555]">{CATEGORY_LABELS[b.category] || b.category}</span>
+    )}
+  </div>
+  <div className="flex items-center gap-3 mb-3">
+    <div className="w-8 h-8 rounded-full bg-[#4f46e5] text-white flex items-center justify-center text-xs font-bold">
+      {b.member?.split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2) || '??'}
+    </div>
+    <div>
+      <p className="text-sm font-medium text-[#131b2e]">{b.member || 'Team Member'}</p>
+      <p className="text-sm text-[#464555]">{b.description}</p>
+    </div>
+  </div>
+  <div className="bg-[#eaedff] border border-[#c3c0ff] rounded-lg p-3 mt-4">
+    <div className="flex items-center gap-1 mb-1">
+      <span className="material-symbols-outlined text-[#3525cd] text-sm">auto_awesome</span>
+      <span className="text-xs font-bold text-[#3525cd]">AI Suggestion</span>
+    </div>
+    <p className="text-sm text-[#464555]">{b.action}</p>
+  </div>
+</div>
           )) : (
             <div className="md:col-span-2 rounded-xl border border-[#c7c4d8] bg-white p-6 text-sm text-[#515f74]">
               No bottlenecks were returned for the current project.

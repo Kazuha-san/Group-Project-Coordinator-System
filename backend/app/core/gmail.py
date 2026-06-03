@@ -34,6 +34,7 @@ async def _get_gmail_access_token() -> str:
         )
 
     if response.status_code != 200:
+        logger.warning("OAuth token refresh failed: %s", response.text)
         raise RuntimeError(f"OAuth token refresh failed: {response.text}")
 
     return response.json()["access_token"]
@@ -48,6 +49,12 @@ def _build_raw_message(to_email: str, subject: str, body: str) -> str:
 
 
 async def _send_email(to_email: str, subject: str, body: str) -> None:
+    if not (os.environ.get("GMAIL_CLIENT_ID") or os.environ.get("GOOGLE_CLIENT_ID")) or \
+       not (os.environ.get("GMAIL_CLIENT_SECRET") or os.environ.get("GOOGLE_CLIENT_SECRET")) or \
+       not (os.environ.get("GMAIL_REFRESH_TOKEN") or os.environ.get("GOOGLE_REFRESH_TOKEN")):
+        logger.warning("Gmail notifications skipped: missing required environment variables.")
+        return
+
     try:
         access_token = await _get_gmail_access_token()
         raw = _build_raw_message(to_email, subject, body)

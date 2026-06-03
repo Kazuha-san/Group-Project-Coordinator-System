@@ -168,20 +168,6 @@ def _build_conflict_thread_context(conflict_id: str) -> dict[str, list[dict]]:
 
     sender_ids = [row.get("sender_id") for row in (messages_result.data or []) if row.get("sender_id")]
     action_ids = [row.get("action_by") for row in (logs_result.data or []) if row.get("action_by")]
-def _parse_conflict_message_payload(message: str) -> dict[str, str]:
-    try:
-        payload = json.loads(message)
-        if isinstance(payload, dict):
-            return {
-                "kind": str(payload.get("kind") or "message"),
-                "title": str(payload.get("title") or "").strip(),
-                "body": str(payload.get("body") or "").strip(),
-            }
-    except Exception:
-        pass
-    return {"kind": "message", "title": "", "body": message}
-
-
     users = _get_users(sender_ids + action_ids)
 
     return {
@@ -200,6 +186,20 @@ def _parse_conflict_message_payload(message: str) -> dict[str, str]:
             for row in (logs_result.data or [])
         ],
     }
+
+
+def _parse_conflict_message_payload(message: str) -> dict[str, str]:
+    try:
+        payload = json.loads(message)
+        if isinstance(payload, dict):
+            return {
+                "kind": str(payload.get("kind") or "message"),
+                "title": str(payload.get("title") or "").strip(),
+                "body": str(payload.get("body") or "").strip(),
+            }
+    except Exception:
+        pass
+    return {"kind": "message", "title": "", "body": message}
 
 
 def _parse_resolution_payload(message: str) -> dict[str, str]:

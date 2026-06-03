@@ -127,13 +127,13 @@ def calc_member_github_score(github_snapshot: dict, github_username: str) -> dic
 def calc_member_combined_score(task_progress: dict, github_score: dict) -> float:
     """Combined score 0-100.
 
-    Currently this is a straight 50/50 average between task completion percentage and
-    GitHub contribution score. Later it can absorb AI output scores, bottleneck penalties,
-    and deadline proximity weighting.
+    Currently this is a weighted score using 70% task completion and 30%
+    GitHub contribution score. Later it can absorb AI output scores, bottleneck
+    penalties, and deadline proximity weighting.
     """
     task_percentage = float(task_progress.get("percentage") or 0)
     github_percentage = float(github_score.get("score") or 0)
-    return round((task_percentage + github_percentage) / 2, 2)
+    return round((task_percentage * 0.7) + (github_percentage * 0.3), 2)
 
 
 def calc_deadline_health(deadline: str, project_progress: float) -> dict:

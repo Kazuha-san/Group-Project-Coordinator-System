@@ -15,13 +15,16 @@ import asyncio
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query, Depends
+from fastapi import APIRouter, HTTPException, Query, Depends, Request
 from app.core.auth import get_current_user
+from app.core.limiter import limiter
 from pydantic import BaseModel, Field
 
+from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.memory import update_realtime_event, initialize_project_memory
 from app.core.notifications import send_notification, send_notification_to_leader
+from app.core.gmail import _send_email
 
 router = APIRouter()
 
@@ -143,15 +146,91 @@ def _count_commits_this_week(snapshot: dict) -> int:
             count += 1
     return count
 
+def _get_latest_drive_snapshot(project_id: str) -> dict:
+    row = _first_row(
+        db.table("ai_outputs")
+        .select("content, created_at")
+        .eq("project_id", project_id)
+        .eq("type", "drive_snapshot")
+        .order("created_at", desc=True)
+        .limit(1)
+        .execute()
+    )
+    content = (row or {}).get("content")
+    return content if isinstance(content, dict) else {}
+
+
+def _count_drive_changes_this_week(snapshot: dict) -> int:
+    since = datetime.now(timezone.utc) - timedelta(days=7)
+    count = 0
+    for change in snapshot.get("recent_changes") or []:
+        modified_at = _parse_date(change.get("modifiedTime"))
+        if modified_at and modified_at >= since:
+            count += 1
+    return count
+
+
+def _estimate_external_progress(snapshot: dict, source: str) -> int:
+    if not isinstance(snapshot, dict):
+        return 0
+
+    if source == "github":
+        commits = snapshot.get("commits") or []
+        contributors = snapshot.get("contributors") or []
+        pull_requests = snapshot.get("pull_requests") or []
+        merged_prs = sum(1 for pr in pull_requests if pr.get("merged_at"))
+
+        score = min(
+            100,
+            len(commits) * 4 + len(contributors) * 6 + merged_prs * 8,
+        )
+        return round(score)
+
+    if source == "drive":
+        recent_changes = snapshot.get("recent_changes") or []
+        contributors = snapshot.get("contributors") or []
+
+        progress_notes = 0
+        tasks_mentioned = 0
+        blockers = 0
+        decisions = 0
+        for change in recent_changes:
+            extracted = change.get("extracted") or {}
+            progress_notes += len(extracted.get("progress_notes") or [])
+            tasks_mentioned += len(extracted.get("tasks_mentioned") or [])
+            blockers += len(extracted.get("blockers") or [])
+            decisions += len(extracted.get("decisions") or [])
+
+        score = min(
+            100,
+            len(recent_changes) * 18 +
+            len(contributors) * 8 +
+            min(30, progress_notes * 12) +
+            min(20, tasks_mentioned * 8) +
+            min(12, blockers * 4) +
+            min(12, decisions * 4)
+        )
+
+        if not recent_changes and snapshot.get("total_files", 0) > 0:
+            score = max(score, 10)
+        return round(score)
+
+    return 0
+
+
+def _merge_external_progress(github_progress: int, drive_progress: int) -> int:
+    values = [v for v in (github_progress, drive_progress) if isinstance(v, (int, float)) and v >= 0]
+    if not values:
+        return 0
+    return round(sum(values) / len(values))
 
 # ── Pydantic schemas ──────────────────────────────────────────────────────────
 
 class CreateProjectRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     description: Optional[str] = Field(default="", max_length=1000)
-    project_type: str = Field(default="software", pattern="^(software|research|business|other)$")
-    github_repo_url: Optional[str] = Field(default="", max_length=300)
-    drive_folder_url: Optional[str] = Field(default="", max_length=300)
+    project_type: str = Field(default="software")
+    connectors: dict = Field(default_factory=dict)
     deadline: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")          # YYYY-MM-DD
     leader_id: str         # UUID of the creating user
 
@@ -194,7 +273,8 @@ async def _validate_github_repo(repo_url: str) -> bool:
 # ── Routes ────────────────────────────────────────────────────────────────────
 
 @router.get("")
-async def get_user_projects(current_user: dict = Depends(get_current_user)):
+@limiter.limit("60/minute")
+async def get_user_projects(request: Request, current_user: dict = Depends(get_current_user)):
     """List all projects that the current user belongs to (either as leader or member)."""
     user_id = current_user["user_id"]
     
@@ -228,7 +308,8 @@ async def get_user_projects(current_user: dict = Depends(get_current_user)):
 
 
 @router.get("/{project_id}")
-async def get_project(project_id: str, current_user: dict = Depends(get_current_user)):
+@limiter.limit("60/minute")
+async def get_project(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
     """Fetch a single project with all its members."""
     proj_res = (
         db.table("projects")
@@ -246,11 +327,12 @@ async def get_project(project_id: str, current_user: dict = Depends(get_current_
 
 
 @router.get("/{project_id}/dashboard")
-async def get_project_dashboard(project_id: str, current_user: dict = Depends(get_current_user)):
+@limiter.limit("60/minute")
+async def get_project_dashboard(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
     """Aggregate real project dashboard stats from backend data."""
     project = _first_row(
         db.table("projects")
-        .select("id, name, deadline, leader_id")
+        .select("id, name, deadline, leader_id, connectors, github_repo_url, drive_folder_url")
         .eq("id", project_id)
         .limit(1)
         .execute()
@@ -313,8 +395,25 @@ async def get_project_dashboard(project_id: str, current_user: dict = Depends(ge
         .execute()
     )
 
-    snapshot = _get_latest_github_snapshot(project_id)
-    commits_this_week = _count_commits_this_week(snapshot)
+    connectors = normalize_project_connectors(project)
+    github_snapshot = {}
+    drive_snapshot = {}
+    commits_this_week = 0
+    github_progress = 0
+    drive_progress = 0
+
+    if connectors.get("github"):
+        github_snapshot = _get_latest_github_snapshot(project_id)
+        commits_this_week += _count_commits_this_week(github_snapshot)
+        github_progress = _estimate_external_progress(github_snapshot, "github")
+
+    if connectors.get("drive"):
+        drive_snapshot = _get_latest_drive_snapshot(project_id)
+        commits_this_week += _count_drive_changes_this_week(drive_snapshot)
+        drive_progress = _estimate_external_progress(drive_snapshot, "drive")
+
+    external_progress = _merge_external_progress(github_progress, drive_progress)
+    overall_progress = round((task_progress * 0.7) + (external_progress * 0.3)) if total_tasks else 0
 
     today = datetime.now(timezone.utc).date()
     task_deadlines = []
@@ -348,50 +447,51 @@ async def get_project_dashboard(project_id: str, current_user: dict = Depends(ge
         "activeBlockers": len(active_blockers_res.data or []),
         "commitsThisWeek": commits_this_week,
         "overallProgress": overall_progress,
+        "externalProgress": external_progress,
+        "githubProgress": github_progress,
+        "driveProgress": drive_progress,
         "statusCounts": status_counts,
         "upcomingDeadlines": upcoming_deadlines,
     }
 
 
 @router.post("/create")
-async def create_project(body: CreateProjectRequest, current_user: dict = Depends(get_current_user)):
-    """Create a new project, validate the GitHub/Drive repo, and add the creator as leader."""
+@limiter.limit("10/minute")
+async def create_project(request: Request, body: CreateProjectRequest, current_user: dict = Depends(get_current_user)):
+    """Create a new project, validate connectors, and add the creator as leader."""
 
     leader_id = current_user["user_id"]
 
-    # 1. Validate GitHub repo URL only for software projects when enabled
-    if body.project_type == "software":
-        if not body.github_repo_url:
-            raise HTTPException(
-                status_code=400,
-                detail="GitHub repository URL is required for Software Development projects",
-            )
-        if VALIDATE_GITHUB_REPOS and not await _validate_github_repo(body.github_repo_url):
+    # 1. Validate GitHub repo URL if provided
+    if body.connectors.get("github"):
+        if VALIDATE_GITHUB_REPOS and not await _validate_github_repo(body.connectors["github"]):
             raise HTTPException(
                 status_code=400,
                 detail="GitHub repository not found or inaccessible. Please check the URL.",
             )
-    else:
-        # For non-software projects, Drive folder URL is required
-        if not body.drive_folder_url:
-            raise HTTPException(
-                status_code=400,
-                detail="Google Drive folder URL is required for non-Software projects",
-            )
 
     project_id = str(uuid.uuid4())
 
-    # 2. Insert project
-    proj_result = db.table("projects").insert({
+    # 2. Insert project with flexible connectors storage
+    insert_data = {
         "id":             project_id,
         "name":           body.name,
         "description":    body.description,
         "leader_id":      leader_id,
         "project_type":   body.project_type,
-        "github_repo_url": body.github_repo_url or None,
-        "drive_folder_url": body.drive_folder_url or None,
         "deadline":       body.deadline,
-    }).execute()
+        "connectors":     body.connectors or {},
+    }
+    if body.connectors.get("github"):
+        insert_data["github_repo_url"] = body.connectors["github"]
+    if body.connectors.get("drive"):
+        insert_data["drive_folder_url"] = body.connectors["drive"]
+
+    proj_result = db.table("projects").insert(insert_data).execute()
+    if not proj_result.data:
+        # Fallback for legacy schemas where the `connectors` JSON column is missing.
+        insert_data.pop("connectors", None)
+        proj_result = db.table("projects").insert(insert_data).execute()
 
     if not proj_result.data:
         raise HTTPException(status_code=500, detail="Failed to create project")
@@ -409,7 +509,8 @@ async def create_project(body: CreateProjectRequest, current_user: dict = Depend
 
 
 @router.post("/{project_id}/members/add")
-async def add_member(project_id: str, body: AddMemberRequest, current_user: dict = Depends(get_current_user)):
+@limiter.limit("20/minute")
+async def add_member(request: Request, project_id: str, body: AddMemberRequest, current_user: dict = Depends(get_current_user)):
     """Add an existing user to a project as a member."""
 
     if not body.user_id and not body.email:
@@ -490,14 +591,29 @@ async def add_member(project_id: str, body: AddMemberRequest, current_user: dict
         .limit(1)
         .execute()
     ) or {}
+    project_name = project_row.get('name') or 'a project'
+    adder_name = leader_row.get('name') or leader_row.get('email') or 'your project leader'
+
     asyncio.create_task(send_notification(
         user_id=target_user_id,
         type="member_joined",
-        title=f"You have been added to {project_row.get('name') or 'a project'}",
-        message=f"Added by {leader_row.get('name') or leader_row.get('email') or 'your project leader'}",
+        title=f"You have been added to {project_name}",
+        message=f"Added by {adder_name}",
         project_id=project_id,
         link=f"/project/{project_id}/team/overview",
     ))
+
+    target_user_email = user_row.get("email")
+    if target_user_email:
+        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        email_subject = f"You have been added to {project_name}"
+        email_body = (
+            f"Hi {user_row.get('name') or 'there'},\n\n"
+            f"{adder_name} has added you to the project '{project_name}' on {now_str}.\n\n"
+            f"Log in to the dashboard to view your new project.\n\n"
+            f"— Project Team"
+        )
+        asyncio.create_task(_send_email(target_user_email, email_subject, email_body))
 
     asyncio.create_task(update_realtime_event(project_id, {
         "type": "member_joined",
@@ -517,7 +633,8 @@ async def add_member(project_id: str, body: AddMemberRequest, current_user: dict
 
 
 @router.patch("/{project_id}/members/transfer-leader")
-async def transfer_leader(project_id: str, body: TransferLeaderRequest, current_user: dict = Depends(get_current_user)):
+@limiter.limit("10/minute")
+async def transfer_leader(request: Request, project_id: str, body: TransferLeaderRequest, current_user: dict = Depends(get_current_user)):
     """Transfer project leadership from one member to another."""
 
     if body.current_leader_id != current_user["user_id"]:
@@ -555,7 +672,9 @@ async def transfer_leader(project_id: str, body: TransferLeaderRequest, current_
 
 
 @router.delete("/{project_id}/members/{user_id}")
+@limiter.limit("20/minute")
 async def remove_member(
+    request: Request,
     project_id: str,
     user_id: str,
     requester_id: str | None = Query(default=None, description="Deprecated; requester is read from the auth token"),
@@ -619,7 +738,9 @@ async def remove_member(
 
 
 @router.delete("/{project_id}/leave")
+@limiter.limit("10/minute")
 async def leave_project(
+    request: Request,
     project_id: str,
     current_user: dict = Depends(get_current_user),
 ):

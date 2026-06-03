@@ -82,47 +82,92 @@ export default function ProgressDashboard() {
           </div>
           <div>
             <p className="text-4xl font-bold text-[#131b2e]">{commitsThisWeek}</p>
-            <p className="text-sm font-medium text-[#464555]">Commits this week</p>
+            <p className="text-sm font-medium text-[#464555]">Activity this week</p>
           </div>
         </div>
       </div>
 
       {/* Bottom Grid */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="md:col-span-2 space-y-6">
-          {/* Progress */}
-          <div className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm p-6 flex flex-col">
-            <div className="flex justify-between items-center mb-6">
-              <h3 className="text-xl font-semibold text-[#131b2e]">Project Progression</h3>
+        <div className="md:col-span-3 space-y-6">
+          {/* Project Progression + Deadlines */}
+          <div className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm p-6">
+            <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6 mb-6">
+              <div>
+                <h3 className="text-xl font-semibold text-[#131b2e]">Project Progression</h3>
+                <p className="text-sm text-[#515f74] mt-1">Track project completion, active work, and upcoming deadlines in one place.</p>
+              </div>
               <button className="text-[#3525cd] hover:bg-[#f2f3ff] p-2 rounded-full transition-colors">
                 <span className="material-symbols-outlined">more_vert</span>
               </button>
             </div>
-            <div className="flex-1 flex flex-col justify-center">
-              <div className="flex justify-between mb-2">
-                <span className="text-sm font-medium text-[#464555]">Overall Completion</span>
-                <span className="text-sm font-semibold text-[#3525cd]">{overallProgress}%</span>
+
+            <div className="grid gap-6 lg:grid-cols-[1.3fr,0.9fr]">
+              <div className="space-y-6">
+                <div className="rounded-3xl bg-[#f2f3ff] p-6">
+                  <div className="flex justify-between items-center mb-4">
+                    <p className="text-sm font-medium text-[#464555]">Overall Completion</p>
+                    <p className="text-lg font-semibold text-[#3525cd]">{overallProgress}%</p>
+                  </div>
+                  <div className="w-full bg-[#e2e7ff] rounded-full h-3 mb-4 overflow-hidden">
+                    <div className="bg-[#3525cd] h-3 rounded-full transition-all duration-1000" style={{ width: `${overallProgress}%` }} />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
+                    <p className="text-xs font-bold text-[#464555] mb-1 uppercase">To Do</p>
+                    <p className="text-xl font-semibold text-[#131b2e]">{statusCounts.todo || 0}</p>
+                  </div>
+                  <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
+                    <p className="text-xs font-bold text-[#464555] mb-1 uppercase">In Progress</p>
+                    <p className="text-xl font-semibold text-[#131b2e]">{statusCounts.in_progress || 0}</p>
+                  </div>
+                  <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
+                    <p className="text-xs font-bold text-[#464555] mb-1 uppercase">Done</p>
+                    <p className="text-xl font-semibold text-[#131b2e]">{statusCounts.done || 0}</p>
+                  </div>
+                  <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
+                    <p className="text-xs font-bold text-[#464555] mb-1 uppercase">Total Tasks</p>
+                    <p className="text-xl font-semibold text-[#131b2e]">{totalTasks || 0}</p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="p-4 bg-[#fffbf1] rounded-lg border border-[#f3e4c8]">
+                    <p className="text-xs font-bold text-[#8b5e34] mb-1 uppercase">Active Blockers</p>
+                    <p className="text-xl font-semibold text-[#131b2e]">{activeBlockers}</p>
+                  </div>
+                  <div className="p-4 bg-[#eef3ff] rounded-lg border border-[#d8e3ff]">
+                    <p className="text-xs font-bold text-[#2f4bad] mb-1 uppercase">Activity this week</p>
+                    <p className="text-xl font-semibold text-[#131b2e]">{commitsThisWeek}</p>
+                  </div>
+                </div>
               </div>
-              <div className="w-full bg-[#e2e7ff] rounded-full h-3 mb-8 overflow-hidden">
-                <div className="bg-[#3525cd] h-3 rounded-full transition-all duration-1000" style={{ width: `${overallProgress}%` }} />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
-                  <p className="text-xs font-bold text-[#464555] mb-1 uppercase">To Do</p>
-                  <p className="text-xl font-semibold text-[#131b2e]">{statusCounts.todo || 0}</p>
+
+              <div className="rounded-3xl bg-[#ffffff] border border-[#eaedff] p-6 shadow-sm">
+                <div className="flex items-center justify-between mb-4">
+                  <div>
+                    <h4 className="text-base font-semibold text-[#131b2e]">Upcoming Deadlines</h4>
+                    <p className="text-xs text-[#65708a] mt-1">Tasks and milestone due dates to watch.</p>
+                  </div>
                 </div>
-                <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
-                  <p className="text-xs font-bold text-[#464555] mb-1 uppercase">In Progress</p>
-                  <p className="text-xl font-semibold text-[#131b2e]">{statusCounts.in_progress || 0}</p>
-                </div>
-                <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
-                  <p className="text-xs font-bold text-[#464555] mb-1 uppercase">Done</p>
-                  <p className="text-xl font-semibold text-[#131b2e]">{statusCounts.done || 0}</p>
-                </div>
-                <div className="p-4 bg-[#faf8ff] rounded-lg border border-[#eaedff]">
-                  <p className="text-xs font-bold text-[#464555] mb-1 uppercase">Total Tasks</p>
-                  <p className="text-xl font-semibold text-[#131b2e]">{totalTasks || 0}</p>
-                </div>
+                <ul className="space-y-3">
+                  {upcomingDeadlines.length > 0 ? upcomingDeadlines.map((d, i) => (
+                    <li key={i} className="flex items-start gap-4 rounded-2xl bg-[#f8f9ff] p-4">
+                      <div className={`flex flex-col items-center justify-center min-w-[3rem] rounded-xl p-2 ${d.urgent ? 'bg-[#ffdad6] text-[#93000a]' : 'bg-[#e2e7ff] text-[#131b2e]'}`}>
+                        <span className="text-[10px] font-bold uppercase">{d.month}</span>
+                        <span className="text-xl font-semibold leading-none mt-1">{d.day}</span>
+                      </div>
+                      <div>
+                        <p className="text-sm font-semibold text-[#131b2e]">{d.title}</p>
+                        <p className="text-xs text-[#464555] mt-1">{d.team}</p>
+                      </div>
+                    </li>
+                  )) : (
+                    <li className="rounded-2xl bg-[#faf8ff] p-4 text-sm text-[#464555]">No upcoming deadlines found.</li>
+                  )}
+                </ul>
               </div>
             </div>
           </div>
@@ -154,29 +199,6 @@ export default function ProgressDashboard() {
               </div>
             </div>
           </div>
-        </div>
-
-        {/* Upcoming Deadlines */}
-        <div className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm overflow-hidden flex flex-col">
-          <div className="p-6 border-b border-[#c7c4d8]">
-            <h3 className="text-xl font-semibold text-[#131b2e]">Upcoming Deadlines</h3>
-          </div>
-          <ul className="flex-1 divide-y divide-[#c7c4d8]/50">
-            {upcomingDeadlines.length > 0 ? upcomingDeadlines.map((d, i) => (
-              <li key={i} className="p-4 hover:bg-[#f2f3ff] transition-colors flex gap-4 items-start cursor-pointer">
-                <div className={`flex flex-col items-center justify-center min-w-[3rem] rounded-lg p-2 ${d.urgent ? 'bg-[#ffdad6] text-[#93000a]' : 'bg-[#e2e7ff] text-[#131b2e]'}`}>
-                  <span className="text-xs font-bold uppercase">{d.month}</span>
-                  <span className="text-xl font-semibold leading-none mt-1">{d.day}</span>
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-[#131b2e]">{d.title}</p>
-                  <p className="text-xs text-[#464555] mt-1">{d.team}</p>
-                </div>
-              </li>
-            )) : (
-              <li className="p-6 text-sm font-medium text-[#464555]">No upcoming deadlines found.</li>
-            )}
-          </ul>
         </div>
       </div>
     </div>

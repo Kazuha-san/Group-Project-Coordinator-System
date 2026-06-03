@@ -6,8 +6,9 @@ import CreateProjectWizard from '@/components/common/CreateProjectWizard'
 import WhisperPanel from '@/components/common/WhisperPanel'
 import { useApp } from '@/contexts/AppContext'
 
-export default function DashboardLayout({ children, title = 'Nexus', navItems = [], projectName = '' }) {
+export default function DashboardLayout({ children, title = 'Nexus', navItems = [], projectName = '', headerActions = null }) {
   const { user: currentUser, unreadWhisperCount } = useApp()
+  const safeUser = currentUser || { initials: '??', name: 'Team Member', role: 'Member' }
   const navigate = useNavigate()
   const location = useLocation()
   const { projectId } = useParams()
@@ -87,11 +88,11 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
         {/* User Footer */}
         <div className="px-4 pt-4 border-t border-[#c7c4d8] mt-auto">
           <div className="flex items-center gap-3 p-2 rounded-lg hover:bg-[#eaedff] cursor-pointer" onClick={() => navigate('/profile')}>
-            <div className="w-10 h-10 rounded-full bg-[#4f46e5] text-white flex items-center justify-center font-bold text-sm">{currentUser.initials}</div>
+            <div className="w-10 h-10 rounded-full bg-[#4f46e5] text-white flex items-center justify-center font-bold text-sm">{safeUser.initials}</div>
             {!collapsed && (
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-[#131b2e] truncate">{currentUser.name}</p>
-                <p className="text-xs text-[#464555] truncate">{currentUser.role}</p>
+                <p className="text-sm font-semibold text-[#131b2e] truncate">{safeUser.name}</p>
+                <p className="text-xs text-[#464555] truncate">{safeUser.role}</p>
               </div>
             )}
           </div>
@@ -112,6 +113,7 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
             <h2 className="font-bold text-lg text-[#131b2e] hidden sm:block">{title}</h2>
           </div>
           <div className="flex items-center gap-2">
+            {headerActions}
             <button 
               onClick={() => setIsWhisperOpen(true)}
               className="relative p-2 text-[#464555] hover:bg-[#eaedff] hover:text-[#3525cd] rounded-full transition-colors flex items-center justify-center"

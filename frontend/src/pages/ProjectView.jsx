@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
+import { useToast } from '@/contexts/ToastContext'
 import CreateProjectWizard from '@/components/common/CreateProjectWizard'
 import UserDropdown from '@/components/common/UserDropdown'
 import Notifications from '@/components/common/Notifications'
@@ -97,7 +98,10 @@ function ProjectCard({ project, onClick, onDelete, onLeave }) {
 export default function ProjectView() {
   const navigate = useNavigate()
   const { yourProjects, assignedProjects, user: currentUser, selectProject, deleteProject, leaveProject } = useApp()
+  const { showToast } = useToast()
   const [showCreate, setShowCreate] = useState(false)
+  const [projectToDelete, setProjectToDelete] = useState(null)
+  const [deleteLoading, setDeleteLoading] = useState(false)
 
   /* TODO: BACKEND INTEGRATION - GET /api/projects?userId=currentUser.id */
 
@@ -124,7 +128,7 @@ export default function ProjectView() {
 
       {/* Page Body */}
       <div className="max-w-6xl mx-auto px-6 py-10">
-        <h1 className="text-[28px] font-extrabold text-[#131b2e] tracking-tight mb-1.5">Welcome back, {currentUser.name.split(' ')[0]} 👋</h1>
+        <h1 className="text-[28px] font-extrabold text-[#131b2e] tracking-tight mb-1.5">Welcome back, {currentUser?.name ? currentUser.name.split(' ')[0] : 'there'} 👋</h1>
         <p className="text-sm text-[#515f74] mb-9">Here are your projects. Click one to open the workspace.</p>
 
         {/* Two-column layout */}
@@ -141,11 +145,7 @@ export default function ProjectView() {
                     selectProject(p.id)
                     navigate(`/project/${p.id}/leader/dashboard`)
                   }}
-                  onDelete={async () => {
-                    if (window.confirm(`Delete ${p.name}? This cannot be undone.`)) {
-                      await deleteProject(p.id)
-                    }
-                  }}
+                  onDelete={() => setProjectToDelete(p)}
                 />
               ))}
               {yourProjects.length === 0 && (
@@ -186,6 +186,60 @@ export default function ProjectView() {
       </div>
 
       {showCreate && <CreateProjectWizard onClose={() => setShowCreate(false)} />}
+
+      {projectToDelete && (
+        <div className="fixed inset-0 z-[999] bg-black/40 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => !deleteLoading && setProjectToDelete(null)}>
+          <div className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-md" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-4 mb-4">
+              <div>
+                <h2 className="text-xl font-bold text-[#111827]">Delete project</h2>
+                <p className="text-sm text-[#475569] mt-2">This action cannot be undone. All project data will be removed.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProjectToDelete(null)}
+                className="text-[#475569] hover:text-[#111827] rounded-full p-2"
+                aria-label="Close delete confirmation"
+              >
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </div>
+            <div className="rounded-xl border border-[#e2e8f0] bg-[#f8fafc] p-4 mb-5">
+              <p className="text-sm text-[#1f2937]">Are you sure you want to delete <span className="font-semibold">{projectToDelete.name}</span>?</p>
+            </div>
+            <div className="flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setProjectToDelete(null)}
+                disabled={deleteLoading}
+                className="px-4 py-2 rounded-2xl border border-[#d1d5db] bg-white text-[#374151] hover:bg-[#f8fafc] transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!projectToDelete) return
+                  setDeleteLoading(true)
+                  try {
+                    await deleteProject(projectToDelete.id)
+                    showToast(`Deleted ${projectToDelete.name}`, 'success')
+                    setProjectToDelete(null)
+                  } catch (err) {
+                    showToast(err?.message || 'Failed to delete project.', 'error')
+                  } finally {
+                    setDeleteLoading(false)
+                  }
+                }}
+                disabled={deleteLoading}
+                className="px-4 py-2 rounded-2xl bg-[#b91c1c] text-white hover:bg-[#991b1b] transition-colors disabled:opacity-60"
+              >
+                {deleteLoading ? 'Deleting…' : 'Delete project'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

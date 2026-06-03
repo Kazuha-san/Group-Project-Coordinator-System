@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback, useMemo, useEffect } from 'react'
+import { createContext, useContext, useState, useCallback, useMemo, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import {
   API_BASE_URL,
@@ -55,8 +55,27 @@ function normalizeProject(project, fallbackUser) {
   const progress = totalTasks > 0 ? Math.round((doneTasks / totalTasks) * 100) : (project.progress ?? 0)
   const ownerName = ownerUser.name || ownerUser.email || 'Unnamed'
 
+  const connectors = {
+    ...(project.connectors || {}),
+  }
+  if (!connectors.github && project.github_repo_url) {
+    connectors.github = project.github_repo_url
+  }
+  if (!connectors.drive && project.drive_folder_url) {
+    connectors.drive = project.drive_folder_url
+  }
+  if (!connectors.github && project.githubUrl) {
+    connectors.github = project.githubUrl
+  }
+  if (!connectors.drive && project.driveFolderUrl) {
+    connectors.drive = project.driveFolderUrl
+  }
+
   return {
     ...project,
+    connectors,
+    githubUrl: project.githubUrl || project.github_repo_url || connectors.github || '',
+    driveFolderUrl: project.driveFolderUrl || project.drive_folder_url || connectors.drive || '',
     members: project.members ?? projectMembers.length,
     owner: project.owner ?? {
       name: ownerName,
@@ -70,6 +89,7 @@ function normalizeProject(project, fallbackUser) {
 }
 
 function AppProvider({ children }) {
+  const syncedSessionRef = useRef('')
   // ─── Auth State ──────────────────────────────────────────
   const [user, setUser] = useState(null)
   const [session, setSession] = useState(null)
@@ -188,6 +208,7 @@ function AppProvider({ children }) {
           name: project.name,
           description: project.description || '',
           project_type: project.projectType || 'software',
+          connectors: project.connectors || {},
           github_repo_url: project.githubUrl || '',
           drive_folder_url: project.driveFolderUrl || '',
           deadline: project.deadline,
@@ -215,9 +236,8 @@ function AppProvider({ children }) {
       const res = await projectApi.create({
         name: project.name,
         description: project.description || '',
-        project_type: project.projectType || 'software',
-        github_repo_url: project.githubUrl || '',
-        drive_folder_url: project.driveFolderUrl || '',
+        project_type: project.projectType || 'other',
+        connectors: project.connectors || {},
         deadline: project.deadline,
         leader_id: user.id
       })
@@ -265,6 +285,26 @@ function AppProvider({ children }) {
         return
       }
 
+      // Delete any related rows that reference this project before removing the project itself.
+      // This prevents foreign-key constraint failures in Supabase/Postgres.
+      const cleanupTables = [
+        'notifications',
+        'tasks',
+        'conflicts',
+        'project_members',
+        'ai_outputs',
+      ]
+
+      for (const table of cleanupTables) {
+        const { error: cleanupError } = await supabase
+          .from(table)
+          .delete()
+          .eq('project_id', projectId)
+        if (cleanupError) {
+          console.warn(`Failed cleaning ${table} for deleted project:`, cleanupError)
+        }
+      }
+
       const { error } = await supabase
         .from('projects')
         .delete()
@@ -273,6 +313,7 @@ function AppProvider({ children }) {
       await fetchProjects()
     } catch (err) {
       console.error('Failed to delete project:', err)
+      throw err
     }
   }, [fetchProjects])
 
@@ -743,6 +784,37 @@ function AppProvider({ children }) {
     setNotificationList(prev => prev.map(n => ({ ...n, read: true })))
   }, [])
 
+  const fetchNotifications = useCallback(async ({ limit = 20, projectId } = {}) => {
+    if (!session?.access_token) return
+    try {
+      const params = new URLSearchParams({ limit: String(limit) })
+      if (projectId) params.set('project_id', projectId)
+      const res = await fetch(`${apiBase}/api/notifications?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      })
+      if (!res.ok) return
+      const data = await res.json()
+      setNotificationList(data || [])
+    } catch (err) {
+      console.error('Failed to fetch notifications:', err)
+    }
+  }, [session?.access_token])
+
+  const markNotificationRead = useCallback(async (notificationId) => {
+    if (!session?.access_token) return
+    setNotificationList(prev =>
+      prev.map(n => n.id === notificationId ? { ...n, read: true } : n)
+    )
+    try {
+      await fetch(`${apiBase}/api/notifications/${notificationId}/read`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      })
+    } catch (err) {
+      console.error('Failed to mark notification read:', err)
+    }
+  }, [session?.access_token])
+
   const refreshUnreadWhispers = useCallback(async (projectId) => {
     if (!user?.id || isDevBypassSession() || !projectId) {
       setUnreadWhisperCount(0)
@@ -761,20 +833,26 @@ function AppProvider({ children }) {
   // ─── Project Selection ──────────────────────────────────
   const selectProject = useCallback((projectId) => {
     setActiveProjectId(projectId)
+    setGithubSnapshot(null)
+    setDriveSnapshot(null)
     if (projectId) {
       fetchTasksForProject(projectId)
       fetchMembers(projectId)
       fetchConflicts(projectId)
-      fetchGithubSnapshot(projectId)
-      fetchDriveSnapshot(projectId)
       fetchProjectDashboard(projectId)
       refreshUnreadWhispers(projectId)
     }
-  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchGithubSnapshot, fetchDriveSnapshot, fetchProjectDashboard, refreshUnreadWhispers])
+  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchProjectDashboard, refreshUnreadWhispers])
 
   // ─── Auth Session Logic ─────────────────────────────────
   const syncUserProfile = async (sessionInstance) => {
     try {
+      const syncKey = `${sessionInstance?.user?.id || ''}:${sessionInstance?.access_token || ''}`
+      if (syncKey && syncedSessionRef.current === syncKey) {
+        return
+      }
+      syncedSessionRef.current = syncKey
+
       const provider = sessionInstance?.user?.app_metadata?.provider || sessionInstance?.user?.identities?.[0]?.provider || ''
       const setupComplete = sessionInstance?.user?.user_metadata?.account_setup_complete === true
 
@@ -964,7 +1042,7 @@ function AppProvider({ children }) {
     } else {
       setProjectDashboard(null)
     }
-  }, [activeProjectId, kanbanColumns, conflictList, githubSnapshot, fetchProjectDashboard])
+  }, [activeProjectId, fetchProjectDashboard])
 
   // ─── Computed Values ────────────────────────────────────
   const computedYourProjects = useMemo(() => {
@@ -1013,7 +1091,7 @@ function AppProvider({ children }) {
       tasksCompleted,
       totalTasks,
       activeBlockers,
-      commitsThisWeek: githubSnapshot?.commits?.length || 0,
+      commitsThisWeek: githubSnapshot?.commits?.length || driveSnapshot?.recent_changes?.length || 0,
       overallProgress,
       statusCounts: fallbackStatusCounts,
     }
@@ -1066,7 +1144,7 @@ function AppProvider({ children }) {
       const taskScore = memberTasks.length > 0 ? Math.round((doneTasks / memberTasks.length) * 100) : 0
       const commitScore = Math.min(100, (memberGithubTotals[member.id] || 0) * 10)
       const score = memberTasks.length > 0 || commitScore > 0
-        ? Math.round((taskScore * 0.75) + (commitScore * 0.25))
+        ? Math.round((taskScore * 0.7) + (commitScore * 0.3))
         : 0
 
       return {
@@ -1267,6 +1345,7 @@ function AppProvider({ children }) {
     yourProjects: computedYourProjects, assignedProjects: computedAssignedProjects,
     addProject, updateProject, deleteProject, getProjectById,
     selectProject,
+    activeProjectId,
     // Tasks / Kanban
     kanbanColumns, addTask, updateTask, moveTask, updateTaskProgress,
     // Team
@@ -1275,6 +1354,7 @@ function AppProvider({ children }) {
     conflictList, resolveConflict, updateConflictStatus, getConflictById, sendConflictMessage,
     // Notifications
     notificationList, addNotification, markAllNotificationsRead, unreadNotificationCount,
+    fetchNotifications, markNotificationRead,
     // Whispers
     unreadWhisperCount, refreshUnreadWhispers, setUnreadWhisperCount,
     // GitHub

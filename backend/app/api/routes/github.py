@@ -16,11 +16,13 @@ from github import Github
 from github.GithubException import GithubException
 
 from app.core.auth import get_current_user
+from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 
 router = APIRouter()
 
 CACHE_WINDOW_MINUTES = 15
+GITHUB_REQUEST_TIMEOUT_SECONDS = int(os.environ.get("GITHUB_REQUEST_TIMEOUT_SECONDS", "10"))
 
 
 def _parse_repo_url(repo_url: str) -> tuple[str, str]:
@@ -54,7 +56,7 @@ def _get_github_client() -> Github:
     token = os.environ.get("GITHUB_TOKEN")
     if not token:
         raise HTTPException(status_code=500, detail="GITHUB_TOKEN is not configured")
-    return Github(token)
+    return Github(token, timeout=GITHUB_REQUEST_TIMEOUT_SECONDS, per_page=100)
 
 
 def _serialize_user(user: Any) -> dict:
@@ -125,16 +127,21 @@ def _serialize_snapshot(repo: Any) -> dict:
         _serialize_commit(commit)
         for commit in islice(repo.get_commits(), 50)
     ]
-    contributors = [_serialize_contributor(contributor) for contributor in repo.get_contributors()]
+    contributors = [
+        _serialize_contributor(contributor) 
+        for contributor in islice(repo.get_contributors(), 30)
+    ]
     pull_requests = [
         _serialize_pull_request(pull_request)
-        for pull_request in repo.get_pulls(state="all")
+        for pull_request in islice(repo.get_pulls(state="all", sort="updated", direction="desc"), 30)
     ]
+    
+    # We fetch a bit more for issues because PRs are also returned as issues and filtered out
     issues = [
         _serialize_issue(issue)
-        for issue in repo.get_issues(state="all")
+        for issue in islice(repo.get_issues(state="all", sort="updated", direction="desc"), 50)
         if not getattr(issue, "pull_request", None)
-    ]
+    ][:30]
 
     try:
         repo.get_readme()
@@ -203,13 +210,14 @@ def _is_snapshot_fresh(snapshot: dict | None) -> bool:
 def refresh_project_snapshot(project_id: str, force: bool = False) -> dict:
     project_result = (
         db.table("projects")
-        .select("id, github_repo_url")
+        .select("id, github_repo_url, drive_folder_url")
         .eq("id", project_id)
         .maybe_single()
         .execute()
     )
     project = project_result.data or {}
-    repo_url = project.get("github_repo_url")
+    connectors = normalize_project_connectors(project)
+    repo_url = connectors.get("github")
     if not repo_url:
         raise HTTPException(status_code=404, detail="Project does not have a GitHub repository configured")
 
@@ -239,11 +247,12 @@ def _get_snapshot_response(project_id: str) -> dict:
 
 
 @router.get("/snapshot/{project_id}")
-async def get_snapshot(project_id: str, current_user: dict = Depends(get_current_user)):
+@limiter.limit("30/minute")
+def get_snapshot(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
     return _get_snapshot_response(project_id)
 
 
 @router.post("/poll/{project_id}")
-@limiter.limit("2/minute")
-async def poll_snapshot(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
+@limiter.limit("3/minute")
+def poll_snapshot(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
     return refresh_project_snapshot(project_id, force=True)

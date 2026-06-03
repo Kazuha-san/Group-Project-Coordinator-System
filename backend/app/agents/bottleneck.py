@@ -15,6 +15,7 @@ from typing import List
 import uuid
 
 from app.core.gemini import client, flash_config
+from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 from app.core.notifications import send_notification_to_leader
@@ -58,8 +59,39 @@ def _build_prompt(project: dict, members: List[dict], overdue_tasks: List[dict],
         elif external_data.get("type") == "drive":
             files = external_data.get("files", [])
             recent = external_data.get("recent_changes", [])
-            contributors = external_data.get("contributors", [])
-            external_context = f"\nDRIVE ACTIVITY:\nTotal files in folder: {len(files)}\nFiles modified in last 24h: {len(recent)}\nActive contributors: {len(contributors)}"
+            contributors_raw = external_data.get("contributors", [])
+            # Collect all extracted intelligence from recent file changes
+            blockers: list = []
+            tasks: list = []
+            decisions: list = []
+            progress_notes: list = []
+            for rc in recent:
+                extracted = rc.get("extracted") or {}
+                blockers.extend(extracted.get("blockers", []))
+                tasks.extend(extracted.get("tasks_mentioned", []))
+                decisions.extend(extracted.get("decisions", []))
+                progress_notes.extend(extracted.get("progress_notes", []))
+            # Build contributor name list
+            if contributors_raw and isinstance(contributors_raw[0], dict):
+                contributor_names = [c.get("name", "") for c in contributors_raw if c.get("name")]
+            else:
+                contributor_names = [str(c) for c in contributors_raw]
+            blockers_text = ", ".join(blockers) if blockers else "none identified"
+            tasks_text_ext = ", ".join(tasks) if tasks else "none identified"
+            decisions_text = ", ".join(decisions) if decisions else "none identified"
+            progress_text = ", ".join(progress_notes) if progress_notes else "none"
+            contributors_text = ", ".join(contributor_names) if contributor_names else "unknown"
+            external_context = (
+                f"\nDRIVE ACTIVITY:"
+                f"\n  Files in folder: {len(files)}"
+                f"\n  Recently modified (last 24h): {len(recent)} files"
+                f"\n  Extracted blockers from docs: {blockers_text}"
+                f"\n  Mentioned tasks: {tasks_text_ext}"
+                f"\n  Decisions made: {decisions_text}"
+                f"\n  Progress notes: {progress_text}"
+                f"\n  Active contributors: {contributors_text}"
+            )
+
 
     return f"""
 PROJECT MEMORY (What has happened so far):
@@ -102,9 +134,10 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
     memory = await get_project_memory(project_id)
     memory_context = build_memory_context_string(memory.get('realtime', {}), memory.get('periodic', {}))
 
-    # 1) Fetch project with project_type
+    # 1) Fetch project with connectors
     project_res = db.table("projects").select("id, name, deadline, project_type, github_repo_url, drive_folder_url").eq("id", project_id).maybe_single().execute()
     project = project_res.data or {"id": project_id, "name": "Unknown", "deadline": None, "project_type": "software"}
+    project["connectors"] = normalize_project_connectors(project)
     project["memory_context"] = memory_context
 
     # 2) Fetch tasks
@@ -146,9 +179,12 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
     conflicts_res = db.table("conflicts").select("type, raised_by, description").eq("project_id", project_id).neq("status", "resolved").execute()
     open_conflicts = conflicts_res.data or []
 
-    # 6) Fetch external data (GitHub or Drive based on project_type)
+    # 6) Fetch external data (GitHub or Drive based on selected connectors)
     external_data = None
-    if project.get("project_type") == "software":
+    connectors = normalize_project_connectors(project)
+    
+    # Try to fetch data from the first available connector (prioritize GitHub)
+    if connectors.get("github"):
         # Fetch GitHub snapshot
         try:
             github_res = db.table("ai_outputs").select("content").eq("project_id", project_id).eq("type", "github_snapshot").order("created_at", desc=True).limit(1).execute()
@@ -158,7 +194,8 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
                     external_data = {**content, "type": "github"}
         except Exception as exc:
             logger.warning(f"Failed to fetch GitHub snapshot: {exc}")
-    else:
+    
+    if not external_data and connectors.get("drive"):
         # Fetch Drive snapshot
         try:
             drive_res = db.table("ai_outputs").select("content").eq("project_id", project_id).eq("type", "drive_snapshot").order("created_at", desc=True).limit(1).execute()
@@ -271,6 +308,18 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
     except Exception as exc:
         logger.warning("Failed to update periodic memory: %s", exc)
 
+    # Store findings in periodic memory before returning
+    try:
+        # Determine highest severity among bottlenecks
+        severities = [b.get('severity', 'low').lower() for b in bottlenecks]
+        severity_order = ['low', 'medium', 'high']
+        max_sev = max(severities, key=lambda s: severity_order.index(s)) if severities else 'low'
+        await update_periodic_context(project_id, 'bottleneck', {
+            'findings': [b.get('description', b.get('title', '')) for b in bottlenecks],
+            'severity': max_sev,
+        })
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Failed to update periodic context for bottleneck: %s", exc)
     return bottlenecks
 
 

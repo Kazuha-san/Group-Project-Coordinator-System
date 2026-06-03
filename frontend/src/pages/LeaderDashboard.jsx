@@ -9,6 +9,7 @@ import AIInsightsPage from '@/pages/leader/AIInsightsPage'
 import ConflictFeedPage from '@/pages/leader/ConflictFeedPage'
 import ConflictDetailsPage from '@/pages/leader/ConflictDetailsPage'
 import GithubMonitorPage from '@/pages/leader/GithubMonitorPage'
+import DriveMonitorPage from '@/pages/leader/DriveMonitorPage'
 import TimelineManagement from '@/pages/leader/TimelineManagement'
 import BroadcastPage from '@/pages/leader/BroadcastPage'
 
@@ -18,13 +19,15 @@ const leaderNavItems = [
   { path: 'tasks', icon: 'grid_view', label: 'Task Management' },
   { path: 'team', icon: 'groups', label: 'Team Management' },
   { path: 'ai-insights', icon: 'auto_awesome', label: 'AI Insights' },
-  { path: 'conflicts', icon: 'crisis_alert', label: 'Conflict Feed', badge: '2' },
+  { path: 'conflicts', icon: 'crisis_alert', label: 'Conflict Feed' },
   { path: 'github', icon: 'terminal', label: 'GitHub Monitor' },
+  { path: 'drive', icon: 'folder_shared', label: 'Drive Monitor' },
   { path: 'timeline', icon: 'timeline', label: 'Timeline Management' },
 ]
 
 export default function LeaderDashboard() {
   const { projectId } = useParams()
+  const navigate = useNavigate()
   const { getProjectById, conflictList, selectProject } = useApp()
   const basePath = `/project/${projectId}/leader`
 
@@ -36,7 +39,15 @@ export default function LeaderDashboard() {
   const projectName = project ? project.name : 'Project'
   const activeConflicts = conflictList.filter(c => c.status !== 'resolved').length
 
-  const navItems = leaderNavItems.map(item => {
+  const filteredNavItems = leaderNavItems.filter(item => {
+    const hasGithub = !!project?.connectors?.github || !!project?.github_repo_url
+    const hasDrive = !!project?.connectors?.drive || !!project?.drive_folder_url
+    if (item.path === 'github' && !hasGithub) return false
+    if (item.path === 'drive' && !hasDrive) return false
+    return true
+  })
+
+  const navItems = filteredNavItems.map(item => {
     let badge = item.badge
     if (item.path === 'conflicts') {
       badge = activeConflicts > 0 ? String(activeConflicts) : undefined
@@ -47,12 +58,22 @@ export default function LeaderDashboard() {
       badge,
     }
   })
+  const headerActions = (
+    <button 
+      onClick={() => navigate(`/project/${projectId}/team/overview`)}
+      className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-[#464555] border border-[#c7c4d8] rounded-lg hover:bg-[#eaedff] hover:text-[#3525cd] hover:border-[#3525cd] transition-all"
+    >
+      <span className="material-symbols-outlined text-[18px]">swap_horiz</span>
+      <span className="hidden sm:inline">Switch to Member View</span>
+    </button>
+  )
 
   return (
     <DashboardLayout
       title="Leader Dashboard"
       navItems={navItems}
       projectName={projectName}
+      headerActions={headerActions}
     >
       <Routes>
         <Route path="dashboard" element={<ProgressDashboard />} />
@@ -63,6 +84,7 @@ export default function LeaderDashboard() {
         <Route path="conflicts" element={<ConflictFeedPage />} />
         <Route path="conflicts/:conflictId" element={<ConflictDetailsPage />} />
         <Route path="github" element={<GithubMonitorPage />} />
+        <Route path="drive" element={<DriveMonitorPage />} />
         <Route path="timeline" element={<TimelineManagement />} />
         <Route path="*" element={<Navigate to={`${basePath}/dashboard`} replace />} />
       </Routes>

@@ -1,0 +1,190 @@
+"""drive.py — FastAPI routes for the Drive Snapshot monitor.
+
+Endpoints (all under prefix /api/drive):
+  GET  /snapshot/{project_id}         — return cached or freshly-fetched snapshot
+  POST /refresh/{project_id}          — force-refresh the snapshot (rate limited)
+  GET  /status/{project_id}           — lightweight connection check (no Drive API call)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+
+from app.core.auth import get_current_user
+from app.core.limiter import limiter
+from app.core.project_utils import normalize_project_connectors
+from app.core.supabase import db
+
+router = APIRouter()
+
+CACHE_WINDOW_MINUTES = 30
+DRIVE_REFRESH_TIMEOUT_SECONDS = float(os.environ.get("DRIVE_REFRESH_TIMEOUT_SECONDS", "30"))
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _minutes_since(timestamp: Optional[str]) -> float:
+    if not timestamp:
+        return float("inf")
+    try:
+        parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - parsed).total_seconds() / 60
+    except ValueError:
+        return float("inf")
+
+
+def _get_latest_snapshot_row(project_id: str) -> Optional[dict]:
+    """Return the most-recent ai_outputs row with type='drive_snapshot'."""
+    result = (
+        db.table("ai_outputs")
+        .select("id, content, created_at")
+        .eq("project_id", project_id)
+        .eq("type", "drive_snapshot")
+        .order("created_at", desc=True)
+        .limit(1)
+        .execute()
+    )
+    return result.data[0] if result.data else None
+
+
+def _extract_content(row: Optional[dict]) -> Optional[dict]:
+    if not row:
+        return None
+    content = row.get("content")
+    return content if isinstance(content, dict) else None
+
+
+def _is_fresh(snapshot: Optional[dict]) -> bool:
+    if not snapshot:
+        return False
+    ts = snapshot.get("last_refreshed") or snapshot.get("polled_at")
+    return _minutes_since(ts) <= CACHE_WINDOW_MINUTES
+
+
+async def refresh_project_snapshot(project_id: str, force: bool = False) -> dict:
+    """Return a Drive snapshot, using cache unless a force refresh is requested."""
+    row = _get_latest_snapshot_row(project_id)
+    cached_snapshot = _extract_content(row)
+    if not force:
+        if _is_fresh(cached_snapshot):
+            return cached_snapshot
+
+    from app.agents.drive_agent import run_drive_snapshot_agent
+
+    snapshot = await asyncio.wait_for(
+        run_drive_snapshot_agent(project_id),
+        timeout=DRIVE_REFRESH_TIMEOUT_SECONDS,
+    )
+    if "error" in snapshot:
+        if cached_snapshot and not force:
+            return {
+                **cached_snapshot,
+                "stale": True,
+                "refresh_error": snapshot["error"],
+                "refresh_error_detail": snapshot.get("detail"),
+            }
+        detail = snapshot["error"]
+        if snapshot.get("detail"):
+            detail = f"{detail}: {snapshot['detail']}"
+        raise HTTPException(status_code=502, detail=detail)
+    return snapshot
+
+
+# ---------------------------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------------------------
+
+@router.get("/snapshot/{project_id}")
+@limiter.limit("30/minute")
+async def get_snapshot(
+    request: Request,
+    project_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Return the Drive snapshot for this project.
+
+    Uses the cached version if it's younger than 30 minutes, otherwise
+    triggers a fresh run of the agent.
+    """
+    try:
+        return await refresh_project_snapshot(project_id, force=False)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="Drive snapshot timed out. Please try again in a moment.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Drive snapshot failed: {exc}") from exc
+
+
+@router.post("/refresh/{project_id}")
+@limiter.limit("3/minute")
+async def refresh_snapshot(
+    request: Request,
+    project_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Force-refresh the Drive snapshot, bypassing the cache."""
+    try:
+        return await refresh_project_snapshot(project_id, force=True)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="Drive refresh timed out. Please try again in a moment.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Drive refresh failed: {exc}") from exc
+
+
+@router.get("/status/{project_id}")
+@limiter.limit("60/minute")
+async def get_status(
+    request: Request,
+    project_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Lightweight status check — reads project row + latest snapshot row only.
+
+    Returns:
+        connected       : bool — True if drive is configured in connectors
+        folder_url      : str | null
+        last_snapshot   : ISO timestamp | null
+        total_files     : int | null
+    """
+    # Fetch project metadata
+    try:
+        proj_res = (
+            db.table("projects")
+            .select("id, github_repo_url, drive_folder_url")
+            .eq("id", project_id)
+            .maybe_single()
+            .execute()
+        )
+        project = proj_res.data or {}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch project: {exc}") from exc
+
+    connectors = normalize_project_connectors(project)
+    folder_url: Optional[str] = connectors.get("drive")
+
+    # Fetch latest snapshot row (no Drive API call)
+    row = _get_latest_snapshot_row(project_id)
+    snapshot = _extract_content(row)
+
+    return {
+        "connected": bool(folder_url),
+        "folder_url": folder_url,
+        "last_snapshot": (snapshot or {}).get("last_refreshed") or (row or {}).get("created_at"),
+        "total_files": (snapshot or {}).get("total_files"),
+    }

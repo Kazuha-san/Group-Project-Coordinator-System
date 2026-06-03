@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 from app.core.gemini import client, flash_config
+from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 from app.core.supabase import db
 
 
@@ -30,6 +31,43 @@ def _extract_json(text: str) -> Any:
         if match:
             return json.loads(match.group(0))
         raise
+
+def analyze_conflict_patterns(conflicts: list) -> dict:
+    """Analyze a list of conflict dicts and return pattern metrics.
+    Returns keys: repeat_members, repeat_types, resolution_history, escalation_risk, recurring.
+    """
+    patterns = {
+        "repeat_members": {},
+        "repeat_types": {},
+        "resolution_history": [],
+        "escalation_risk": "low",
+        "recurring": False,
+    }
+    for c in conflicts:
+        for member in [c.get('raised_by'), c.get('against')]:
+            if member:
+                patterns['repeat_members'][member] = patterns['repeat_members'].get(member, 0) + 1
+        typ = c.get('type')
+        if typ:
+            patterns['repeat_types'][typ] = patterns['repeat_types'].get(typ, 0) + 1
+        if c.get('status') == 'resolved':
+            patterns['resolution_history'].append({
+                'type': c.get('type'),
+                'severity': c.get('severity'),
+                'resolved_at': c.get('updated_at')
+            })
+    max_appearances = max(patterns['repeat_members'].values()) if patterns['repeat_members'] else 0
+    open_conflicts = len([c for c in conflicts if c.get('status') != 'resolved'])
+    if max_appearances >= 3 or open_conflicts >= 3:
+        patterns['escalation_risk'] = 'high'
+    elif max_appearances == 2 or open_conflicts == 2:
+        patterns['escalation_risk'] = 'medium'
+    # Recurring check for last conflict
+    if conflicts:
+        current_pair = (conflicts[-1].get('raised_by'), conflicts[-1].get('against'))
+        previous_pairs = [(c.get('raised_by'), c.get('against')) for c in conflicts[:-1]]
+        patterns['recurring'] = current_pair in previous_pairs or tuple(reversed(current_pair)) in previous_pairs
+    return patterns
 
 
 async def analyze_conflict(conflict: dict, project_context: dict, thread_context: dict | None = None) -> dict:
@@ -75,6 +113,24 @@ async def analyze_conflict(conflict: dict, project_context: dict, thread_context
     }}
     """
 
+    # Extract project_id from conflict data
+    project_id = conflict.get('project_id')
+    if not project_id:
+        raise ValueError('project_id is required in conflict data')
+
+    # 0) Fetch project memory for context
+    memory = await get_project_memory(project_id)
+    memory_context = build_memory_context_string(memory.get('realtime', {}), memory.get('periodic', {}))
+
+    # 1) Retrieve all conflicts for pattern analysis
+    all_conflicts = db.table('conflicts')\
+        .select('*')\
+        .eq('project_id', project_id)\
+        .order('created_at')\
+        .execute()
+    all_conflicts_data = all_conflicts.data or []
+    patterns = analyze_conflict_patterns(all_conflicts_data)
+    
     try:
         response = await client.aio.models.generate_content(
             model='gemini-2.5-flash',
@@ -86,7 +142,7 @@ async def analyze_conflict(conflict: dict, project_context: dict, thread_context
         if not isinstance(parsed, dict):
             raise ValueError("Conflict agent response must be a JSON object")
 
-        return {
+        result = {
             "neutral_summary": parsed.get("neutral_summary", ""),
             "suggestions": parsed.get("suggestions", []),
         }
@@ -142,7 +198,19 @@ async def analyze_conflict(conflict: dict, project_context: dict, thread_context
                 }
             ]
             
-        return {
+        result = {
             "neutral_summary": neutral_summary,
             "suggestions": suggestions,
         }
+
+    # 2) Update periodic context with analysis outcomes
+    try:
+        await update_periodic_context(project_id, 'conflict', {
+            'last_conflict_id': conflict.get('id'),
+            'patterns': patterns,
+            'result': result,
+        })
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning("Failed to update periodic context for conflict: %s", exc)
+    return result

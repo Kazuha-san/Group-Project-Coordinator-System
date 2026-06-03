@@ -1,206 +1,166 @@
-"""drive.py — shared Google Drive API helpers for backend Drive snapshot polling."""
 
-from __future__ import annotations
-
-import logging
+"""
+Drive core helpers – OAuth, service builder, file listing, export, and folder ID extraction.
+"""
 import os
-from datetime import datetime, timezone, timedelta
-from typing import Optional
-from urllib.parse import urlparse, parse_qs
+import logging
+from typing import List, Dict, Optional
+from datetime import datetime, timezone
 
-import httpx
+from google.oauth2.credentials import Credentials
+from google.auth.transport.requests import Request as GoogleRequest
+from google.auth.exceptions import RefreshError
+from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 
 logger = logging.getLogger(__name__)
 
+# ---------------------------------------------------------------------------
+# OAuth helpers
+# ---------------------------------------------------------------------------
 
-def _required_env(*names: str) -> str:
-    for name in names:
-        value = os.environ.get(name)
-        if value:
-            return value
-    raise KeyError("Missing required environment variable: " + " or ".join(names))
+def get_google_credentials() -> Credentials:
+    """Return a refreshed Google OAuth Credentials object.
+    Expected environment variables:
+      - GOOGLE_CLIENT_ID
+      - GOOGLE_CLIENT_SECRET
+      - GOOGLE_REFRESH_TOKEN
+    The function creates a Credentials instance and refreshes the access token
+    if needed. Raises ValueError if any required variable is missing.
+    """
+    client_id = os.getenv("GOOGLE_CLIENT_ID") or os.getenv("GOOGLE_DRIVE_CLIENT_ID")
+    client_secret = os.getenv("GOOGLE_CLIENT_SECRET") or os.getenv("GOOGLE_DRIVE_CLIENT_SECRET")
+    refresh_token = os.getenv("GOOGLE_REFRESH_TOKEN") or os.getenv("GOOGLE_DRIVE_REFRESH_TOKEN")
+    if not (client_id and client_secret and refresh_token):
+        raise ValueError("Google OAuth env vars missing (CLIENT_ID, CLIENT_SECRET, REFRESH_TOKEN)")
+
+    creds = Credentials(
+        None,
+        refresh_token=refresh_token,
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=client_id,
+        client_secret=client_secret,
+        scopes=[
+            "https://www.googleapis.com/auth/drive.readonly",
+        ],
+    )
+    # Refresh if the token is expired or missing
+    if not creds.valid or creds.expired:
+        try:
+            creds.refresh(GoogleRequest())
+        except RefreshError as exc:
+            logger.warning("Google Drive refresh token is invalid, expired, or revoked")
+            raise RuntimeError(
+                "Google Drive refresh token is invalid, expired, or revoked. "
+                "Reconnect Google Drive and update GOOGLE_DRIVE_REFRESH_TOKEN or GOOGLE_REFRESH_TOKEN."
+            ) from exc
+        except Exception as exc:
+            logger.warning("Failed to refresh Google Drive credentials: %s", exc)
+            raise RuntimeError(f"Failed to refresh Google Drive credentials: {exc}") from exc
+    return creds
+
+# ---------------------------------------------------------------------------
+# Service builder — never cache at module level; credentials expire
+# ---------------------------------------------------------------------------
+
+def build_drive_service() -> any:
+    """Return a fresh Google Drive service client (v3) with valid credentials.
+
+    We intentionally do NOT cache the service at module level because the
+    OAuth access token expires (typically after 1 hour).  Rebuilding is
+    cheap compared to the Drive API round-trip that follows.
+    """
+    creds = get_google_credentials()
+    return build("drive", "v3", credentials=creds, cache_discovery=False)
+
+# ---------------------------------------------------------------------------
+# Helper utilities
+# ---------------------------------------------------------------------------
+
+def extract_folder_id(url: str) -> str:
+    """Extract the Drive folder ID from common URL patterns.
+    Supports:
+      - https://drive.google.com/drive/folders/<ID>
+      - https://drive.google.com/drive/u/0/my-drive?folder=<ID>
+    Returns the raw ID string or raises ValueError if not found.
+    """
+    if not url:
+        raise ValueError("Empty Drive folder URL")
+    # First try path based pattern
+    parts = url.split('/')
+    if "folders" in parts:
+        idx = parts.index("folders")
+        if idx + 1 < len(parts):
+            return parts[idx + 1].split('?')[0]
+    # Fallback to query parameter
+    if "?" in url:
+        query = url.split('?', 1)[1]
+        for pair in query.split('&'):
+            if pair.startswith('id=') or pair.startswith('folder='):
+                return pair.split('=', 1)[1]
+    raise ValueError(f"Could not extract folder ID from URL: {url}")
 
 
-async def get_drive_access_token() -> str:
-    """Exchange the stored OAuth2 refresh token for a short-lived access token."""
-    try:
-        async with httpx.AsyncClient() as client:
-            response = await client.post(
-                "https://oauth2.googleapis.com/token",
-                data={
-                    "client_id": _required_env("GOOGLE_DRIVE_CLIENT_ID"),
-                    "client_secret": _required_env("GOOGLE_DRIVE_CLIENT_SECRET"),
-                    "refresh_token": _required_env("GOOGLE_DRIVE_REFRESH_TOKEN"),
-                    "grant_type": "refresh_token",
-                },
-                timeout=10.0,
-            )
-
-        if response.status_code != 200:
-            logger.warning(f"Drive OAuth token refresh failed: {response.text}")
-            raise RuntimeError(f"OAuth token refresh failed: {response.text}")
-
-        return response.json()["access_token"]
-    except Exception as exc:
-        logger.warning(f"Drive access token error: {exc}")
-        raise
-
-
-def _extract_folder_id(folder_url: str) -> Optional[str]:
-    """Extract Google Drive folder ID from a shared URL."""
-    try:
-        # URL format: https://drive.google.com/drive/folders/{FOLDER_ID}?usp=sharing
-        if "/folders/" in folder_url:
-            folder_id = folder_url.split("/folders/")[1].split("?")[0].split("#")[0]
-            if folder_id:
-                return folder_id
-        # Alternative format: https://drive.google.com/drive/u/0/folders/{FOLDER_ID}
-        if "/u/" in folder_url and "/folders/" in folder_url:
-            folder_id = folder_url.split("/folders/")[1].split("?")[0].split("#")[0]
-            if folder_id:
-                return folder_id
-    except Exception as exc:
-        logger.warning(f"Failed to extract folder ID from {folder_url}: {exc}")
-    return None
-
-
-async def get_folder_files(folder_url: str, access_token: str) -> list[dict]:
-    """Fetch metadata for all files in a Google Drive folder."""
-    folder_id = _extract_folder_id(folder_url)
-    if not folder_id:
-        logger.warning(f"Could not extract folder ID from {folder_url}")
-        return []
-
-    try:
-        async with httpx.AsyncClient() as client:
-            # Query for files directly in this folder (not recursively)
-            response = await client.get(
-                "https://www.googleapis.com/drive/v3/files",
-                headers={"Authorization": f"Bearer {access_token}"},
-                params={
-                    "q": f"'{folder_id}' in parents and trashed=false",
-                    "fields": "id, name, mimeType, modifiedTime, lastModifyingUser, size, owners",
-                    "pageSize": 100,
-                },
-                timeout=10.0,
-            )
-
-        if response.status_code != 200:
-            logger.warning(f"Drive API files list failed: {response.status_code} {response.text}")
-            return []
-
-        data = response.json()
-        files = data.get("files", [])
-        return files
-
-    except Exception as exc:
-        logger.warning(f"Drive get_folder_files error: {exc}")
-        return []
-
-
-async def get_file_content(file_id: str, mime_type: str, access_token: str) -> Optional[str]:
-    """Export or download file content based on MIME type."""
-    try:
-        # Google Docs, Sheets, Slides
-        if mime_type == "application/vnd.google-apps.document":
-            export_mime = "text/plain"
-        elif mime_type == "application/vnd.google-apps.spreadsheet":
-            export_mime = "text/csv"
-        elif mime_type == "application/vnd.google-apps.presentation":
-            export_mime = "text/plain"
-        elif mime_type == "application/pdf":
-            export_mime = None  # Download as-is
-        else:
-            # Skip unsupported types
-            return None
-
-        async with httpx.AsyncClient() as client:
-            if export_mime:
-                # Export format
-                response = await client.get(
-                    f"https://www.googleapis.com/drive/v3/files/{file_id}/export",
-                    headers={"Authorization": f"Bearer {access_token}"},
-                    params={"mimeType": export_mime},
-                    timeout=10.0,
+def list_folder_files(folder_id: str) -> List[Dict]:
+    """List *all* files in the given Drive folder (non‑recursive).
+    Returns a list of dictionaries containing the needed metadata fields.
+    """
+    service = build_drive_service()
+    results = []
+    page_token = None
+    fields = "nextPageToken, files(id,name,mimeType,modifiedTime,createdTime,size,lastModifyingUser/displayName)"
+    while True:
+        try:
+            response = (
+                service.files()
+                .list(
+                    q=f"'{folder_id}' in parents and trashed = false",
+                    fields=fields,
+                    pageToken=page_token,
+                    pageSize=1000,
                 )
-            else:
-                # Download as-is for PDFs
-                response = await client.get(
-                    f"https://www.googleapis.com/drive/v3/files/{file_id}?alt=media",
-                    headers={"Authorization": f"Bearer {access_token}"},
-                    timeout=10.0,
-                )
+                .execute()
+            )
+        except HttpError as exc:
+            logger.exception("Drive list_folder_files failed")
+            raise
+        items = response.get("files", [])
+        for f in items:
+            # Ensure mandatory keys exist
+            results.append(
+                {
+                    "id": f.get("id"),
+                    "name": f.get("name"),
+                    "mimeType": f.get("mimeType"),
+                    "modifiedTime": f.get("modifiedTime"),
+                    "createdTime": f.get("createdTime"),
+                    "size": f.get("size"),
+                    "lastModifiedBy": f.get("lastModifyingUser", {}).get("displayName"),
+                }
+            )
+        page_token = response.get("nextPageToken")
+        if not page_token:
+            break
+    return results
 
-        if response.status_code != 200:
-            logger.warning(f"Drive file export failed: {response.status_code}")
-            return None
 
-        content = response.text[:5000] if isinstance(response.content, bytes) else response.text[:5000]
-        return content
-
+def export_file(file_id: str, mime_type: str) -> Optional[str]:
+    """Export a Google native file (Docs, Sheets, Slides) to the requested MIME type.
+    Returns the exported content as a UTF‑8 string, or ``None`` if the export fails.
+    """
+    service = build_drive_service()
+    try:
+        request = service.files().export(fileId=file_id, mimeType=mime_type)
+        response_bytes = request.execute()
+        # The API returns bytes; decode assuming utf-8 (most Google export types are text)
+        return response_bytes.decode("utf-8")
+    except HttpError as exc:
+        logger.warning(f"Export failed for file {file_id} as {mime_type}: {exc}")
+        return None
     except Exception as exc:
-        logger.warning(f"Drive get_file_content error for {file_id}: {exc}")
+        logger.exception(f"Unexpected error exporting file {file_id}")
         return None
 
-
-async def get_drive_snapshot(folder_url: str) -> dict:
-    """Main function: fetch Drive folder snapshot with recent changes and contributors."""
-    try:
-        access_token = await get_drive_access_token()
-        files = await get_folder_files(folder_url, access_token)
-
-        if not files:
-            return {
-                "files": [],
-                "recent_changes": [],
-                "contributors": [],
-                "total_files": 0,
-                "last_snapshot": datetime.now(timezone.utc).isoformat(),
-            }
-
-        # Filter files modified in the last 24 hours
-        now = datetime.now(timezone.utc)
-        last_24h = now - timedelta(hours=24)
-        recent_changes = []
-        contributors_set = set()
-
-        for f in files:
-            try:
-                modified_str = f.get("modifiedTime")
-                if modified_str:
-                    modified = datetime.fromisoformat(modified_str.replace("Z", "+00:00"))
-                    if modified >= last_24h:
-                        recent_changes.append({
-                            "id": f.get("id"),
-                            "name": f.get("name"),
-                            "modified_time": modified_str,
-                            "modifier": (f.get("lastModifyingUser") or {}).get("displayName", "Unknown"),
-                            "size": f.get("size"),
-                        })
-            except Exception as exc:
-                logger.warning(f"Error processing file {f.get('id')}: {exc}")
-                continue
-
-            # Collect contributors
-            modifier = (f.get("lastModifyingUser") or {}).get("displayName")
-            if modifier:
-                contributors_set.add(modifier)
-
-        return {
-            "files": files,
-            "recent_changes": recent_changes,
-            "contributors": sorted(list(contributors_set)),
-            "total_files": len(files),
-            "last_snapshot": now.isoformat(),
-        }
-
-    except Exception as exc:
-        logger.warning(f"Drive get_drive_snapshot error: {exc}")
-        return {
-            "files": [],
-            "recent_changes": [],
-            "contributors": [],
-            "total_files": 0,
-            "last_snapshot": datetime.now(timezone.utc).isoformat(),
-            "error": str(exc),
-        }
+# ---------------------------------------------------------------------------
+# End of module
+# ---------------------------------------------------------------------------

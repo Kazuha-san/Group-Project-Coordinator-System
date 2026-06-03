@@ -28,7 +28,10 @@
 # ============================================================
 
 import os
+import hashlib
 import requests
+import threading
+from time import monotonic
 from fastapi import HTTPException, Depends, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from dotenv import load_dotenv
@@ -41,6 +44,10 @@ load_dotenv()
 ENV = os.getenv("ENV", "development").lower()
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_KEY")
+AUTH_CACHE_TTL_SECONDS = int(os.getenv("AUTH_CACHE_TTL_SECONDS", "60"))
+AUTH_REQUEST_TIMEOUT_SECONDS = float(os.getenv("AUTH_REQUEST_TIMEOUT_SECONDS", "3"))
+_auth_cache: dict[str, tuple[float, dict]] = {}
+_auth_cache_lock = threading.Lock()
 
 if not SUPABASE_URL:
     raise ValueError("SUPABASE_URL is missing from your .env file")
@@ -62,6 +69,14 @@ def get_current_user(
             "email": "dev@nexus.local"
         }
 
+    cache_key = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    now = monotonic()
+    if AUTH_CACHE_TTL_SECONDS > 0:
+        with _auth_cache_lock:
+            cached = _auth_cache.get(cache_key)
+            if cached and cached[0] > now:
+                return cached[1]
+
     # Call Supabase auth user endpoint to validate the token. This returns
     # 200 with user info if the token is valid.
     user_endpoint = SUPABASE_URL.rstrip('/') + '/auth/v1/user'
@@ -73,7 +88,7 @@ def get_current_user(
         headers['apikey'] = SUPABASE_SERVICE_ROLE_KEY
 
     try:
-        r = requests.get(user_endpoint, headers=headers, timeout=5)
+        r = requests.get(user_endpoint, headers=headers, timeout=AUTH_REQUEST_TIMEOUT_SECONDS)
     except Exception:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -102,9 +117,20 @@ def get_current_user(
             detail="Could not identify user from token."
         )
 
-    return {
+    current_user = {
         'user_id': user_id,
         'email': user_json.get('email', ''),
         'user_metadata': user_json.get('user_metadata') or {},
     }
+
+    if AUTH_CACHE_TTL_SECONDS > 0:
+        expires_at = monotonic() + AUTH_CACHE_TTL_SECONDS
+        with _auth_cache_lock:
+            _auth_cache[cache_key] = (expires_at, current_user)
+            if len(_auth_cache) > 512:
+                expired = [key for key, (expiry, _) in _auth_cache.items() if expiry <= now]
+                for key in expired:
+                    _auth_cache.pop(key, None)
+
+    return current_user
     

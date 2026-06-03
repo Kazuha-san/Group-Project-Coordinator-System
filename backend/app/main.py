@@ -16,7 +16,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from app.core.limiter import limiter
 
-from app.core.scheduler import poll_all_projects, scheduler
+from app.core.scheduler import poll_all_projects, drive_poll_all_projects, scheduler
 
 load_dotenv()
 
@@ -27,10 +27,28 @@ SCHEDULER_ENABLED = os.environ.get("SCHEDULER_ENABLED", "0").lower() in ("1", "t
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    import logging
+    logger = logging.getLogger("app.main")
+    
+    missing_vars = []
+    if not os.environ.get("GMAIL_CLIENT_ID") and not os.environ.get("GOOGLE_CLIENT_ID"):
+        missing_vars.append("GMAIL_CLIENT_ID")
+    if not os.environ.get("GMAIL_CLIENT_SECRET") and not os.environ.get("GOOGLE_CLIENT_SECRET"):
+        missing_vars.append("GMAIL_CLIENT_SECRET")
+    if not os.environ.get("GMAIL_REFRESH_TOKEN") and not os.environ.get("GOOGLE_REFRESH_TOKEN"):
+        missing_vars.append("GMAIL_REFRESH_TOKEN")
+        
+    if missing_vars:
+        logger.warning(f"Gmail notifications DISABLED — missing env vars: {missing_vars}")
+    else:
+        logger.info("Gmail notifications ENABLED")
+
     # Scheduler is optional for production; control via SCHEDULER_ENABLED env var
     if SCHEDULER_ENABLED:
         if not scheduler.running:
             scheduler.add_job(poll_all_projects, "interval", minutes=15, id="github_poll_all_projects", replace_existing=True)
+            # Drive snapshot polling every 30 minutes
+            scheduler.add_job(drive_poll_all_projects, "interval", minutes=30, id="drive_poll_all_projects", replace_existing=True)
             # Run bottleneck analysis once per day across projects
             from app.core.scheduler import poll_project_bottlenecks, poll_project_deadlines, poll_project_summaries, rebuild_all_project_memories
             scheduler.add_job(rebuild_all_project_memories, "interval", hours=4, id="memory_rebuild_all_projects", replace_existing=True)
@@ -106,7 +124,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 # Import route modules after limiter is available to avoid circular imports
 from app.api.routes import notifications
-from app.api.routes import communications, conflicts, github, projects, tasks, drive
+from app.api.routes import communications, conflicts, github, projects, tasks, drive_routes
 from app.api.routes import agents as agents_router
 from app.api.routes.users import router as user_router
 
@@ -117,7 +135,7 @@ app.include_router(conflicts.router, prefix="/api/conflicts", tags=["Conflicts"]
 app.include_router(tasks.router, prefix="/api/tasks", tags=["Tasks"])
 app.include_router(projects.router, prefix="/api/projects", tags=["Projects"])
 app.include_router(github.router, prefix="/api/github", tags=["GitHub"])
-app.include_router(drive.router, prefix="/api/drive", tags=["Drive"])
+app.include_router(drive_routes.router, prefix="/api/drive", tags=["Drive"])
 app.include_router(user_router, prefix="/api/users", tags=["Users"])
 app.include_router(agents_router.router, prefix="/api/agents", tags=["Agents"])
 

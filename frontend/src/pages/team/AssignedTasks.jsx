@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { aiApi } from '@/services/api'
+import TaskCompletionReportModal from '@/components/common/TaskCompletionReportModal'
 
 const TASK_TODOS_KEY = 'nexus_task_todos_v1'
 const TASK_NOTES_KEY = 'nexus_task_notes_v1'
@@ -72,6 +73,7 @@ export default function AssignedTasks() {
   const [taskNotesMap, setTaskNotesMap] = useState(() => readLocalJson(TASK_NOTES_KEY, {}))
   const [showTodoOptions, setShowTodoOptions] = useState(false)
   const [deleteMode, setDeleteMode] = useState(false)
+  const [showReportModal, setShowReportModal] = useState(false)
   const todoListRef = useRef(null)
   const autoProgressSyncedRef = useRef({})
 
@@ -334,8 +336,8 @@ export default function AssignedTasks() {
 
   const handleMarkComplete = useCallback(() => {
     if (selectedTask) {
-      updateTaskProgress(selectedTask.id, 100)
-      setSelectedTask(null)
+      // Open the completion report modal; on submit the modal will mark done
+      setShowReportModal(true)
     }
   }, [selectedTask, updateTaskProgress])
 
@@ -710,6 +712,24 @@ export default function AssignedTasks() {
               </div>
             </section>
           </>
+        )}
+
+        {showReportModal && selectedTask && (
+          <TaskCompletionReportModal
+            isOpen={showReportModal}
+            onClose={() => setShowReportModal(false)}
+            projectId={projectId}
+            taskId={selectedTask.id}
+            onSubmitted={async () => {
+              // Mark task done and refresh
+              try {
+                await updateTaskProgress(selectedTask.id, 100)
+              } catch (err) {
+                console.error('Failed to finalize task status after report:', err)
+              }
+              setSelectedTask(null)
+            }}
+          />
         )}
       </div>
     </div>

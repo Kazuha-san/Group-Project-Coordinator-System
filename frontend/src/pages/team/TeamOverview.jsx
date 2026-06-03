@@ -5,7 +5,7 @@ import { useToast } from '@/contexts/ToastContext'
 import { aiApi } from '@/services/api'
 
 export default function TeamOverview() {
-  const { user, assignedTasksList, githubSnapshot } = useApp()
+  const { user, assignedTasksList, githubSnapshot, dashboardStats } = useApp()
   const { projectId } = useParams()
   const { showToast } = useToast()
   const navigate = useNavigate()
@@ -15,6 +15,7 @@ export default function TeamOverview() {
   const done = assignedTasksList.filter(task => task.status === 'Done' || task.done).length
   const total = assignedTasksList.length
   const pct = total > 0 ? Math.round((done / total) * 100) : 0
+  const activityThisWeek = dashboardStats?.commitsThisWeek || (githubSnapshot?.commits?.length || 0)
   const githubUsername = (user.github_username || '').toLowerCase()
   const userName = (user.name || '').toLowerCase()
   const myCommits = (githubSnapshot?.commits || []).filter(commit => {
@@ -61,7 +62,7 @@ export default function TeamOverview() {
           <div className="flex flex-col gap-4 z-10 w-full md:w-auto">
             {[
               { icon: 'checklist', bg: 'bg-[#d5e3fc]', value: done, label: 'Tasks Completed' },
-              { icon: 'commit', bg: 'bg-[#dae2fd]', value: myCommits, label: 'Code Commits' },
+              { icon: 'commit', bg: 'bg-[#dae2fd]', value: activityThisWeek, label: 'Activity this week' },
               { icon: 'assignment', bg: 'bg-[#a44100]', value: total, label: 'Assigned Tasks' }
             ].map((s, i) => (
               <div key={i} className="bg-[#faf8ff] border border-[#c7c4d8] rounded-lg p-4 flex items-center gap-4 min-w-[200px]">
