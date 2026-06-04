@@ -92,6 +92,18 @@ def _serialize_contributor(contributor: Any) -> dict:
     }
 
 
+def _serialize_branch(branch: Any) -> dict:
+    commit = getattr(branch, "commit", None)
+    commit_info = getattr(commit, "commit", None)
+    committed_at = getattr(getattr(commit_info, "author", None), "date", None)
+    return {
+        "name": getattr(branch, "name", None),
+        "commit_sha": getattr(commit, "sha", None),
+        "commit_url": getattr(commit, "html_url", None),
+        "commit_date": committed_at.isoformat() if committed_at is not None else None,
+    }
+
+
 def _serialize_pull_request(pull_request: Any) -> dict:
     user = getattr(pull_request, "user", None)
     return {
@@ -143,6 +155,24 @@ def _serialize_snapshot(repo: Any) -> dict:
         if not getattr(issue, "pull_request", None)
     ][:30]
 
+    default_branch = getattr(repo, "default_branch", None)
+    branches = []
+    for branch in islice(repo.get_branches(), 20):
+        branch_data = _serialize_branch(branch)
+        branch_data["default"] = branch_data["name"] == default_branch
+        branch_data["ahead_by"] = 0
+        branch_data["behind_by"] = 0
+        branch_data["status"] = "default" if branch_data["default"] else "unknown"
+        if default_branch and branch_data["name"] and branch_data["name"] != default_branch:
+            try:
+                compare = repo.compare(default_branch, branch_data["name"])
+                branch_data["ahead_by"] = getattr(compare, "ahead_by", 0) or 0
+                branch_data["behind_by"] = getattr(compare, "behind_by", 0) or 0
+                branch_data["status"] = getattr(compare, "status", "unknown") or "unknown"
+            except GithubException:
+                branch_data["status"] = "unavailable"
+        branches.append(branch_data)
+
     try:
         repo.get_readme()
         readme_exists = True
@@ -154,6 +184,8 @@ def _serialize_snapshot(repo: Any) -> dict:
         "contributors": contributors,
         "pull_requests": pull_requests,
         "issues": issues,
+        "branches": branches,
+        "default_branch": default_branch,
         "readme_exists": readme_exists,
         "polled_at": _utc_now_iso(),
     }

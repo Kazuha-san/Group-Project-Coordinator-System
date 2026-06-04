@@ -28,9 +28,9 @@ def get_google_credentials() -> Credentials:
     The function creates a Credentials instance and refreshes the access token
     if needed. Raises ValueError if any required variable is missing.
     """
-    client_id = os.getenv("GOOGLE_CLIENT_ID") or os.getenv("GOOGLE_DRIVE_CLIENT_ID")
-    client_secret = os.getenv("GOOGLE_CLIENT_SECRET") or os.getenv("GOOGLE_DRIVE_CLIENT_SECRET")
-    refresh_token = os.getenv("GOOGLE_REFRESH_TOKEN") or os.getenv("GOOGLE_DRIVE_REFRESH_TOKEN")
+    client_id = os.getenv("GOOGLE_DRIVE_CLIENT_ID") or os.getenv("GOOGLE_CLIENT_ID")
+    client_secret = os.getenv("GOOGLE_DRIVE_CLIENT_SECRET") or os.getenv("GOOGLE_CLIENT_SECRET")
+    refresh_token = os.getenv("GOOGLE_DRIVE_REFRESH_TOKEN") or os.getenv("GOOGLE_REFRESH_TOKEN")
     if not (client_id and client_secret and refresh_token):
         raise ValueError("Google OAuth env vars missing (CLIENT_ID, CLIENT_SECRET, REFRESH_TOKEN)")
 
@@ -101,46 +101,74 @@ def extract_folder_id(url: str) -> str:
     raise ValueError(f"Could not extract folder ID from URL: {url}")
 
 
+def _is_folder_mime(mime_type: Optional[str]) -> bool:
+    return mime_type == "application/vnd.google-apps.folder"
+
+
 def list_folder_files(folder_id: str) -> List[Dict]:
-    """List *all* files in the given Drive folder (non‑recursive).
+    """List *all* files in the given Drive folder, recursively.
     Returns a list of dictionaries containing the needed metadata fields.
     """
     service = build_drive_service()
-    results = []
-    page_token = None
-    fields = "nextPageToken, files(id,name,mimeType,modifiedTime,createdTime,size,lastModifyingUser/displayName)"
-    while True:
-        try:
-            response = (
-                service.files()
-                .list(
-                    q=f"'{folder_id}' in parents and trashed = false",
-                    fields=fields,
-                    pageToken=page_token,
-                    pageSize=1000,
+    results: List[Dict] = []
+    folders_to_visit = [(folder_id, "")]
+    visited_folder_ids = set()
+    fields = (
+        "nextPageToken, files(id,name,mimeType,modifiedTime,createdTime,size,"
+        "parents,lastModifyingUser/displayName)"
+    )
+
+    while folders_to_visit:
+        current_folder_id, current_path = folders_to_visit.pop(0)
+        if current_folder_id in visited_folder_ids:
+            continue
+        visited_folder_ids.add(current_folder_id)
+
+        page_token = None
+        while True:
+            try:
+                response = (
+                    service.files()
+                    .list(
+                        q=f"'{current_folder_id}' in parents and trashed = false",
+                        fields=fields,
+                        pageToken=page_token,
+                        pageSize=1000,
+                    )
+                    .execute()
                 )
-                .execute()
-            )
-        except HttpError as exc:
-            logger.exception("Drive list_folder_files failed")
-            raise
-        items = response.get("files", [])
-        for f in items:
-            # Ensure mandatory keys exist
-            results.append(
-                {
-                    "id": f.get("id"),
-                    "name": f.get("name"),
-                    "mimeType": f.get("mimeType"),
-                    "modifiedTime": f.get("modifiedTime"),
-                    "createdTime": f.get("createdTime"),
-                    "size": f.get("size"),
-                    "lastModifiedBy": f.get("lastModifyingUser", {}).get("displayName"),
-                }
-            )
-        page_token = response.get("nextPageToken")
-        if not page_token:
-            break
+            except HttpError as exc:
+                logger.exception("Drive list_folder_files failed")
+                raise
+
+            items = response.get("files", [])
+            for f in items:
+                item_id = f.get("id")
+                item_name = f.get("name")
+                item_mime = f.get("mimeType")
+                item_path = f"{current_path}/{item_name}" if current_path else item_name or ""
+
+                if _is_folder_mime(item_mime) and item_id:
+                    folders_to_visit.append((item_id, item_path))
+
+                results.append(
+                    {
+                        "id": item_id,
+                        "name": item_name,
+                        "mimeType": item_mime,
+                        "modifiedTime": f.get("modifiedTime"),
+                        "createdTime": f.get("createdTime"),
+                        "size": f.get("size"),
+                        "lastModifiedBy": f.get("lastModifyingUser", {}).get("displayName"),
+                        "parents": f.get("parents"),
+                        "path": item_path,
+                    }
+                )
+
+            page_token = response.get("nextPageToken")
+            if not page_token:
+                break
+
     return results
 
 

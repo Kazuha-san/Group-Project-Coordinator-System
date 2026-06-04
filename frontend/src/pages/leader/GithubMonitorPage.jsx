@@ -26,6 +26,11 @@ export default function GithubMonitorPage() {
   const [githubData, setGithubData] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+
+  const openGithubUrl = () => {
+    if (!githubUrl) return
+    window.open(githubUrl, '_blank', 'noopener noreferrer')
+  }
   const [refreshing, setRefreshing] = useState(false)
 
   const fetchGithubData = useCallback(async () => {
@@ -78,21 +83,17 @@ export default function GithubMonitorPage() {
   const pullRequests = githubData?.pull_requests || []
   const contributors = githubData?.contributors || []
   const issues = githubData?.issues || []
+  const branches = githubData?.branches || []
+  const defaultBranch = githubData?.default_branch || 'main'
   const openIssuesCount = issues.filter(i => i.state === 'open').length
   const openPRsCount = pullRequests.filter(pr => pr.state === 'open').length
   const totalCommitsCount = commits.length
   const contributorsCount = contributors.length
   const maxContributions = Math.max(0, ...contributors.map(c => c.contributions || 0))
-
-  const readmeExists = githubData?.readme_exists
-  let docsHealth = 'Missing'
-  let docsHealthBadgeClass = 'bg-[#ffdad6] border-[#ffb4ab] text-[#ba1a1a]'
-  let docsHealthIcon = 'warning'
-  if (readmeExists) {
-    docsHealth = 'Present'
-    docsHealthBadgeClass = 'bg-[#c4eed0] border-[#74b386] text-[#0d652d]'
-    docsHealthIcon = 'check_circle'
-  }
+  const branchCount = branches.length
+  const branchesAheadCount = branches.filter((branch) => !branch.default && branch.ahead_by > 0).length
+  const branchesBehindCount = branches.filter((branch) => !branch.default && branch.behind_by > 0).length
+  const branchesDivergedCount = branches.filter((branch) => !branch.default && branch.status === 'diverged').length
 
   const polledAt = githubData?.polled_at
   const lastUpdatedLabel = polledAt ? formatRelativeTime(polledAt) : 'Never'
@@ -104,12 +105,22 @@ export default function GithubMonitorPage() {
           <h2 className="text-3xl font-semibold text-[#131b2e]">GitHub Monitoring Panel</h2>
           <p className="text-base text-[#515f74] mt-1">Real-time analytics for {repoLabel}.</p>
         </div>
-        <div className="flex items-center gap-3 bg-[#f2f3ff] border border-[#c7c4d8] rounded-full px-4 py-2">
-          <span className="relative flex h-3 w-3">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#ba1a1a] opacity-75" />
-            <span className="relative inline-flex rounded-full h-3 w-3 bg-[#ba1a1a]" />
-          </span>
-          <span className="text-sm font-medium text-[#464555]">{openIssuesCount} Open Issue{openIssuesCount !== 1 ? 's' : ''}</span>
+        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
+          {githubUrl && (
+            <button
+              onClick={openGithubUrl}
+              className="px-4 py-2 bg-white text-[#131b2e] border border-[#c7c4d8] rounded-full font-semibold text-sm hover:bg-[#f3f4ff]"
+            >
+              Open GitHub Repo
+            </button>
+          )}
+          <div className="flex items-center gap-3 bg-[#f2f3ff] border border-[#c7c4d8] rounded-full px-4 py-2">
+            <span className="relative flex h-3 w-3">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#ba1a1a] opacity-75" />
+              <span className="relative inline-flex rounded-full h-3 w-3 bg-[#ba1a1a]" />
+            </span>
+            <span className="text-sm font-medium text-[#464555]">{openIssuesCount} Open Issue{openIssuesCount !== 1 ? 's' : ''}</span>
+          </div>
         </div>
       </div>
 
@@ -197,20 +208,106 @@ export default function GithubMonitorPage() {
           </div>
 
           <div className="col-span-1 md:col-span-4 flex flex-col gap-6">
-            {/* Doc Health */}
+            {/* Branch Explorer (redesigned) */}
             <div className="bg-white rounded-xl p-6 border border-[#c7c4d8] shadow-sm">
               <h3 className="text-xl font-semibold text-[#131b2e] mb-4 flex items-center gap-2">
-                <span className="material-symbols-outlined text-[#515f74]">description</span>Doc Health
+                <span className="material-symbols-outlined text-[#6366f1]">call_split</span>Branch Explorer
               </h3>
-              <div className={`flex items-center justify-between p-3 rounded-lg border ${docsHealthBadgeClass}`}>
-                <div className="flex items-center gap-3">
-                  <span className="material-symbols-outlined">{docsHealthIcon}</span>
-                  <span className="text-sm font-medium">README.md</span>
+
+              {/* Top pills */}
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+                <div className="flex gap-3 flex-wrap">
+                  <div className="flex items-start gap-3 bg-[#f8f9ff] border border-[#e9e9ff] rounded-full px-3 py-2">
+                    <span className="material-symbols-outlined text-sm text-[#6366f1]">call_split</span>
+                    <div className="flex flex-col">
+                      <span className="text-sm font-semibold text-[#131b2e]">{branchCount}</span>
+                      <span className="text-xs text-[#6b7280]">Total Branches</span>
+                    </div>
+                  </div>
+                  <div className="flex items-start gap-3 bg-[#fff] border border-[#e9e9ff] rounded-full px-3 py-2">
+                    <span className="material-symbols-outlined text-sm text-[#6366f1]">star</span>
+                    <div className="flex flex-col">
+                      <span className="text-sm font-semibold text-[#131b2e]">{defaultBranch}</span>
+                      <span className="text-xs text-[#6b7280]">Default Branch</span>
+                    </div>
+                  </div>
+                  <div className="flex items-start gap-3 bg-[#fff] border border-[#e9e9ff] rounded-full px-3 py-2">
+                    <span className="material-symbols-outlined text-sm text-[#10b981]">arrow_upward</span>
+                    <div className="flex flex-col">
+                      <span className="text-sm font-semibold text-[#131b2e]">{branchesAheadCount}</span>
+                      <span className="text-xs text-[#6b7280]">Ahead</span>
+                    </div>
+                  </div>
+                  <div className="flex items-start gap-3 bg-[#fff] border border-[#e9e9ff] rounded-full px-3 py-2">
+                    <span className="material-symbols-outlined text-sm text-[#f59e0b]">arrow_downward</span>
+                    <div className="flex flex-col">
+                      <span className="text-sm font-semibold text-[#131b2e]">{branchesBehindCount + branchesDivergedCount}</span>
+                      <span className="text-xs text-[#6b7280]">Behind / Diverged</span>
+                    </div>
+                  </div>
                 </div>
-                <span className="text-xs font-bold bg-white rounded px-2 py-1 border shadow-sm">{docsHealth}</span>
+              </div>
+
+              {/* Branch Health removed per user request */}
+
+              {/* Branch list */}
+              <div className="space-y-2">
+                {branches.length === 0 && (
+                  <div className="flex items-center gap-3 text-sm text-[#6b7280]">
+                    <span className="material-symbols-outlined text-[#6366f1]">branch</span>
+                    <span>No branch data available for this repository yet.</span>
+                  </div>
+                )}
+
+                {branches.length === 1 && branches[0].default && (
+                  <div className="flex items-center gap-3 text-sm text-[#6b7280]">
+                    <span className="material-symbols-outlined text-[#6366f1]">call_split</span>
+                    <span>No feature branches yet</span>
+                  </div>
+                )}
+
+                {branches.slice(0, 8).map((branch) => {
+                  const committed = branch.commit?.committed_at || branch.last_commit?.committed_at || branch.pushed_at || branch.updated_at || null
+                  const commitMsg = branch.commit?.message || branch.last_commit?.message || branch.latest_commit_message || branch.commit_message || ''
+                  const daysAgo = committed ? Math.floor((Date.now() - new Date(committed).getTime()) / (1000 * 60 * 60 * 24)) : null
+                  const stale = daysAgo !== null && daysAgo > 5
+                  const statusBadge = branch.default ? 'default' : (branch.status === 'diverged' ? 'diverged' : (branch.ahead_by > 0 ? 'ahead' : (branch.behind_by > 0 ? 'behind' : 'in-sync')))
+
+                  const badgeClasses = {
+                    ahead: 'bg-[#ecfdf5] text-[#059669] border border-[#d1fae5]',
+                    behind: 'bg-[#fff7ed] text-[#92400e] border border-[#ffedd5]',
+                    default: 'bg-[#eef2ff] text-[#6366f1] border border-[#e9e7ff]',
+                    diverged: 'bg-[#fff1f2] text-[#b91c1c] border border-[#fee2e2]',
+                    'in-sync': 'bg-[#eef2ff] text-[#6366f1] border border-[#e9e7ff]'
+                  }
+
+                  return (
+                    <div key={branch.name} className="flex items-center gap-3 p-3 bg-[#f9fafb] rounded-lg border border-[#e9e9f0]">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="truncate">
+                            <p className="text-sm font-medium text-[#131b2e] font-mono truncate">{branch.name}</p>
+                            <p className="text-xs text-[#6b7280] truncate">{commitMsg ? (commitMsg.length > 40 ? commitMsg.slice(0,40) + '…' : commitMsg) : '(no recent commit)'}</p>
+                          </div>
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            <span className={`text-xs font-semibold px-2 py-0.5 rounded ${badgeClasses[statusBadge] || badgeClasses['in-sync']}`}>{statusBadge}</span>
+                            {daysAgo === null ? (
+                              <span className="text-xs text-[#777587]">—</span>
+                            ) : (
+                              <span className={`text-xs ${stale ? 'text-[#b91c1c]' : 'text-[#059669]'}`}>{daysAgo} day{daysAgo !== 1 ? 's' : ''} ago</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+
+                {branches.length > 8 && <p className="text-xs text-[#777587]">Showing the first 8 branches. Refresh to update branch status.</p>}
               </div>
             </div>
 
+            
             {/* Contributors */}
             <div className="bg-white rounded-xl p-6 border border-[#c7c4d8] shadow-sm flex-1">
               <h3 className="text-xl font-semibold text-[#131b2e] mb-4 flex items-center gap-2">

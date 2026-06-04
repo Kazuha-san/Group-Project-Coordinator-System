@@ -266,6 +266,7 @@ async def run_drive_snapshot_agent(project_id: str) -> Dict[str, Any]:
 
         recent_changes.append({
             "name": name,
+            "path": file_meta.get("path"),
             "mimeType": mime,
             "icon": _get_file_icon(mime),
             "modifiedTime": file_meta.get("modifiedTime"),
@@ -294,6 +295,7 @@ async def run_drive_snapshot_agent(project_id: str) -> Dict[str, Any]:
     files_meta = [
         {
             "name": f.get("name"),
+            "path": f.get("path"),
             "mimeType": f.get("mimeType"),
             "icon": _get_file_icon(f.get("mimeType", "")),
             "modifiedTime": f.get("modifiedTime"),

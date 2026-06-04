@@ -26,12 +26,10 @@ export default function DriveMonitorPage() {
 
   const project = getProjectById(projectId)
   const projectName = project?.name || 'Project'
+  const driveUrl = project?.connectors?.drive || project?.drive_folder_url || project?.driveFolderUrl || ''
 
   // Determine connection from project connectors first (no extra round-trip)
-  const hasDriveConnector = !!(
-    project?.connectors?.drive ||
-    project?.drive_folder_url
-  )
+  const hasDriveConnector = !!driveUrl
 
   const fetchStatus = useCallback(async () => {
     try {
@@ -79,6 +77,11 @@ export default function DriveMonitorPage() {
     } finally {
       setRefreshing(false)
     }
+  }
+
+  const openDriveUrl = () => {
+    if (!driveUrl) return
+    window.open(driveUrl, '_blank', 'noopener noreferrer')
   }
 
   // Connected = connector configured on project OR status endpoint confirms it
@@ -144,16 +147,26 @@ export default function DriveMonitorPage() {
           <h2 className="text-3xl font-semibold text-[#131b2e]">Drive Monitoring Panel</h2>
           <p className="text-base text-[#515f74] mt-1">Real-time AI insights for Google Drive.</p>
         </div>
-        <div className="flex items-center gap-3 bg-[#f2f3ff] border border-[#c7c4d8] rounded-full px-4 py-2">
-          <span className="relative flex h-3 w-3">
-            {recentChanges.length > 0 && (
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#ba1a1a] opacity-75" />
-            )}
-            <span className={`relative inline-flex rounded-full h-3 w-3 ${recentChanges.length > 0 ? 'bg-[#ba1a1a]' : 'bg-[#30a14e]'}`} />
-          </span>
-          <span className="text-sm font-medium text-[#464555]">
-            {recentChanges.length} Recent Update{recentChanges.length !== 1 ? 's' : ''}
-          </span>
+        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
+          {driveUrl && (
+            <button
+              onClick={openDriveUrl}
+              className="px-4 py-2 bg-white text-[#131b2e] border border-[#c7c4d8] rounded-full font-semibold text-sm hover:bg-[#f3f4ff]"
+            >
+              Open Drive Folder
+            </button>
+          )}
+          <div className="flex items-center gap-3 bg-[#f2f3ff] border border-[#c7c4d8] rounded-full px-4 py-2">
+            <span className="relative flex h-3 w-3">
+              {recentChanges.length > 0 && (
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#ba1a1a] opacity-75" />
+              )}
+              <span className={`relative inline-flex rounded-full h-3 w-3 ${recentChanges.length > 0 ? 'bg-[#ba1a1a]' : 'bg-[#30a14e]'}`} />
+            </span>
+            <span className="text-sm font-medium text-[#464555]">
+              {recentChanges.length} Recent Update{recentChanges.length !== 1 ? 's' : ''}
+            </span>
+          </div>
         </div>
       </div>
 

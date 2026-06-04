@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react'
+import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { aiApi } from '@/services/api'
@@ -15,11 +16,11 @@ const CATEGORY_LABELS = {
 export default function AIInsightsPage() {
   const { dashboardStats, conflictList, teamPerformance } = useApp()
   const { showToast } = useToast()
+  const { projectId } = useParams()
   const { activeBlockers } = dashboardStats
   const unresolvedConflicts = conflictList.filter(c => c.status !== 'resolved')
   const [bottlenecks, setBottlenecks] = useState(null)
   const [loadingBottlenecks, setLoadingBottlenecks] = useState(false)
-  const projectId = window.location.pathname.match(/\/project\/([^/]+)/)?.[1]
 
   const fetchBottlenecks = useCallback(async () => {
     if (!projectId) return
