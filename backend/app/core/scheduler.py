@@ -21,7 +21,7 @@ async def poll_all_projects() -> None:
     from app.api.routes.drive_routes import refresh_project_snapshot as refresh_drive_snapshot
 
     try:
-        result = db.table("projects").select("id, github_repo_url, drive_folder_url").execute()
+        result = db.table("projects").select("id, github_repo_url, drive_folder_url, connectors").execute()
         projects = result.data or []
     except Exception:
         return
@@ -53,7 +53,7 @@ async def drive_poll_all_projects() -> None:
     from app.agents.drive_agent import run_drive_snapshot_agent
 
     try:
-        result = db.table("projects").select("id, github_repo_url, drive_folder_url").execute()
+        result = db.table("projects").select("id, github_repo_url, drive_folder_url, connectors").execute()
         projects = result.data or []
     except Exception as exc:
         import logging

@@ -187,7 +187,7 @@ async def run_drive_snapshot_agent(project_id: str) -> Dict[str, Any]:
     try:
         proj_res = (
             db.table("projects")
-            .select("id, name, github_repo_url, drive_folder_url")
+            .select("id, name, github_repo_url, drive_folder_url, connectors")
             .eq("id", project_id)
             .maybe_single()
             .execute()

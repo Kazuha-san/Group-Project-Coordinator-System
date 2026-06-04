@@ -23,7 +23,7 @@ from app.core.supabase import db
 router = APIRouter()
 
 CACHE_WINDOW_MINUTES = 30
-DRIVE_REFRESH_TIMEOUT_SECONDS = float(os.environ.get("DRIVE_REFRESH_TIMEOUT_SECONDS", "30"))
+DRIVE_REFRESH_TIMEOUT_SECONDS = float(os.environ.get("DRIVE_REFRESH_TIMEOUT_SECONDS", "60"))
 
 
 # ---------------------------------------------------------------------------
@@ -166,7 +166,7 @@ async def get_status(
     try:
         proj_res = (
             db.table("projects")
-            .select("id, github_repo_url, drive_folder_url")
+            .select("id, github_repo_url, drive_folder_url, connectors")
             .eq("id", project_id)
             .maybe_single()
             .execute()

@@ -3,7 +3,7 @@
  */
 import { supabase } from '../lib/supabase'
 
-const API_TIMEOUT_MS = 10000
+const API_TIMEOUT_MS = 60000
 const AI_STREAM_TIMEOUT_MS = 45000
 const DEFAULT_MUTATION_COOLDOWN_MS = 1200
 const REFRESH_COOLDOWN_MS = 10000
@@ -311,15 +311,15 @@ export const githubApi = {
 // ─────────────────────────────────────────────
 export const driveApi = {
   async getSnapshot(projectId) {
-    return request(`/api/drive/snapshot/${projectId}`)
+    return request(`/api/drive/snapshot/${projectId}`, { timeoutMs: 60000 })
   },
 
   async refresh(projectId) {
-    return request(`/api/drive/refresh/${projectId}`, { method: 'POST', cooldownMs: REFRESH_COOLDOWN_MS, timeoutMs: 30000 })
+    return request(`/api/drive/refresh/${projectId}`, { method: 'POST', cooldownMs: REFRESH_COOLDOWN_MS, timeoutMs: 60000 })
   },
 
   async getStatus(projectId) {
-    return request(`/api/drive/status/${projectId}`)
+    return request(`/api/drive/status/${projectId}`, { timeoutMs: 60000 })
   },
 }
 
