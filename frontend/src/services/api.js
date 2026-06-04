@@ -192,6 +192,20 @@ export const taskApi = {
     })
   },
 
+  async submitCompletionReport(taskId, data) {
+    return request(`/api/tasks/${taskId}/completion`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    })
+  },
+
+  async resubmitCompletionReport(taskId, data) {
+    return request(`/api/tasks/${taskId}/completion`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    })
+  },
+
   async getReports(taskId) {
     return request(`/api/tasks/${taskId}/reports`)
   },

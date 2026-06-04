@@ -57,6 +57,8 @@ async def lifespan(app: FastAPI):
             scheduler.add_job(poll_project_deadlines, "interval", hours=12, id="deadline_poll_all_projects", replace_existing=True)
             # Run daily summaries once per day
             scheduler.add_job(poll_project_summaries, "interval", hours=24, id="summary_poll_all_projects", replace_existing=True)
+            from app.core.scheduler import verify_pending_completions
+            scheduler.add_job(verify_pending_completions, "interval", hours=6, id="verify_pending_completions", replace_existing=True)
             scheduler.start()
     try:
         yield

@@ -67,6 +67,20 @@ def calc_project_progress(tasks: list) -> float:
     return round((completed / len(task_list)) * 100, 2)
 
 
+def _completion_weight(task: dict) -> float:
+    if not _is_completed_task(task):
+        return 0.0
+
+    status = (task.get("verification_status") or "").lower()
+    if status == "verified":
+        return 1.0
+    if status == "pending":
+        return 0.8
+    if status == "failed":
+        return 0.6
+    return 0.7
+
+
 def calc_member_task_progress(tasks: list, user_id: str) -> dict:
     """Per-member task stats.
 
@@ -77,7 +91,8 @@ def calc_member_task_progress(tasks: list, user_id: str) -> dict:
     task_list = [task for task in _as_list(tasks) if task.get("assigned_to") == user_id]
     completed = sum(1 for task in task_list if _is_completed_task(task))
     total = len(task_list)
-    percentage = round((completed / total) * 100, 2) if total else 0.0
+    weighted_completed = sum(_completion_weight(task) for task in task_list)
+    percentage = round((weighted_completed / total) * 100, 2) if total else 0.0
 
     return {"completed": completed, "total": total, "percentage": percentage}
 

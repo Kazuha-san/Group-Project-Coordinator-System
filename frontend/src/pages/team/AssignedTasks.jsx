@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
-import { aiApi } from '@/services/api'
-import TaskCompletionReportModal from '@/components/common/TaskCompletionReportModal'
+import { useToast } from '@/contexts/ToastContext'
+import { aiApi, taskApi } from '@/services/api'
 
 const TASK_TODOS_KEY = 'nexus_task_todos_v1'
 const TASK_NOTES_KEY = 'nexus_task_notes_v1'
@@ -74,8 +74,14 @@ export default function AssignedTasks() {
   const [showTodoOptions, setShowTodoOptions] = useState(false)
   const [deleteMode, setDeleteMode] = useState(false)
   const [showReportModal, setShowReportModal] = useState(false)
+  const [reportDescription, setReportDescription] = useState('')
+  const [reportPathInput, setReportPathInput] = useState('')
+  const [reportFilePaths, setReportFilePaths] = useState([])
+  const [reportLoading, setReportLoading] = useState(false)
   const todoListRef = useRef(null)
   const autoProgressSyncedRef = useRef({})
+
+  const { showToast } = useToast()
 
   useEffect(() => {
     writeLocalJson(TASK_TODOS_KEY, taskTodoMap)
@@ -336,10 +342,45 @@ export default function AssignedTasks() {
 
   const handleMarkComplete = useCallback(() => {
     if (selectedTask) {
-      // Open the completion report modal; on submit the modal will mark done
       setShowReportModal(true)
     }
-  }, [selectedTask, updateTaskProgress])
+  }, [selectedTask])
+
+  const addReportPath = useCallback(() => {
+    const trimmed = reportPathInput.trim()
+    if (!trimmed) return
+    setReportFilePaths(prev => (prev.includes(trimmed) ? prev : [...prev, trimmed]))
+    setReportPathInput('')
+  }, [reportPathInput])
+
+  const removeReportPath = useCallback((pathToRemove) => {
+    setReportFilePaths(prev => prev.filter(path => path !== pathToRemove))
+  }, [])
+
+  const handleSubmitCompletionReport = useCallback(async (event) => {
+    event.preventDefault()
+    if (!selectedTask) return
+
+    setReportLoading(true)
+    try {
+      await updateTaskProgress(selectedTask.id, 100)
+      await taskApi.submitCompletionReport(selectedTask.id, {
+        description: reportDescription,
+        file_paths: reportFilePaths,
+      })
+      showToast('Task marked complete. File paths will be verified within 6 hours.', 'success')
+      setShowReportModal(false)
+      setSelectedTask(null)
+      setReportDescription('')
+      setReportPathInput('')
+      setReportFilePaths([])
+    } catch (err) {
+      console.error('Failed to submit completion report', err)
+      showToast('Failed to submit completion report. Please try again.', 'error')
+    } finally {
+      setReportLoading(false)
+    }
+  }, [reportDescription, reportFilePaths, selectedTask, showToast, updateTaskProgress])
 
   const canAskForPlan = Boolean(projectId && user?.id)
 
@@ -715,21 +756,109 @@ export default function AssignedTasks() {
         )}
 
         {showReportModal && selectedTask && (
-          <TaskCompletionReportModal
-            isOpen={showReportModal}
-            onClose={() => setShowReportModal(false)}
-            projectId={projectId}
-            taskId={selectedTask.id}
-            onSubmitted={async () => {
-              // Mark task done and refresh
-              try {
-                await updateTaskProgress(selectedTask.id, 100)
-              } catch (err) {
-                console.error('Failed to finalize task status after report:', err)
-              }
-              setSelectedTask(null)
-            }}
-          />
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 px-4 py-6">
+            <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden border border-[#e8ecff]">
+              <div className="px-6 py-4 border-b border-[#e2e7ff] bg-[#f8f9ff] flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-semibold text-[#131b2e]">Task Completion Report</h2>
+                  <p className="text-sm text-[#515f74]">Submit what you completed and add project-relative file paths.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowReportModal(false)
+                    setReportDescription('')
+                    setReportPathInput('')
+                    setReportFilePaths([])
+                  }}
+                  className="text-[#777587] hover:text-[#131b2e]"
+                  aria-label="Close completion report"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmitCompletionReport} className="p-6 space-y-5">
+                <div>
+                  <label className="block text-sm font-semibold text-[#131b2e] mb-2">What did you do?</label>
+                  <textarea
+                    value={reportDescription}
+                    onChange={(e) => setReportDescription(e.target.value)}
+                    className="w-full min-h-[150px] rounded-2xl border border-[#c7c4d8] bg-white px-4 py-3 text-sm text-[#131b2e] focus:border-[#3525cd] focus:outline-none"
+                    placeholder="Describe the work you completed, the files you touched, and the outcome..."
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-semibold text-[#131b2e] mb-3">File paths</label>
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <input
+                      value={reportPathInput}
+                      onChange={(e) => setReportPathInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault()
+                          addReportPath()
+                        }
+                      }}
+                      placeholder="Enter a project-relative file path"
+                      className="flex-1 rounded-2xl border border-[#c7c4d8] bg-white px-4 py-3 text-sm text-[#131b2e] focus:border-[#3525cd] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={addReportPath}
+                      className="inline-flex items-center justify-center rounded-2xl bg-[#3525cd] px-4 py-3 text-sm font-semibold text-white hover:bg-[#4f46e5] transition-colors"
+                    >
+                      Add Path
+                    </button>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {reportFilePaths.length === 0 ? (
+                      <div className="text-sm text-[#777587]">No file paths added yet.</div>
+                    ) : (
+                      reportFilePaths.map((path) => (
+                        <span key={path} className="inline-flex items-center gap-2 rounded-full border border-[#d6d9ff] bg-[#f4f5ff] px-3 py-2 text-sm text-[#131b2e]">
+                          <span className="truncate max-w-[240px]">{path}</span>
+                          <button
+                            type="button"
+                            onClick={() => removeReportPath(path)}
+                            className="rounded-full text-[#4f46e5] hover:text-[#1d3be6]"
+                            aria-label={`Remove ${path}`}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))
+                    )}
+                  </div>
+                  <p className="mt-2 text-xs text-[#777587]">Paths will be verified against GitHub and Google Drive where available.</p>
+                </div>
+
+                <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowReportModal(false)
+                      setReportDescription('')
+                      setReportPathInput('')
+                      setReportFilePaths([])
+                    }}
+                    className="rounded-2xl border border-[#c7c4d8] bg-white px-5 py-3 text-sm font-semibold text-[#3525cd] hover:bg-[#f2f3ff] transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={reportLoading}
+                    className="rounded-2xl bg-[#3525cd] px-5 py-3 text-sm font-semibold text-white hover:bg-[#4f46e5] transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {reportLoading ? 'Submitting...' : 'Mark Complete'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
         )}
       </div>
     </div>

@@ -51,6 +51,11 @@ class UpdateTaskRequest(BaseModel):
     depends_on: Optional[list[str]] = None
 
 
+class TaskCompletionReportRequest(BaseModel):
+    description: Optional[str] = Field(default="", max_length=5000)
+    file_paths: list[str] = Field(default_factory=list)
+
+
 def _get_task_with_project(task_id: str):
     task_result = (
         db.table("tasks")
@@ -271,6 +276,90 @@ async def update_task_status(
     ))
 
     return result.data[0]
+
+
+@router.post("/{task_id}/completion")
+@limiter.limit("30/minute")
+async def submit_completion_report(
+    request: Request,
+    task_id: str,
+    body: TaskCompletionReportRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Submit a completion report for a task."""
+    task, project = _get_task_with_project(task_id)
+
+    if task.get("assigned_to") != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Only the assigned user can submit a completion report")
+
+    report_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    insert_payload = {
+        "id": report_id,
+        "task_id": task_id,
+        "project_id": task.get("project_id"),
+        "submitted_by": current_user["user_id"],
+        "description": body.description,
+        "file_paths": body.file_paths,
+        "verification_status": "pending",
+        # ADD THIS TABLE: task_completions must exist with these columns.
+        "created_at": now,
+        "updated_at": now,
+    }
+
+    insert_result = db.table("task_completions").insert(insert_payload).execute()
+    if not insert_result.data:
+        raise HTTPException(status_code=500, detail="Failed to save task completion report")
+
+    return insert_result.data[0]
+
+
+@router.put("/{task_id}/completion")
+@limiter.limit("30/minute")
+async def resubmit_completion_report(
+    request: Request,
+    task_id: str,
+    body: TaskCompletionReportRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Update an existing completion report for a task."""
+    task, project = _get_task_with_project(task_id)
+
+    if task.get("assigned_to") != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Only the assigned user can update a completion report")
+
+    existing_result = (
+        db.table("task_completions")
+        .select("id")
+        .eq("task_id", task_id)
+        .order("created_at", desc=True)
+        .limit(1)
+        .maybe_single()
+        .execute()
+    )
+    existing = existing_result.data or {}
+    if not existing:
+        raise HTTPException(status_code=404, detail="Completion report not found for this task")
+
+    update_payload = {
+        "description": body.description,
+        "file_paths": body.file_paths,
+        "verification_status": "pending",
+        "failed_paths": [],  # ADD THIS COLUMN TO task_completions if it does not exist
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    update_result = (
+        db.table("task_completions")
+        .update(update_payload)
+        .eq("id", existing["id"])
+        .execute()
+    )
+
+    if not update_result.data:
+        raise HTTPException(status_code=500, detail="Failed to update task completion report")
+
+    return update_result.data[0]
 
 
 @router.post("/{task_id}/report")

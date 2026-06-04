@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import os
+from datetime import datetime, timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
@@ -141,4 +144,194 @@ async def rebuild_all_project_memories() -> None:
         try:
             await rebuild_realtime_context(project["id"])
         except Exception:
+            continue
+
+
+async def verify_pending_completions() -> None:
+    """Verify pending task completion reports against GitHub and Drive snapshots."""
+    from app.api.routes.drive_routes import refresh_project_snapshot as refresh_drive_snapshot
+    from app.core.notifications import send_notification, send_notification_to_leader
+    from app.core.gmail import _send_email
+
+    logger = logging.getLogger(__name__)
+
+    try:
+        result = db.table("task_completions").select("*").eq("verification_status", "pending").execute()
+        pending_reports = result.data or []
+    except Exception as exc:
+        logger.warning("verify_pending_completions: failed to fetch pending reports: %s", exc)
+        return
+
+    if not pending_reports:
+        return
+
+    for report in pending_reports:
+        try:
+            task_id = report.get("task_id")
+            if not task_id:
+                continue
+
+            task_result = db.table("tasks").select("id, title, project_id, assigned_to, status").eq("id", task_id).maybe_single().execute()
+            task = task_result.data or {}
+            if not task:
+                continue
+
+            user_result = db.table("users").select("id, name, email, github_username").eq("id", task.get("assigned_to")).maybe_single().execute()
+            user = user_result.data or {}
+
+            project_result = db.table("projects").select("id, name, leader_id, github_repo_url, drive_folder_url").eq("id", task.get("project_id")).maybe_single().execute()
+            project = project_result.data or {}
+            project_id = project.get("id")
+            if not project_id:
+                continue
+
+            github_username = (user.get("github_username") or "").strip()
+            github_repo_url = project.get("github_repo_url") or ""
+            file_paths = report.get("file_paths") or []
+            if not isinstance(file_paths, list):
+                file_paths = []
+
+            github_attempted = False
+            github_user_commits = []
+            if github_username and github_repo_url:
+                snapshot_row = (
+                    db.table("ai_outputs")
+                    .select("content")
+                    .eq("project_id", project_id)
+                    .eq("type", "github_snapshot")
+                    .order("created_at", desc=True)
+                    .limit(1)
+                    .maybe_single()
+                    .execute()
+                )
+                snapshot_content = (snapshot_row.data or {}).get("content") if snapshot_row.data else {}
+                if isinstance(snapshot_content, dict):
+                    commits = snapshot_content.get("commits") or []
+                    if isinstance(commits, list):
+                        github_user_commits = [
+                            commit
+                            for commit in commits
+                            if isinstance(commit, dict)
+                            and isinstance(commit.get("author"), dict)
+                            and str(commit.get("author", {}).get("login") or "").strip().lower() == github_username.lower()
+                        ]
+                        if github_user_commits:
+                            github_attempted = True
+
+            drive_attempted = False
+            drive_files = []
+            has_drive_credentials = bool(
+                (os.environ.get("GOOGLE_CLIENT_ID") or os.environ.get("GOOGLE_DRIVE_CLIENT_ID"))
+                and (os.environ.get("GOOGLE_CLIENT_SECRET") or os.environ.get("GOOGLE_DRIVE_CLIENT_SECRET"))
+                and (os.environ.get("GOOGLE_REFRESH_TOKEN") or os.environ.get("GOOGLE_DRIVE_REFRESH_TOKEN"))
+            )
+            if has_drive_credentials and project.get("drive_folder_url"):
+                try:
+                    drive_snapshot = await refresh_drive_snapshot(project_id, force=False)
+                    if isinstance(drive_snapshot, dict):
+                        drive_files = drive_snapshot.get("files") or []
+                        if isinstance(drive_files, list):
+                            drive_attempted = True
+                except Exception as exc:
+                    logger.warning("verify_pending_completions: drive check skipped for project %s: %s", project_id, exc)
+
+            failed_paths = []
+            for raw_path in file_paths:
+                path_value = str(raw_path or "").strip()
+                if not path_value:
+                    continue
+
+                matches_github = False
+                matches_drive = False
+
+                if github_attempted and github_user_commits:
+                    for commit in github_user_commits:
+                        message = str(commit.get("message") or "").lower()
+                        if path_value.lower() in message:
+                            matches_github = True
+                            break
+
+                if drive_attempted and isinstance(drive_files, list):
+                    for file_meta in drive_files:
+                        file_name = str(file_meta.get("name") or "").lower()
+                        if not file_name:
+                            continue
+                        if path_value.lower() in file_name or file_name in path_value.lower() or path_value.lower().endswith(file_name):
+                            matches_drive = True
+                            break
+
+                if not (matches_github or matches_drive) and (github_attempted or drive_attempted):
+                    failed_paths.append(path_value)
+
+            if not file_paths:
+                continue
+
+            attempted_checks = github_attempted or drive_attempted
+            if not attempted_checks:
+                continue
+
+            if failed_paths:
+                update_result = (
+                    db.table("task_completions")
+                    .update({
+                        "verification_status": "failed",
+                        "failed_paths": failed_paths,
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                    })
+                    .eq("id", report.get("id"))
+                    .execute()
+                )
+                if not update_result.data:
+                    logger.warning("verify_pending_completions: failed to update report status for %s", report.get("id"))
+
+                member_name = user.get("name") or user.get("email") or "Team member"
+                task_title = task.get("title") or "Unnamed task"
+                member_id = user.get("id")
+                if member_id:
+                    asyncio.create_task(send_notification(
+                        user_id=member_id,
+                        type="completion_verification_failed",
+                        title=f"Could not verify completion report: {task_title}",
+                        message=f"We couldn't verify some file paths in your completion report for task '{task_title}'. Please check the paths and resubmit.",
+                        project_id=project_id,
+                        link=f"/project/{project_id}/team/tasks",
+                    ))
+                asyncio.create_task(send_notification_to_leader(
+                    project_id=project_id,
+                    type="completion_verification_failed",
+                    title=f"Completion report could not be fully verified: {task_title}",
+                    message=f"Completion report for '{task_title}' assigned to {member_name} could not be fully verified.",
+                    link=f"/project/{project_id}/leader/tasks",
+                ))
+
+                member_email = user.get("email")
+                if member_email:
+                    project_name = project.get("name") or project_id
+                    subject = f"[{project_name}] Completion report verification failed"
+                    body = (
+                        f"Hi {user.get('name') or 'Team Member'},\n\n"
+                        f"We couldn't fully verify the following file paths from your completion report for task '{task_title}':\n"
+                        f"{', '.join(failed_paths)}\n\n"
+                        "Please review your paths and resubmit the report if needed.\n\n"
+                        "— Project Team"
+                    )
+                    try:
+                        await _send_email(member_email, subject, body)
+                    except Exception as exc:
+                        logger.warning("verify_pending_completions: email send failed for %s: %s", member_email, exc)
+            else:
+                update_result = (
+                    db.table("task_completions")
+                    .update({
+                        "verification_status": "verified",
+                        "failed_paths": [],
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                    })
+                    .eq("id", report.get("id"))
+                    .execute()
+                )
+                if not update_result.data:
+                    logger.warning("verify_pending_completions: failed to set verified for %s", report.get("id"))
+        except Exception as exc:
+            logger.warning("verify_pending_completions: failed to process report %s: %s", report.get("id"), exc)
             continue
