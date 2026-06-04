@@ -303,22 +303,6 @@ async def verify_pending_completions() -> None:
                     message=f"Completion report for '{task_title}' assigned to {member_name} could not be fully verified.",
                     link=f"/project/{project_id}/leader/tasks",
                 ))
-
-                member_email = user.get("email")
-                if member_email:
-                    project_name = project.get("name") or project_id
-                    subject = f"[{project_name}] Completion report verification failed"
-                    body = (
-                        f"Hi {user.get('name') or 'Team Member'},\n\n"
-                        f"We couldn't fully verify the following file paths from your completion report for task '{task_title}':\n"
-                        f"{', '.join(failed_paths)}\n\n"
-                        "Please review your paths and resubmit the report if needed.\n\n"
-                        "— Project Team"
-                    )
-                    try:
-                        await _send_email(member_email, subject, body)
-                    except Exception as exc:
-                        logger.warning("verify_pending_completions: email send failed for %s: %s", member_email, exc)
             else:
                 update_result = (
                     db.table("task_completions")

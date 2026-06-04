@@ -23,6 +23,9 @@ export default function DriveMonitorPage() {
   const [error, setError] = useState(null)
   const [refreshing, setRefreshing] = useState(false)
   const [status, setStatus] = useState(null)
+  const [quickRefreshClicks, setQuickRefreshClicks] = useState(0)
+  const [lastRefreshClickTime, setLastRefreshClickTime] = useState(null)
+  const [showDriveShareHint, setShowDriveShareHint] = useState(false)
 
   const project = getProjectById(projectId)
   const projectName = project?.name || 'Project'
@@ -65,6 +68,16 @@ export default function DriveMonitorPage() {
   }, [projectId, hasDriveConnector, fetchStatus, fetchSnapshot])
 
   const handleRefresh = async () => {
+    const now = Date.now()
+    const thresholdMs = 4000
+    const nextQuickClicks = lastRefreshClickTime && now - lastRefreshClickTime <= thresholdMs
+      ? quickRefreshClicks + 1
+      : 1
+
+    setQuickRefreshClicks(nextQuickClicks)
+    setLastRefreshClickTime(now)
+    setShowDriveShareHint(nextQuickClicks >= 4)
+
     setRefreshing(true)
     try {
       const data = await driveApi.refresh(projectId)
@@ -140,6 +153,172 @@ export default function DriveMonitorPage() {
   const allFiles = snapshot?.files || []
   const contributors = snapshot?.contributors || []
 
+  // ── File tree helpers ──────────────────────────────────────────────────────
+
+  const getExt = (name = '') => {
+    const parts = name.split('.')
+    return parts.length > 1 ? parts[parts.length - 1].toLowerCase() : ''
+  }
+
+  // VS Code–style icon: returns { icon, color } using inline SVG-like approach via text symbols
+  // We use colored squares/shapes rendered as unicode + tailwind color classes
+  const getFileStyle = (mimeType = '', name = '') => {
+    const ext = getExt(name)
+
+    if (mimeType.includes('folder')) return { icon: 'folder', color: '#e8ab53' }
+
+    // Google Workspace
+    if (mimeType.includes('document'))     return { icon: 'doc',    color: '#4285f4' }
+    if (mimeType.includes('spreadsheet')) return { icon: 'sheet',  color: '#34a853' }
+    if (mimeType.includes('presentation'))return { icon: 'slides', color: '#fbbc04' }
+    if (mimeType.includes('form'))         return { icon: 'form',   color: '#7248b9' }
+    if (mimeType.includes('drawing'))      return { icon: 'draw',   color: '#ea4335' }
+    if (mimeType.includes('pdf'))          return { icon: 'pdf',    color: '#ea4335' }
+    if (mimeType.includes('image'))        return { icon: 'img',    color: '#a259ff' }
+    if (mimeType.includes('video'))        return { icon: 'vid',    color: '#ea4335' }
+    if (mimeType.includes('audio'))        return { icon: 'audio',  color: '#1db954' }
+    if (mimeType.includes('zip') || mimeType.includes('compressed')) return { icon: 'zip', color: '#e8ab53' }
+
+    // By extension
+    if (ext === 'js')   return { icon: 'js',   color: '#f7df1e' }
+    if (ext === 'jsx')  return { icon: 'jsx',  color: '#61dafb' }
+    if (ext === 'ts')   return { icon: 'ts',   color: '#3178c6' }
+    if (ext === 'tsx')  return { icon: 'tsx',  color: '#3178c6' }
+    if (ext === 'py')   return { icon: 'py',   color: '#3572a5' }
+    if (ext === 'json') return { icon: 'json', color: '#f5a623' }
+    if (ext === 'md')   return { icon: 'md',   color: '#519aba' }
+    if (ext === 'csv')  return { icon: 'csv',  color: '#34a853' }
+    if (ext === 'html') return { icon: 'html', color: '#e34c26' }
+    if (ext === 'css')  return { icon: 'css',  color: '#563d7c' }
+    if (ext === 'txt')  return { icon: 'txt',  color: '#a0aec0' }
+    if (ext === 'pdf')  return { icon: 'pdf',  color: '#ea4335' }
+    if (ext === 'zip' || ext === 'rar' || ext === '7z') return { icon: 'zip', color: '#e8ab53' }
+    if (ext === 'png' || ext === 'jpg' || ext === 'jpeg' || ext === 'gif' || ext === 'svg' || ext === 'webp')
+                        return { icon: 'img',  color: '#a259ff' }
+    if (ext === 'mp4' || ext === 'mov' || ext === 'avi') return { icon: 'vid', color: '#ea4335' }
+    if (ext === 'mp3' || ext === 'wav') return { icon: 'audio', color: '#1db954' }
+
+    return { icon: 'file', color: '#a0aec0' }
+  }
+
+  // Render the colored label badge that stands in for the icon
+  const FileIconBadge = ({ mimeType, name }) => {
+    const { icon, color } = getFileStyle(mimeType, name)
+    const isFolder = icon === 'folder'
+    if (isFolder) {
+      return (
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0 }}>
+          <path d="M1.5 3.5C1.5 2.948 1.948 2.5 2.5 2.5H6.5L8 4H13.5C14.052 4 14.5 4.448 14.5 5V12.5C14.5 13.052 14.052 13.5 13.5 13.5H2.5C1.948 13.5 1.5 13.052 1.5 12.5V3.5Z" fill={color} />
+        </svg>
+      )
+    }
+    return (
+      <span style={{
+        fontSize: '10px',
+        fontWeight: 700,
+        color: '#1a1a2e',
+        background: color,
+        borderRadius: '3px',
+        padding: '1px 3px',
+        lineHeight: '14px',
+        minWidth: '24px',
+        textAlign: 'center',
+        flexShrink: 0,
+        letterSpacing: '-0.3px',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        height: '16px',
+      }}>
+        {icon.toUpperCase()}
+      </span>
+    )
+  }
+
+  // Build a nested tree from the flat file list.
+  // Files returned from Drive are typically flat with no parent path in the name,
+  // so we group by Google Drive folder mimeType and treat them as top-level entries.
+  const buildTree = (files) => {
+    const folders = files
+      .filter(f => f.mimeType?.includes('folder'))
+      .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+    const nonFolders = files
+      .filter(f => !f.mimeType?.includes('folder'))
+      .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+    return [...folders, ...nonFolders]
+  }
+
+  const TreeNode = ({ file, depth = 0 }) => {
+    const [open, setOpen] = useState(true)
+    const isFolder = file.mimeType?.includes('folder') || false
+    const children = isFolder ? buildTree(allFiles.filter(f => f.parentId === file.id)) : []
+    const hasChildren = children.length > 0
+
+    return (
+      <div>
+        <div
+          className="flex items-center gap-1 cursor-default select-none"
+          style={{
+            paddingLeft: `${depth * 12 + 4}px`,
+            paddingTop: '3px',
+            paddingBottom: '3px',
+            paddingRight: '12px',
+          }}
+          onMouseEnter={e => e.currentTarget.style.background = '#f2f3ff'}
+          onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+          onClick={() => isFolder && setOpen(o => !o)}
+        >
+          {/* Chevron arrow */}
+          <span style={{ width: 16, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            {isFolder ? (
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                <path
+                  d={open ? 'M2 3.5L5 6.5L8 3.5' : 'M3.5 2L6.5 5L3.5 8'}
+                  stroke="#515f74"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            ) : null}
+          </span>
+
+          {/* File / folder icon */}
+          <span style={{ display: 'flex', alignItems: 'center', marginRight: '6px', flexShrink: 0 }}>
+            <FileIconBadge mimeType={file.mimeType} name={file.name} />
+          </span>
+
+          {/* File name */}
+          <span style={{
+            fontSize: '13px',
+            fontFamily: '"Segoe UI", system-ui, sans-serif',
+            color: isFolder ? '#131b2e' : '#464555',
+            fontWeight: isFolder ? 600 : 400,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            flex: 1,
+          }}>
+            {file.name || 'Untitled'}
+          </span>
+        </div>
+
+        {/* Children */}
+        {isFolder && open && hasChildren && (
+          <div style={{ borderLeft: '1px solid #c7c4d8', marginLeft: `${depth * 12 + 12}px` }}>
+            {children.map((child, i) => (
+              <TreeNode key={child.id || i} file={child} depth={depth + 1} />
+            ))}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // Top-level: files with no parentId match (or parentId not in the file list) are root entries
+  const fileIds = new Set(allFiles.map(f => f.id))
+  const rootFiles = buildTree(allFiles.filter(f => !f.parentId || !fileIds.has(f.parentId)))
+
   return (
     <div className="flex-1 p-6 md:p-8 max-w-7xl mx-auto space-y-6 animate-fade-in relative">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -193,92 +372,33 @@ export default function DriveMonitorPage() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
-        {/* AI Insights */}
-        <div className="bg-white rounded-xl p-6 col-span-1 md:col-span-8 border border-[#c7c4d8] shadow-sm">
-          <h3 className="text-xl font-semibold text-[#131b2e] mb-6 flex items-center gap-2">
-            <span className="material-symbols-outlined text-[#515f74]">auto_awesome</span> AI Extracted Insights
-          </h3>
+        {/* VS Code–style Folder Explorer */}
+        <div className="col-span-1 md:col-span-8 rounded-xl overflow-hidden border border-[#c7c4d8] shadow-sm">
+          {/* Header bar */}
+          <div style={{ background: '#f2f3ff', borderBottom: '1px solid #c7c4d8' }} className="px-4 py-3 flex items-center justify-between">
+            <span style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.08em', color: '#515f74', fontFamily: '"Segoe UI", system-ui, sans-serif', textTransform: 'uppercase' }}>
+              Explorer
+            </span>
+            <span style={{ fontSize: '11px', color: '#6750a4', fontFamily: '"Segoe UI", system-ui, sans-serif' }}>
+              {allFiles.length} items
+            </span>
+          </div>
 
-          {recentChanges.length > 0 ? (
-            <div className="space-y-4">
-              {recentChanges.map((file, i) => {
-                const ext = file.extracted || {}
-                const hasInsights =
-                  ext.tasks_mentioned?.length > 0 ||
-                  ext.decisions?.length > 0 ||
-                  ext.blockers?.length > 0 ||
-                  ext.progress_notes?.length > 0
-
-                return (
-                  <div key={i} className="bg-white border border-[#c7c4d8] rounded-xl overflow-hidden shadow-sm">
-                    <div className="bg-[#f2f3ff] p-4 border-b border-[#c7c4d8] flex justify-between items-start">
-                      <div className="flex items-center gap-3">
-                        <span className="material-symbols-outlined text-[#6750a4] text-2xl">{file.icon || 'insert_drive_file'}</span>
-                        <div>
-                          <p className="text-sm font-semibold text-[#131b2e]">{file.name}</p>
-                          <p className="text-xs text-[#515f74]">Modified by {file.lastModifiedBy || 'Unknown'}</p>
-                        </div>
-                      </div>
-                      <span className="text-xs font-medium text-[#515f74] bg-white px-2 py-1 rounded border border-[#c7c4d8]">
-                        {formatRelativeTime(file.modifiedTime)}
-                      </span>
-                    </div>
-
-                    <div className="p-4 space-y-4">
-                      {!hasInsights && (
-                        <p className="text-sm text-[#515f74] italic">No structured insights extracted from this file.</p>
-                      )}
-                      {ext.blockers?.length > 0 && (
-                        <div>
-                          <p className="text-xs font-bold text-[#ba1a1a] uppercase tracking-wider mb-2">Blockers</p>
-                          <div className="flex flex-wrap gap-2">
-                            {ext.blockers.map((b, j) => (
-                              <span key={j} className="px-2.5 py-1 bg-[#ffdad6] text-[#93000a] text-xs font-medium rounded border border-[#ffb4ab]">{b}</span>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                      {ext.tasks_mentioned?.length > 0 && (
-                        <div>
-                          <p className="text-xs font-bold text-[#4f46e5] uppercase tracking-wider mb-2">Tasks</p>
-                          <div className="flex flex-wrap gap-2">
-                            {ext.tasks_mentioned.map((t, j) => (
-                              <span key={j} className="px-2.5 py-1 bg-[#e0e7ff] text-[#3730a3] text-xs font-medium rounded border border-[#c7d2fe]">{t}</span>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                      {ext.decisions?.length > 0 && (
-                        <div>
-                          <p className="text-xs font-bold text-[#30a14e] uppercase tracking-wider mb-2">Decisions</p>
-                          <div className="flex flex-wrap gap-2">
-                            {ext.decisions.map((d, j) => (
-                              <span key={j} className="px-2.5 py-1 bg-[#e6ffed] text-[#116a2c] text-xs font-medium rounded border border-[#acf2bd]">{d}</span>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                      {ext.progress_notes?.length > 0 && (
-                        <div>
-                          <p className="text-xs font-bold text-[#515f74] uppercase tracking-wider mb-2">Progress Updates</p>
-                          <ul className="list-disc pl-5 text-sm text-[#464555] space-y-1">
-                            {ext.progress_notes.map((p, j) => (
-                              <li key={j}>{p}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          ) : (
-            <div className="text-center py-8 text-[#515f74] border-2 border-dashed border-[#c7c4d8] rounded-xl">
-              <span className="material-symbols-outlined text-3xl mb-2 text-[#c7c4d8] block">check_circle</span>
-              <p>No files modified in the last 24 hours.</p>
-            </div>
-          )}
+          {/* Tree body */}
+          <div
+            style={{ background: '#ffffff', minHeight: 200, maxHeight: 520, overflowY: 'auto' }}
+            className="py-1"
+          >
+            {allFiles.length > 0 ? (
+              rootFiles.map((file, i) => (
+                <TreeNode key={file.id || i} file={file} depth={0} />
+              ))
+            ) : (
+              <div style={{ color: '#515f74', fontSize: '13px', fontFamily: '"Segoe UI", system-ui, sans-serif', textAlign: 'center', paddingTop: 48, paddingBottom: 48 }}>
+                No files found in this folder.
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Sidebar */}
@@ -319,6 +439,9 @@ export default function DriveMonitorPage() {
               <span className={`material-symbols-outlined text-lg ${refreshing ? 'animate-spin' : ''}`}>refresh</span>
               {refreshing ? 'Refreshing…' : 'Refresh Snapshot'}
             </button>
+            {showDriveShareHint && (
+              <p className="text-xs text-[#ba1a1a] text-center mt-3">If you're refreshing repeatedly and still see no files, check that the Drive folder sharing is set to “Anyone with the link can open”.</p>
+            )}
             <p className="text-xs text-[#515f74] text-center mt-3">Pulls latest data from Google Drive and re-runs AI extraction.</p>
           </div>
         </div>

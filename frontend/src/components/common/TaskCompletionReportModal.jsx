@@ -50,11 +50,14 @@ export default function TaskCompletionReportModal({ isOpen, onClose, projectId, 
     e.preventDefault()
     setLoading(true)
     try {
-      const files = filePaths
-        .map(p => ({ path: String(typeof p === 'string' ? p : (p.path || '')).trim() }))
-        .filter(f => f.path)
-      await taskApi.submitReport(taskId, { description, files })
-      showToast('Report submitted', 'success')
+      const filePathsArray = filePaths
+        .map(p => String(typeof p === 'string' ? p : (p.path || '')).trim())
+        .filter(Boolean)
+      await taskApi.submitCompletionReport(taskId, { 
+        description, 
+        file_paths: filePathsArray 
+      })
+      showToast('Report submitted. File paths will be verified within 6 hours.', 'success')
       onSubmitted && onSubmitted()
       onClose()
     } catch (err) {

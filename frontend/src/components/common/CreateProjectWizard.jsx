@@ -227,6 +227,9 @@ export default function CreateProjectWizard({ onClose }) {
                       {checked && (
                         <div className="px-4 pb-4 pl-14">
                           <input className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2.5 text-sm text-[#131b2e] placeholder:text-[#777587] focus:border-[#3525cd] focus:ring-2 focus:ring-[#e2dfff] focus:outline-none transition-all" type="url" placeholder={connector.placeholder} value={formData.connectorLinks[connector.id] || ''} onChange={e => updateConnectorLink(connector.id, e.target.value)} />
+                          {connector.id === 'drive' && (
+                            <p className="mt-2 text-xs text-[#515f74]"><span className="font-semibold">Please make sure the Drive folder sharing is set to “Anyone with the link can open”.</span></p>
+                          )}
                         </div>
                       )}
                     </div>
