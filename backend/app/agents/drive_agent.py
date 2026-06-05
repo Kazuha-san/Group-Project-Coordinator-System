@@ -16,7 +16,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from app.core.gemini import client, flash_config
+from app.core.gemini import client, flash_config, FLASH_MODEL
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.drive import extract_folder_id, list_folder_files, export_file

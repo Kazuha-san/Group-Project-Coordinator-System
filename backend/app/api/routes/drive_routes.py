@@ -13,6 +13,7 @@ import os
 from datetime import datetime, timezone
 from typing import Optional
 
+import logging
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.core.auth import get_current_user
@@ -21,6 +22,7 @@ from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 CACHE_WINDOW_MINUTES = 30
 DRIVE_REFRESH_TIMEOUT_SECONDS = float(os.environ.get("DRIVE_REFRESH_TIMEOUT_SECONDS", "60"))
@@ -57,7 +59,13 @@ def _get_latest_snapshot_row(project_id: str) -> Optional[dict]:
         .limit(1)
         .execute()
     )
-    return result.data[0] if result.data else None
+    # Guard against a None result or missing .data attribute from the client
+    if result is None:
+        return None
+    rows = getattr(result, "data", None)
+    if not rows:
+        return None
+    return rows[0]
 
 
 def _extract_content(row: Optional[dict]) -> Optional[dict]:
@@ -162,6 +170,7 @@ async def get_status(
         last_snapshot   : ISO timestamp | null
         total_files     : int | null
     """
+    logger.info("get_status called for project_id=%s", project_id)
     # Fetch project metadata
     try:
         proj_res = (
@@ -171,20 +180,34 @@ async def get_status(
             .maybe_single()
             .execute()
         )
-        project = proj_res.data or {}
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to fetch project: {exc}") from exc
+        # Some Supabase clients may return None on failure; guard against that
+        if proj_res is None:
+            project = {}
+        else:
+            project = getattr(proj_res, "data", {}) or {}
+    except Exception:
+        # Any failure fetching the project — fallback to empty project
+        project = {}
 
-    connectors = normalize_project_connectors(project)
-    folder_url: Optional[str] = connectors.get("drive")
+    try:
+        connectors = normalize_project_connectors(project)
+        folder_url: Optional[str] = connectors.get("drive")
 
-    # Fetch latest snapshot row (no Drive API call)
-    row = _get_latest_snapshot_row(project_id)
-    snapshot = _extract_content(row)
+        # Fetch latest snapshot row (no Drive API call)
+        row = _get_latest_snapshot_row(project_id)
+        snapshot = _extract_content(row)
 
-    return {
-        "connected": bool(folder_url),
-        "folder_url": folder_url,
-        "last_snapshot": (snapshot or {}).get("last_refreshed") or (row or {}).get("created_at"),
-        "total_files": (snapshot or {}).get("total_files"),
-    }
+        return {
+            "connected": bool(folder_url),
+            "folder_url": folder_url,
+            "last_snapshot": (snapshot or {}).get("last_refreshed") or (row or {}).get("created_at"),
+            "total_files": (snapshot or {}).get("total_files"),
+        }
+    except Exception:
+        # On any internal error, return a safe disconnected status
+        return {
+            "connected": False,
+            "folder_url": None,
+            "last_snapshot": None,
+            "total_files": None,
+        }

@@ -105,9 +105,15 @@ def _is_folder_mime(mime_type: Optional[str]) -> bool:
     return mime_type == "application/vnd.google-apps.folder"
 
 
-def list_folder_files(folder_id: str) -> List[Dict]:
-    """List *all* files in the given Drive folder, recursively.
-    Returns a list of dictionaries containing the needed metadata fields.
+def list_folder_files(folder_id: str, max_files: int = 200) -> List[Dict]:
+    """List files in the given Drive folder, recursively, with a file limit.
+    
+    Args:
+        folder_id: The Drive folder ID to list
+        max_files: Maximum number of files to return (default 200)
+    
+    Returns:
+        List of file metadata dictionaries (capped at max_files)
     """
     service = build_drive_service()
     results: List[Dict] = []
@@ -118,7 +124,8 @@ def list_folder_files(folder_id: str) -> List[Dict]:
         "parents,lastModifyingUser/displayName)"
     )
 
-    while folders_to_visit:
+    # Early exit if we've hit the limit
+    while folders_to_visit and len(results) < max_files:
         current_folder_id, current_path = folders_to_visit.pop(0)
         if current_folder_id in visited_folder_ids:
             continue
@@ -126,6 +133,11 @@ def list_folder_files(folder_id: str) -> List[Dict]:
 
         page_token = None
         while True:
+            # Check limit before making another API call
+            if len(results) >= max_files:
+                logger.info("Reached max_files limit (%d), stopping traversal", max_files)
+                return results
+                
             try:
                 response = (
                     service.files()
@@ -133,7 +145,7 @@ def list_folder_files(folder_id: str) -> List[Dict]:
                         q=f"'{current_folder_id}' in parents and trashed = false",
                         fields=fields,
                         pageToken=page_token,
-                        pageSize=1000,
+                        pageSize=min(100, max_files - len(results)),  # Don't over-fetch
                     )
                     .execute()
                 )
@@ -143,6 +155,10 @@ def list_folder_files(folder_id: str) -> List[Dict]:
 
             items = response.get("files", [])
             for f in items:
+                if len(results) >= max_files:
+                    logger.info("Reached max_files limit (%d), stopping", max_files)
+                    return results
+                    
                 item_id = f.get("id")
                 item_name = f.get("name")
                 item_mime = f.get("mimeType")
