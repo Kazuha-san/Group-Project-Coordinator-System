@@ -338,6 +338,10 @@ export const aiApi = {
     return request(`/api/agents/summary/${projectId}${query}`, { timeoutMs: 30000 })
   },
 
+  async getMemberProgress(projectId) {
+    return request(`/api/agents/member-progress/${projectId}`, { timeoutMs: 30000 })
+  },
+
   async getDeadline(projectId) {
     return request(`/api/agents/deadline/${projectId}`, { timeoutMs: 30000 })
   },

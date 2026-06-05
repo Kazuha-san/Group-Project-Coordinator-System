@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { aiApi } from '@/services/api'
+import { isCoolingDown, setCooldown, timeRemaining, formatCooldown } from '@/lib/cooldown'
 
 const REFRESH_INTERVAL_MS = 12 * 60 * 60 * 1000
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -54,6 +55,7 @@ export default function TimelineWorkspace() {
   const [timelineData, setTimelineData] = useState(null)
   const [loading, setLoading] = useState(false)
   const [monthOffset, setMonthOffset] = useState(0)
+  const [cooldownRemaining, setCooldownRemaining] = useState(0)
 
   const fetchTimeline = useCallback(async (silent = false) => {
     if (!projectId) return
@@ -70,10 +72,19 @@ export default function TimelineWorkspace() {
   }, [projectId, project, upcomingDeadlines, showToast])
 
   useEffect(() => {
-    fetchTimeline(true)
-    const timer = window.setInterval(() => fetchTimeline(true), REFRESH_INTERVAL_MS)
-    return () => window.clearInterval(timer)
-  }, [fetchTimeline])
+    if (!projectId) return
+    const updateCooldown = () => setCooldownRemaining(timeRemaining('deadline', projectId))
+    updateCooldown()
+    const interval = window.setInterval(updateCooldown, 1000)
+    return () => window.clearInterval(interval)
+  }, [projectId])
+
+  const handleRefreshTimeline = async () => {
+    if (!projectId) return
+    setCooldown('deadline', projectId)
+    setCooldownRemaining(timeRemaining('deadline', projectId))
+    await fetchTimeline(false)
+  }
 
   const events = useMemo(() => {
     const rawEvents = timelineData?.timeline_events || []
@@ -134,9 +145,9 @@ export default function TimelineWorkspace() {
           <h2 className="text-3xl font-bold text-[#131b2e]">Project Timeline</h2>
           <p className="text-base text-[#464555] mt-1">{timelineData?.project?.name || project?.name || 'Current project'} timeline, task dates, and milestone record.</p>
         </div>
-        <button onClick={() => fetchTimeline(false)} disabled={loading} className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50">
+        <button onClick={handleRefreshTimeline} disabled={loading || cooldownRemaining > 0} className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
           <span className={`material-symbols-outlined text-lg ${loading ? 'animate-spin' : ''}`}>{loading ? 'progress_activity' : 'sync'}</span>
-          {loading ? 'Refreshing...' : 'Refresh Timeline'}
+          {loading ? 'Refreshing...' : (cooldownRemaining > 0 ? formatCooldown(cooldownRemaining) : 'Refresh Timeline')}
         </button>
       </div>
 

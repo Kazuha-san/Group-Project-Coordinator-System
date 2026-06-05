@@ -28,24 +28,6 @@ export default function TaskCompletionReportModal({ isOpen, onClose, projectId, 
     setBulkText('')
   }
 
-  const handleTxtUpload = (e) => {
-    const f = e.target.files && e.target.files[0]
-    if (!f) return
-    if (!/\.txt$/i.test(f.name)) {
-      showToast('Only .txt files are supported for bulk import', 'error')
-      return
-    }
-    const reader = new FileReader()
-    reader.onload = () => {
-      const text = reader.result || ''
-      addBulkPaths(String(text))
-    }
-    reader.onerror = () => showToast('Failed to read .txt file', 'error')
-    reader.readAsText(f)
-    // clear input
-    e.target.value = ''
-  }
-
   const handleSubmit = async (e) => {
     e.preventDefault()
     setLoading(true)
@@ -94,11 +76,6 @@ export default function TaskCompletionReportModal({ isOpen, onClose, projectId, 
               />
               <div className="flex items-center gap-3 mt-2">
                 <button type="button" onClick={handleAddBulk} className="px-3 py-1 bg-[#3525cd] text-white rounded-lg text-sm">Add paths</button>
-                <label className="text-sm text-[#3525cd] cursor-pointer">
-                  <input type="file" accept=".txt" onChange={handleTxtUpload} className="hidden" />
-                  Upload .txt
-                </label>
-                <div className="text-xs text-gray-500">Or upload a .txt containing one path per line</div>
               </div>
             </div>
 

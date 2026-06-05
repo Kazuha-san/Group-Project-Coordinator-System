@@ -1,23 +1,33 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState, useMemo } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { aiApi } from '@/services/api'
+import { setCooldown, timeRemaining, formatCooldown } from '@/lib/cooldown'
 
 export default function TeamOverview() {
-  const { user, assignedTasksList, githubSnapshot, dashboardStats } = useApp()
+  const { user, assignedTasksList, githubSnapshot, dashboardStats, memberProgress } = useApp()
   const { projectId } = useParams()
   const { showToast } = useToast()
   const navigate = useNavigate()
   const [taskSummaries, setTaskSummaries] = useState([])
   const [loadingSummaries, setLoadingSummaries] = useState(false)
+  const [cooldownRemaining, setCooldownRemaining] = useState(0)
+
+  // Get member progress data for current user
+  const userProgress = useMemo(() => {
+    if (!memberProgress) return null
+    // Handle both array format and object format with members array
+    const membersArray = Array.isArray(memberProgress) ? memberProgress : (memberProgress.members || [])
+    return membersArray.find(m => m.user_id === user?.id || m.id === user?.id)
+  }, [memberProgress, user])
 
   const done = assignedTasksList.filter(task => task.status === 'Done' || task.done).length
   const total = assignedTasksList.length
   const pct = total > 0 ? Math.round((done / total) * 100) : 0
   const activityThisWeek = dashboardStats?.commitsThisWeek || (githubSnapshot?.commits?.length || 0)
-  const githubUsername = (user.github_username || '').toLowerCase()
-  const userName = (user.name || '').toLowerCase()
+  const githubUsername = (user?.github_username || '').toLowerCase()
+  const userName = (user?.name || '').toLowerCase()
   const myCommits = (githubSnapshot?.commits || []).filter(commit => {
     const authorLogin = (commit.author?.login || '').toLowerCase()
     const authorName = (commit.author?.name || '').toLowerCase()
@@ -39,10 +49,25 @@ export default function TeamOverview() {
     }
   }, [projectId, showToast])
 
+  useEffect(() => {
+    if (!projectId) return
+    const update = () => setCooldownRemaining(timeRemaining('summary', projectId))
+    update()
+    const timer = window.setInterval(update, 1000)
+    return () => window.clearInterval(timer)
+  }, [projectId])
+
+  const handleGeneratePersonalSummary = async () => {
+    if (!projectId) return
+    setCooldown('summary', projectId)
+    setCooldownRemaining(timeRemaining('summary', projectId))
+    await fetchPersonalSummary()
+  }
+
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto animate-fade-in">
       <div className="mb-6">
-        <h2 className="text-3xl font-semibold text-[#131b2e]">{user.name}</h2>
+        <h2 className="text-3xl font-semibold text-[#131b2e]">{user?.name || 'User'}</h2>
         <p className="text-base text-[#464555]">Personal Progress & Activity Overview</p>
       </div>
 
@@ -78,6 +103,73 @@ export default function TeamOverview() {
           </div>
         </section>
 
+        {/* Member Progress Scores - New 4-Score Breakdown */}
+        <section className="lg:col-span-4 bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6 flex flex-col">
+          <div className="flex justify-between items-center mb-4">
+            <h3 className="text-xl font-semibold text-[#131b2e]">Your Progress</h3>
+          </div>
+          {userProgress ? (
+            <div className="space-y-4">
+              {/* Task Completion Rate */}
+              <div className="p-4 bg-[#faf8ff] border border-[#eaedff] rounded-lg">
+                <div className="flex justify-between items-center mb-2">
+                  <span className="text-xs font-bold text-[#777587] uppercase">Task Completion</span>
+                  <span className="text-lg font-bold text-[#3525cd]">{userProgress.task_completion_rate}%</span>
+                </div>
+                <div className="w-full bg-[#e2e7ff] rounded-full h-2 overflow-hidden">
+                  <div className="bg-[#3525cd] h-2 rounded-full" style={{ width: `${userProgress.task_completion_rate}%` }} />
+                </div>
+                <p className="text-xs text-[#464555] mt-1">Tasks completed vs assigned</p>
+              </div>
+
+              {/* Verification Health */}
+              <div className="p-4 bg-[#faf8ff] border border-[#eaedff] rounded-lg">
+                <div className="flex justify-between items-center mb-2">
+                  <span className="text-xs font-bold text-[#777587] uppercase">Verification Health</span>
+                  <span className="text-lg font-bold text-[#3525cd]">{userProgress.verification_health}%</span>
+                </div>
+                <div className="w-full bg-[#e2e7ff] rounded-full h-2 overflow-hidden">
+                  <div className="bg-[#3525cd] h-2 rounded-full" style={{ width: `${userProgress.verification_health}%` }} />
+                </div>
+                <p className="text-xs text-[#464555] mt-1">Quality of verified work (not penalized by slow reviewers)</p>
+              </div>
+
+              {/* GitHub Activity Index */}
+              {userProgress.github_activity_index !== null && (
+                <div className="p-4 bg-[#faf8ff] border border-[#eaedff] rounded-lg">
+                  <div className="flex justify-between items-center mb-2">
+                    <span className="text-xs font-bold text-[#777587] uppercase">GitHub Activity</span>
+                    <span className="text-lg font-bold text-[#3525cd]">{userProgress.github_activity_index}%</span>
+                  </div>
+                  <div className="w-full bg-[#e2e7ff] rounded-full h-2 overflow-hidden">
+                    <div className="bg-[#3525cd] h-2 rounded-full" style={{ width: `${userProgress.github_activity_index}%` }} />
+                  </div>
+                  <p className="text-xs text-[#464555] mt-1">PRs merged, code reviews, issue closures</p>
+                </div>
+              )}
+
+              {/* Combined Score */}
+              <div className="p-4 bg-[#f2f3ff] border border-[#d8e3ff] rounded-lg">
+                <div className="flex justify-between items-center mb-2">
+                  <span className="text-xs font-bold text-[#464555] uppercase">Combined Score</span>
+                  <span className="text-2xl font-bold text-[#3525cd]">{userProgress.combined_score}%</span>
+                </div>
+                <p className="text-xs text-[#464555] mt-1">Weighted blend of all scores</p>
+              </div>
+
+              {/* Task Count */}
+              <div className="flex justify-between items-center py-2 border-t border-[#e2e7ff]">
+                <span className="text-sm text-[#464555]">Total Tasks</span>
+                <span className="text-sm font-semibold text-[#131b2e]">{userProgress.completed} / {userProgress.total}</span>
+              </div>
+            </div>
+          ) : (
+            <div className="p-4 rounded-lg border border-dashed border-[#c7c4d8] text-sm text-[#464555] bg-[#faf8ff]">
+              Generate a personal progress report to see your detailed scores.
+            </div>
+          )}
+        </section>
+
         <section className="lg:col-span-4 bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6 flex flex-col">
           <div className="flex justify-between items-center mb-4">
             <h3 className="text-xl font-semibold text-[#131b2e]">Active Tasks</h3>
@@ -103,7 +195,7 @@ export default function TeamOverview() {
           </div>
         </section>
 
-        <section className="lg:col-span-12 bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
+        <section className="lg:col-span-8 bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
           <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between mb-5">
             <div>
               <div className="flex items-center gap-2">
@@ -112,9 +204,9 @@ export default function TeamOverview() {
               </div>
               <p className="text-sm text-[#464555] mt-1">Short summaries and status notes for tasks assigned to you.</p>
             </div>
-            <button onClick={fetchPersonalSummary} disabled={loadingSummaries} className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50">
+            <button onClick={handleGeneratePersonalSummary} disabled={loadingSummaries || cooldownRemaining > 0} className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
               <span className={`material-symbols-outlined text-lg ${loadingSummaries ? 'animate-spin' : ''}`}>{loadingSummaries ? 'progress_activity' : 'auto_awesome'}</span>
-              {loadingSummaries ? 'Generating...' : 'Generate Summary'}
+              {loadingSummaries ? 'Generating...' : (cooldownRemaining > 0 ? formatCooldown(cooldownRemaining) : 'Generate Summary')}
             </button>
           </div>
 

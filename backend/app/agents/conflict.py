@@ -11,7 +11,7 @@ import json
 import re
 from typing import Any
 
-from app.core.gemini import client, flash_config
+from app.core.gemini import client, flash_config, FLASH_MODEL
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 from app.core.supabase import db
 
@@ -133,7 +133,7 @@ async def analyze_conflict(conflict: dict, project_context: dict, thread_context
     
     try:
         response = await client.aio.models.generate_content(
-            model='gemini-2.5-flash',
+            model=FLASH_MODEL,
             contents=prompt,
             config=flash_config
         )

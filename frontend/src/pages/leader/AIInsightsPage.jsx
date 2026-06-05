@@ -1,8 +1,9 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { aiApi } from '@/services/api'
+import { setCooldown, timeRemaining, formatCooldown } from '@/lib/cooldown'
 
 const CATEGORY_LABELS = {
   commit_silence: "Commit Silence",
@@ -14,13 +15,14 @@ const CATEGORY_LABELS = {
 };
 
 export default function AIInsightsPage() {
-  const { dashboardStats, conflictList, teamPerformance } = useApp()
+  const { dashboardStats, conflictList, memberProgress } = useApp()
   const { showToast } = useToast()
   const { projectId } = useParams()
   const { activeBlockers } = dashboardStats
   const unresolvedConflicts = conflictList.filter(c => c.status !== 'resolved')
   const [bottlenecks, setBottlenecks] = useState(null)
   const [loadingBottlenecks, setLoadingBottlenecks] = useState(false)
+  const [cooldownRemaining, setCooldownRemaining] = useState(0)
 
   const fetchBottlenecks = useCallback(async () => {
     if (!projectId) return
@@ -35,6 +37,31 @@ export default function AIInsightsPage() {
       setLoadingBottlenecks(false)
     }
   }, [projectId, showToast])
+
+  useEffect(() => {
+    if (!projectId) return
+    const update = () => setCooldownRemaining(timeRemaining('bottleneck', projectId))
+    update()
+    const timer = window.setInterval(update, 1000)
+    return () => window.clearInterval(timer)
+  }, [projectId])
+
+  const handleRunBottlenecks = async () => {
+    if (!projectId) return
+    setCooldown('bottleneck', projectId)
+    setCooldownRemaining(timeRemaining('bottleneck', projectId))
+    await fetchBottlenecks()
+  }
+
+  const { fetchMemberProgress } = useApp()
+
+  useEffect(() => {
+    if (projectId) {
+      fetchMemberProgress(projectId)
+    }
+  }, [projectId, fetchMemberProgress])
+
+  const resolvedMemberProgress = memberProgress || []
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto animate-fade-in">
@@ -58,8 +85,8 @@ export default function AIInsightsPage() {
                 We detected {unresolvedConflicts.length || 'some'} unresolved conflict{unresolvedConflicts.length === 1 ? '' : 's'} that may be blocking project progress{unresolvedConflicts[0]?.title ? `, notably: "${unresolvedConflicts[0].title}".` : '.'}
               </p>
               <div className="flex gap-3 mt-4">
-                <button onClick={fetchBottlenecks} disabled={loadingBottlenecks} className="bg-[#93000a] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#7a0008] transition-colors disabled:opacity-50">
-                  {loadingBottlenecks ? 'Analyzing...' : 'Run Deep Analysis'}
+                <button onClick={handleRunBottlenecks} disabled={loadingBottlenecks || cooldownRemaining > 0} className="bg-[#93000a] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#7a0008] transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                  {loadingBottlenecks ? 'Analyzing...' : (cooldownRemaining > 0 ? formatCooldown(cooldownRemaining) : 'Run Deep Analysis')}
                 </button>
               </div>
             </div>
@@ -72,8 +99,8 @@ export default function AIInsightsPage() {
             <div>
               <h3 className="text-lg font-semibold text-[#2e7d32] mb-1">All Clear</h3>
               <p className="text-sm text-[#2e7d32]/80">No active bottlenecks or blocker conflicts detected on the team dashboard right now.</p>
-              <button onClick={fetchBottlenecks} disabled={loadingBottlenecks} className="mt-3 bg-[#2e7d32] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#1b5e20] transition-colors disabled:opacity-50">
-                {loadingBottlenecks ? 'Analyzing...' : 'Run Preventive Analysis'}
+              <button onClick={handleRunBottlenecks} disabled={loadingBottlenecks || cooldownRemaining > 0} className="mt-3 bg-[#2e7d32] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#1b5e20] transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                {loadingBottlenecks ? 'Analyzing...' : (cooldownRemaining > 0 ? formatCooldown(cooldownRemaining) : 'Run Preventive Analysis')}
               </button>
             </div>
           </div>
@@ -123,7 +150,7 @@ export default function AIInsightsPage() {
             <p className="text-sm text-[#464555]">Comparative task and repository activity scores for bottleneck review.</p>
           </div>
           <div className="space-y-4">
-            {teamPerformance.length > 0 ? teamPerformance.map((p, i) => (
+            {(resolvedMemberProgress && resolvedMemberProgress.length > 0) ? resolvedMemberProgress.map((p, i) => (
               <div key={i} className="flex items-center gap-4">
                 <div className={`w-28 text-right text-sm font-medium truncate ${p.isMe ? 'text-[#3525cd] font-bold' : 'text-[#464555]'}`}>{p.name}</div>
                 <div className="flex-1 h-6 bg-[#dae2fd] rounded-r-sm overflow-hidden">

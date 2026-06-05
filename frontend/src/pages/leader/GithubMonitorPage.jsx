@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { githubApi } from '@/services/api'
+import { setCooldown, timeRemaining, formatCooldown } from '@/lib/cooldown'
 
 function formatRelativeTime(dateString) {
   if (!dateString) return ''
@@ -26,6 +27,7 @@ export default function GithubMonitorPage() {
   const [githubData, setGithubData] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+  const [cooldownRemaining, setCooldownRemaining] = useState(0)
 
   const openGithubUrl = () => {
     if (!githubUrl) return
@@ -54,6 +56,14 @@ export default function GithubMonitorPage() {
     }
   }, [projectId, hasGithub, fetchGithubData])
 
+  useEffect(() => {
+    if (!projectId) return
+    const update = () => setCooldownRemaining(timeRemaining('github', projectId))
+    update()
+    const timer = window.setInterval(update, 1000)
+    return () => window.clearInterval(timer)
+  }, [projectId])
+
   const repoLabel = useMemo(() => {
     if (!hasGithub) return 'No repository connected'
     try {
@@ -66,6 +76,9 @@ export default function GithubMonitorPage() {
   }, [githubUrl, hasGithub])
 
   const handleRefresh = async () => {
+    if (!projectId) return
+    setCooldown('github', projectId)
+    setCooldownRemaining(timeRemaining('github', projectId))
     setRefreshing(true)
     try {
       if (!hasGithub) throw new Error('No GitHub connector configured for this project.')
@@ -371,9 +384,9 @@ export default function GithubMonitorPage() {
             <p className="text-sm text-[#515f74] flex items-center gap-2">
               <span className="material-symbols-outlined text-base">schedule</span>Last updated {lastUpdatedLabel}
             </p>
-            <button onClick={handleRefresh} disabled={refreshing} className="flex items-center gap-2 px-3 py-1.5 rounded bg-white border border-[#c7c4d8] hover:bg-[#f2f3ff] text-[#4f46e5] text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed">
+            <button onClick={handleRefresh} disabled={refreshing || cooldownRemaining > 0} className="flex items-center gap-2 px-3 py-1.5 rounded bg-white border border-[#c7c4d8] hover:bg-[#f2f3ff] text-[#4f46e5] text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed">
               <span className={`material-symbols-outlined text-lg ${refreshing ? 'animate-spin' : ''}`}>refresh</span>
-              {refreshing ? 'Refreshing…' : 'Refresh'}
+              {refreshing ? 'Refreshing…' : (cooldownRemaining > 0 ? formatCooldown(cooldownRemaining) : 'Refresh')}
             </button>
           </div>
         </div>

@@ -116,6 +116,7 @@ function AppProvider({ children }) {
   const [githubSnapshot, setGithubSnapshot] = useState(null)
   const [driveSnapshot, setDriveSnapshot] = useState(null)
   const [projectDashboard, setProjectDashboard] = useState(null)
+  const [memberProgress, setMemberProgress] = useState(null)
 
   // ─── Profile & GitHub Actions ────────────────────────────
   const linkGithub = useCallback(() => setIsGithubLinked(true), [])
@@ -769,6 +770,23 @@ function AppProvider({ children }) {
     }
   }, [])
 
+  const fetchMemberProgress = useCallback(async (projectId) => {
+    if (!projectId || isDevBypassSession()) {
+      setMemberProgress(null)
+      return null
+    }
+
+    try {
+      const data = await aiApi.getMemberProgress(projectId)
+      setMemberProgress(data)
+      return data
+    } catch (err) {
+      console.error('Failed to fetch member progress:', err)
+      setMemberProgress(null)
+      return null
+    }
+  }, [])
+
   // ─── Notifications Logic ────────────────────────────────
   const addNotification = useCallback((notification) => {
     const newNotif = {
@@ -840,9 +858,10 @@ function AppProvider({ children }) {
       fetchMembers(projectId)
       fetchConflicts(projectId)
       fetchProjectDashboard(projectId)
+      fetchMemberProgress(projectId)
       refreshUnreadWhispers(projectId)
     }
-  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchProjectDashboard, refreshUnreadWhispers])
+  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchProjectDashboard, fetchMemberProgress, refreshUnreadWhispers])
 
   // ─── Auth Session Logic ─────────────────────────────────
   const syncUserProfile = async (sessionInstance) => {
@@ -1070,7 +1089,6 @@ function AppProvider({ children }) {
   const dashboardStats = useMemo(() => {
     const tasksCompleted = kanbanColumns.find(c => c.id === 'done')?.tasks?.length || 0
     const totalTasks = kanbanColumns.reduce((sum, col) => sum + col.tasks.length, 0)
-    const overallProgress = totalTasks > 0 ? Math.round((tasksCompleted / totalTasks) * 100) : 0
     const activeBlockers = conflictList.filter(c => c.status !== 'resolved').length
     const fallbackStatusCounts = {
       todo: kanbanColumns.find(c => c.id === 'todo')?.tasks?.length || 0,
@@ -1087,12 +1105,14 @@ function AppProvider({ children }) {
         statusCounts: projectDashboard.statusCounts || fallbackStatusCounts,
       }
     }
+    // Fallback to simple calculation if projectDashboard is not available
+    const fallbackOverallProgress = totalTasks > 0 ? Math.round((tasksCompleted / totalTasks) * 100) : 0
     return {
       tasksCompleted,
       totalTasks,
       activeBlockers,
       commitsThisWeek: githubSnapshot?.commits?.length || driveSnapshot?.recent_changes?.length || 0,
-      overallProgress,
+      overallProgress: fallbackOverallProgress,
       statusCounts: fallbackStatusCounts,
     }
   }, [kanbanColumns, conflictList, githubSnapshot, projectDashboard])
@@ -1138,6 +1158,44 @@ function AppProvider({ children }) {
   }, [githubSnapshot, members])
 
   const teamPerformance = useMemo(() => {
+    // Use new member progress data if available from backend
+    if (memberProgress?.members?.length > 0) {
+      return members.map(member => {
+        const memberProgressData = memberProgress.members.find(m => m.user_id === member.id)
+        if (memberProgressData) {
+          return {
+            id: member.id,
+            name: member.name || member.email || 'Unnamed member',
+            role: member.role || 'member',
+            score: memberProgressData.combined_score || 0,
+            taskCompletionRate: memberProgressData.task_completion_rate || 0,
+            verificationHealth: memberProgressData.verification_health || 0,
+            githubActivityIndex: memberProgressData.github_activity_index || null,
+            completedTasks: memberProgressData.completed || 0,
+            totalTasks: memberProgressData.total || 0,
+            isMe: member.id === user?.id,
+          }
+        }
+        // Fallback to old calculation
+        const memberTasks = kanbanColumns.flatMap(col => col.tasks).filter(task => task.assigned_to === member.id)
+        const doneTasks = memberTasks.filter(task => task.status === 'done' || task.done).length
+        const taskScore = memberTasks.length > 0 ? Math.round((doneTasks / memberTasks.length) * 100) : 0
+        const commitScore = Math.min(100, (memberGithubTotals[member.id] || 0) * 10)
+        const score = memberTasks.length > 0 || commitScore > 0
+          ? Math.round((taskScore * 0.7) + (commitScore * 0.3))
+          : 0
+
+        return {
+          id: member.id,
+          name: member.name || member.email || 'Unnamed member',
+          role: member.role || 'member',
+          score,
+          isMe: member.id === user?.id,
+        }
+      })
+    }
+    
+    // Old calculation when no member progress data available
     return members.map(member => {
       const memberTasks = kanbanColumns.flatMap(col => col.tasks).filter(task => task.assigned_to === member.id)
       const doneTasks = memberTasks.filter(task => task.status === 'done' || task.done).length
@@ -1150,11 +1208,12 @@ function AppProvider({ children }) {
       return {
         id: member.id,
         name: member.name || member.email || 'Unnamed member',
+        role: member.role || 'member',
         score,
         isMe: member.id === user?.id,
       }
     })
-  }, [kanbanColumns, memberGithubTotals, members, user?.id])
+  }, [kanbanColumns, memberGithubTotals, members, memberProgress, user?.id])
 
   const timelineMembers = useMemo(() => {
     return members.map(member => {
@@ -1368,10 +1427,12 @@ function AppProvider({ children }) {
     // Timeline
     timelineMembers, activityTimeline, upcomingDeadlines: dashboardDeadlines,
     // Personal Overview
-    assignedTasksList, teamPerformance,
+    assignedTasksList,
+    // Member Progress (new 4-score breakdown)
+    memberProgress,
     // Computed
     dashboardStats,
-    fetchProjectDashboard,
+    fetchProjectDashboard, fetchMemberProgress,
   }
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>

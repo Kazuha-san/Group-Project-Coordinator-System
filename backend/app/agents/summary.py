@@ -15,7 +15,7 @@ import uuid
 from datetime import date, datetime
 from typing import List
 
-from app.core.gemini import client, flash_config
+from app.core.gemini import client, flash_config, FLASH_MODEL
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
@@ -634,7 +634,7 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
         personal_tasks = [t for t in all_tasks if t.get("assigned_to") == user_id]
         try:
             response = await client.aio.models.generate_content(
-                model="gemini-2.5-flash",
+                model=FLASH_MODEL,
                 contents=_build_member_summary_prompt(project, member, personal_tasks),
                 config=flash_config,
             )
@@ -670,7 +670,7 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
                 reports_map = {}
 
             response = await client.aio.models.generate_content(
-                model="gemini-2.5-flash",
+                model=FLASH_MODEL,
                 contents=_build_leader_task_summary_prompt(project, all_tasks, member_names, reports_map),
                 config=flash_config,
             )
@@ -707,7 +707,7 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
     prompt = _build_summary_prompt(project, members, activity, reports_map)
     try:
         response = await client.aio.models.generate_content(
-            model="gemini-2.5-flash",
+            model=FLASH_MODEL,
             contents=prompt,
             config=flash_config,
         )

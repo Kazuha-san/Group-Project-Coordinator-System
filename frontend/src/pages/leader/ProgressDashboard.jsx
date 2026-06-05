@@ -1,8 +1,9 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { aiApi } from '@/services/api'
+import { setCooldown, timeRemaining, formatCooldown } from '@/lib/cooldown'
 
 export default function ProgressDashboard() {
   const { projectId } = useParams()
@@ -10,6 +11,7 @@ export default function ProgressDashboard() {
   const { showToast } = useToast()
   const [summary, setSummary] = useState(null)
   const [loadingSummary, setLoadingSummary] = useState(false)
+  const [cooldownRemaining, setCooldownRemaining] = useState(0)
   const {
     tasksCompleted,
     totalTasks,
@@ -33,6 +35,21 @@ export default function ProgressDashboard() {
       setLoadingSummary(false)
     }
   }, [projectId, showToast])
+
+  useEffect(() => {
+    if (!projectId) return
+    const update = () => setCooldownRemaining(timeRemaining('summary', projectId))
+    update()
+    const timer = window.setInterval(update, 1000)
+    return () => window.clearInterval(timer)
+  }, [projectId])
+
+  const handleGenerateSummary = async () => {
+    if (!projectId) return
+    setCooldown('summary', projectId)
+    setCooldownRemaining(timeRemaining('summary', projectId))
+    await fetchSummary()
+  }
 
   const defaultOverallReport = overallProgress >= 100 && totalTasks > 0
     ? `The project is 100% complete. Congratulations to the whole team: all ${totalTasks} tracked task${totalTasks === 1 ? '' : 's'} are done, and there is no remaining work in the dashboard. Generate the overall report for a fuller final review, submission, and archive summary.`
@@ -183,9 +200,9 @@ export default function ProgressDashboard() {
                 <p className="text-sm text-[#515f74] mt-1">Generate the leader overall progress summary with GitHub, conflict, and deadline status.</p>
               </div>
               <div className="flex flex-wrap gap-3">
-                <button onClick={fetchSummary} disabled={loadingSummary} className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50">
+                <button onClick={handleGenerateSummary} disabled={loadingSummary || cooldownRemaining > 0} className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
                   <span className={`material-symbols-outlined text-lg ${loadingSummary ? 'animate-spin' : ''}`}>{loadingSummary ? 'progress_activity' : 'auto_awesome'}</span>
-                  {loadingSummary ? 'Generating...' : 'Overall Report'}
+                  {loadingSummary ? 'Generating...' : (cooldownRemaining > 0 ? formatCooldown(cooldownRemaining) : 'Overall Report')}
                 </button>
               </div>
             </div>

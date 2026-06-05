@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useMemo } from 'react'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { teamApi, userApi } from '@/services/api'
@@ -190,9 +190,9 @@ export default function TeamManagement() {
 
       <div className="bg-white rounded-2xl border border-[#c7c4d8] shadow-sm overflow-visible">
         <div className="grid grid-cols-12 gap-4 px-6 py-4 border-b border-[#c7c4d8] bg-[#f2f3ff]/50">
-          <div className="col-span-5 text-xs font-bold text-[#515f74] uppercase tracking-wider">Member</div>
+          <div className="col-span-6 text-xs font-bold text-[#515f74] uppercase tracking-wider">Member</div>
           <div className="col-span-3 text-xs font-bold text-[#515f74] uppercase tracking-wider">Role</div>
-          <div className="col-span-4" aria-hidden="true" />
+          <div className="col-span-3" aria-hidden="true" />
         </div>
 
         {teamMembers.map((m, i) => {
@@ -217,7 +217,7 @@ export default function TeamManagement() {
                   {isLeader ? 'Leader' : 'Member'}
                 </span>
               </div>
-              <div className="col-span-4 flex justify-end gap-2">
+              <div className="col-span-3 flex justify-end gap-2">
                 {isLeader ? (
                   <span className="text-sm text-[#777587]">-</span>
                 ) : (

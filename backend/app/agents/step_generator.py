@@ -21,7 +21,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any, AsyncGenerator
 
-from app.core.gemini import client, pro_config
+from app.core.gemini import client, pro_config, PRO_MODEL
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
@@ -554,7 +554,7 @@ async def stream_steps_for_member(
     try:
         async with asyncio.timeout(AI_STREAM_TIMEOUT_SECONDS):
             resp = await client.aio.models.generate_content_stream(
-                model='gemini-2.5-pro',
+                model=PRO_MODEL,
                 contents=prompt,
                 config=pro_config
             )

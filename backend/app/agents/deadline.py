@@ -14,7 +14,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from typing import List
 
-from app.core.gemini import client, flash_config
+from app.core.gemini import client, flash_config, FLASH_MODEL
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 
@@ -31,7 +31,7 @@ def _strip_fences(text: str) -> str:
 
 async def _ask(prompt: str) -> str:
     response = await client.aio.models.generate_content(
-        model="gemini-2.5-flash",
+        model=FLASH_MODEL,
         contents=prompt,
         config=flash_config,
     )

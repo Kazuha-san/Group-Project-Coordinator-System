@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { driveApi } from '@/services/api'
+import { setCooldown, timeRemaining, formatCooldown } from '@/lib/cooldown'
 
 function formatRelativeTime(isoStr) {
   if (!isoStr) return 'Never'
@@ -23,6 +24,7 @@ export default function DriveMonitorPage() {
   const [error, setError] = useState(null)
   const [refreshing, setRefreshing] = useState(false)
   const [status, setStatus] = useState(null)
+  const [cooldownRemaining, setCooldownRemaining] = useState(0)
   const [quickRefreshClicks, setQuickRefreshClicks] = useState(0)
   const [lastRefreshClickTime, setLastRefreshClickTime] = useState(null)
   const [showDriveShareHint, setShowDriveShareHint] = useState(false)
@@ -35,6 +37,7 @@ export default function DriveMonitorPage() {
   const hasDriveConnector = !!driveUrl
 
   const fetchStatus = useCallback(async () => {
+    if (!projectId) return
     try {
       const data = await driveApi.getStatus(projectId)
       setStatus(data)
@@ -44,11 +47,13 @@ export default function DriveMonitorPage() {
   }, [projectId])
 
   const fetchSnapshot = useCallback(async () => {
+    if (!projectId) return
     setLoading(true)
     setError(null)
     try {
       const data = await driveApi.getSnapshot(projectId)
       setSnapshot(data)
+      setError(null)
     } catch (err) {
       setError(err.message || 'Failed to fetch Drive snapshot')
     } finally {
@@ -56,6 +61,7 @@ export default function DriveMonitorPage() {
     }
   }, [projectId])
 
+  // Fetch data on mount
   useEffect(() => {
     if (!projectId) return
     fetchStatus()
@@ -65,9 +71,21 @@ export default function DriveMonitorPage() {
     } else {
       setLoading(false)
     }
-  }, [projectId, hasDriveConnector, fetchStatus, fetchSnapshot])
+  }, [projectId, hasDriveConnector])
+
+  useEffect(() => {
+    if (!projectId) return
+    const update = () => setCooldownRemaining(timeRemaining('drive', projectId))
+    update()
+    const timer = window.setInterval(update, 1000)
+    return () => window.clearInterval(timer)
+  }, [projectId])
 
   const handleRefresh = async () => {
+    if (!projectId) return
+    setCooldown('drive', projectId)
+    setCooldownRemaining(timeRemaining('drive', projectId))
+
     const now = Date.now()
     const thresholdMs = 4000
     const nextQuickClicks = lastRefreshClickTime && now - lastRefreshClickTime <= thresholdMs
@@ -433,11 +451,11 @@ export default function DriveMonitorPage() {
           <div className="bg-white rounded-xl p-6 border border-[#c7c4d8] shadow-sm">
             <button
               onClick={handleRefresh}
-              disabled={refreshing}
+              disabled={refreshing || cooldownRemaining > 0}
               className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-white border border-[#c7c4d8] hover:bg-[#f2f3ff] text-[#4f46e5] text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <span className={`material-symbols-outlined text-lg ${refreshing ? 'animate-spin' : ''}`}>refresh</span>
-              {refreshing ? 'Refreshing…' : 'Refresh Snapshot'}
+              {refreshing ? 'Refreshing…' : cooldownRemaining > 0 ? `Available in ${formatCooldown(cooldownRemaining)}` : 'Refresh Snapshot'}
             </button>
             {showDriveShareHint && (
               <p className="text-xs text-[#ba1a1a] text-center mt-3">If you're refreshing repeatedly and still see no files, check that the Drive folder sharing is set to “Anyone with the link can open”.</p>

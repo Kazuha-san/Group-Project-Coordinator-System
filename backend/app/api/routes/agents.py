@@ -16,6 +16,8 @@ from app.core.scheduler import (
     poll_project_deadlines,
     poll_all_projects
 )
+from app.core.supabase import db
+from app.core.project_utils import normalize_project_connectors
 import os
 from fastapi import Header
 
@@ -27,6 +29,26 @@ def verify_trigger_secret(x_trigger_secret: str):
     expected = os.environ.get("TRIGGER_SECRET")
     if not expected or x_trigger_secret != expected:
         raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+def _get_latest_github_snapshot(project_id: str) -> dict:
+    """Get the latest GitHub snapshot for a project."""
+    row = _first_row(
+        db.table("ai_outputs")
+        .select("content, created_at")
+        .eq("project_id", project_id)
+        .eq("type", "github_snapshot")
+        .order("created_at", desc=True)
+        .limit(1)
+        .execute()
+    )
+    content = (row or {}).get("content")
+    return content if isinstance(content, dict) else {}
+
+
+def _first_row(result):
+    rows = getattr(result, "data", None) or []
+    return rows[0] if rows else None
 
 @router.post("/trigger/bottleneck")
 @limiter.limit("3/minute")
@@ -146,5 +168,122 @@ async def get_summary(
         raise HTTPException(status_code=504, detail="Summary generation timed out. Please try again in a moment.")
     except HTTPException:
         raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/member-progress/{project_id}")
+@limiter.limit("6/minute")
+async def get_member_progress(
+    request: Request,
+    project_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Get per-member task progress with new 4-score breakdown."""
+    try:
+        # Fetch project members with user details
+        members_res = (
+            db.table("project_members")
+            .select("user_id, role, users(id, name, email, github_username)")
+            .eq("project_id", project_id)
+            .execute()
+        )
+        members = members_res.data or []
+        
+        # Fetch all tasks for the project
+        tasks_res = (
+            db.table("tasks")
+            .select("id, title, status, due_date, assigned_to, priority, created_at")
+            .eq("project_id", project_id)
+            .execute()
+        )
+        tasks = tasks_res.data or []
+        
+        # Fetch GitHub snapshot for activity scoring
+        github_snapshot = _get_latest_github_snapshot(project_id)
+        
+        # Get member roles from project_members
+        member_roles = {m["user_id"]: m.get("role", "developer") for m in members}
+        
+        # Calculate progress for each member
+        member_progress_list = []
+        for member in members:
+            user_id = member.get("user_id")
+            member_role = member_roles.get(user_id, "developer")
+            member_tasks = [t for t in tasks if t.get("assigned_to") == user_id]
+            
+            # Safely access joined user data; Supabase may return None for missing relations.
+            member_user = member.get("users") or {}
+
+            # Get GitHub username for filtering events
+            github_username = (member_user.get("github_username") or "").lower()
+            member_name = (member_user.get("name") or "").lower()
+            
+            # Extract relevant GitHub events for this member
+            member_github_events = []
+            if member_role != "non_developer":
+                commits = github_snapshot.get("commits") or []
+                pull_requests = github_snapshot.get("pull_requests") or []
+                
+                # Filter commits for this user (PushEvent)
+                for commit in commits:
+                    author_login = ((commit.get("author") or {}).get("login") or "").lower()
+                    author_name = ((commit.get("author") or {}).get("name") or "").lower()
+                    if author_login == github_username or (member_name and author_name in member_name):
+                        member_github_events.append({
+                            "type": "PushEvent",
+                            "action": "pushed",
+                        })
+                
+                # Filter PRs for this user (PullRequestEvent)
+                for pr in pull_requests:
+                    pr_user = pr.get("user", {})
+                    pr_login = (pr_user.get("login") or "").lower()
+                    if pr_login == github_username or (member_name and pr_login in member_name):
+                        # Merged PRs get +3
+                        member_github_events.append({
+                            "type": "PullRequestEvent",
+                            "action": "closed",
+                            "merged": bool(pr.get("merged_at")),
+                        })
+                        # PR reviews get +1 (each PR review counts as one review)
+                        member_github_events.append({
+                            "type": "PullRequestReviewEvent",
+                            "action": "reviewed",
+                        })
+                
+                # Filter issue closures (IssuesEvent)
+                issues = github_snapshot.get("issues") or []
+                for issue in issues:
+                    issue_user = issue.get("user", {})
+                    issue_login = (issue_user.get("login") or "").lower()
+                    if issue_login == github_username or (member_name and issue_login in member_name):
+                        if issue.get("state") == "closed":
+                            member_github_events.append({
+                                "type": "IssuesEvent",
+                                "action": "closed",
+                            })
+            
+            # Calculate progress using the new formula
+            from app.core.progress import calc_member_task_progress
+            progress = calc_member_task_progress(
+                member_tasks,
+                user_id,
+                github_events=member_github_events,
+                member_role=member_role
+            )
+            
+            member_progress_list.append({
+                "user_id": user_id,
+                "name": member_user.get("name"),
+                "email": member_user.get("email"),
+                "github_username": member_user.get("github_username"),
+                "role": member_role,
+                **progress,
+            })
+        
+        return {"project_id": project_id, "members": member_progress_list}
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="Member progress calculation timed out. Please try again in a moment.")
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))

@@ -18,6 +18,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query, Depends, Request
 from app.core.auth import get_current_user
 from app.core.limiter import limiter
+from app.core.progress import calc_project_progress, _completion_weight
 from pydantic import BaseModel, Field
 
 from app.core.project_utils import normalize_project_connectors
@@ -385,7 +386,9 @@ async def get_project_dashboard(request: Request, project_id: str, current_user:
         .eq("project_id", project_id)
     )
     tasks_completed = status_counts["done"]
-    overall_progress = round((tasks_completed / total_tasks) * 100) if total_tasks else 0
+    
+    # Use weighted progress calculation (priority, verification, deadline)
+    weighted_progress = round(calc_project_progress(tasks), 2) if tasks else 0.0
 
     active_blockers_res = (
         db.table("conflicts")
@@ -413,7 +416,8 @@ async def get_project_dashboard(request: Request, project_id: str, current_user:
         drive_progress = _estimate_external_progress(drive_snapshot, "drive")
 
     external_progress = _merge_external_progress(github_progress, drive_progress)
-    overall_progress = round((task_progress * 0.7) + (external_progress * 0.3)) if total_tasks else 0
+    # Use weighted blend: 70% weighted Kanban task progress + 30% external activity (GitHub/Drive)
+    overall_progress = round((weighted_progress * 0.7) + (external_progress * 0.3)) if total_tasks else 0
 
     today = datetime.now(timezone.utc).date()
     task_deadlines = []

@@ -14,7 +14,7 @@ from datetime import date
 from typing import List
 import uuid
 
-from app.core.gemini import client, flash_config
+from app.core.gemini import client, flash_config, FLASH_MODEL
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
@@ -211,7 +211,7 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
     # 6) Call Gemini
     try:
         response = await client.aio.models.generate_content(
-            model='gemini-2.5-flash',
+            model=FLASH_MODEL,
             contents=prompt,
             config=flash_config
         )

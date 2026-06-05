@@ -131,7 +131,7 @@ async def _extract_insights(file_name: str, content: str) -> Dict[str, List[str]
 
     try:
         response = await client.aio.models.generate_content(
-            model="gemini-2.5-flash",
+            model=FLASH_MODEL,
             contents=prompt,
             config=flash_config,
         )
@@ -226,7 +226,13 @@ async def run_drive_snapshot_agent(project_id: str) -> Dict[str, Any]:
 
     # ── 4. List all files ──────────────────────────────────────────────────
     try:
-        all_files: List[Dict[str, Any]] = await asyncio.to_thread(list_folder_files, folder_id)
+        all_files: List[Dict[str, Any]] = await asyncio.wait_for(
+            asyncio.to_thread(list_folder_files, folder_id),
+            timeout=45.0
+        )
+    except asyncio.TimeoutError:
+        logger.error("Timeout listing Drive files for project %s (>45s)", project_id)
+        return {"error": "list_files_timeout", "detail": "Google Drive API request timed out", "project_id": project_id}
     except Exception as exc:
         logger.exception("Failed to list Drive files for project %s", project_id)
         return {"error": "list_files_failed", "detail": str(exc), "project_id": project_id}
@@ -253,11 +259,16 @@ async def run_drive_snapshot_agent(project_id: str) -> Dict[str, Any]:
         export_mime = _EXPORTABLE.get(mime)
         if export_mime and file_id:
             try:
-                content = await asyncio.to_thread(export_file, file_id, export_mime)
+                content = await asyncio.wait_for(
+                    asyncio.to_thread(export_file, file_id, export_mime),
+                    timeout=10.0
+                )
                 if content:
                     extracted = await _extract_insights(name, content)
                 else:
                     logger.warning("Empty export for file '%s' (%s)", name, mime)
+            except asyncio.TimeoutError:
+                logger.warning("Export timeout for file '%s' — skipping", name)
             except Exception as exc:
                 logger.warning("Export failed for file '%s': %s — skipping", name, exc)
         # PDF / other binary: skip content, log metadata only
