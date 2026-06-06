@@ -421,3 +421,23 @@ export const commsApi = {
     return request(`/api/communications/whispers/${encodeURIComponent(projectId)}/unread-count`)
   },
 }
+
+
+// ─────────────────────────────────────────────
+// CONNECTOR CHAT
+// ─────────────────────────────────────────────
+export const connectorChatApi = {
+  async sendMessage(projectId, message, history = []) {
+    return request(`/api/connector-chat/${projectId}`, {
+      method: 'POST',
+      body: JSON.stringify({ message, history }),
+      timeoutMs: 30000,
+    })
+  },
+
+  async getHistory(projectId) {
+    return request(`/api/connector-chat/${projectId}/history`, {
+      timeoutMs: 10000,
+    })
+  },
+}

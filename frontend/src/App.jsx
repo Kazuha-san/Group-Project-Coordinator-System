@@ -6,8 +6,8 @@ import NewUserSetup from './pages/NewUserSetup'
 import ProjectView from './pages/ProjectView'
 import ProfilePage from './pages/ProfilePage'
 import SettingsPage from './pages/SettingsPage'
-import LeaderDashboard from './pages/LeaderDashboard'
-import TeamDashboard from './pages/TeamDashboard'
+import LeaderDashboard from './pages/leader/LeaderDashboard'
+import TeamDashboard from './pages/team/TeamDashboard'
 import ProtectedRoute from './components/common/ProtectedRoute'
 
 export default function App() {

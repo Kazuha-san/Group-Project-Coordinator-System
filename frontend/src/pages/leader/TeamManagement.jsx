@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useMemo } from 'react'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { teamApi, userApi } from '@/services/api'
+import { supabase } from '@/lib/supabase'
 import useClickOutside from '@/hooks/useClickOutside'
 
 function MemberActionsMenu({ member, teamMembers, onMakeLeader, onRemove, onTransferRole }) {
@@ -175,6 +176,59 @@ export default function TeamManagement() {
     await handleTransferRole(memberId)
   }
 
+  // Role editing state
+  const [showEditRoles, setShowEditRoles] = useState(false)
+  const [roleData, setRoleData] = useState([])
+  const [savingRoles, setSavingRoles] = useState(false)
+
+  // Initialize role editing data from current members
+  const openEditRoles = useMemo(() => {
+    if (teamMembers.length === 0) return null
+    return () => {
+      setRoleData(teamMembers.map(m => ({
+        id: m.id,
+        name: m.name || 'Unknown',
+        role_badge: m.role_badge || (m.role === 'leader' ? 'Leader' : 'Member'),
+        skill_description: m.skill_description || '',
+      })))
+      setShowEditRoles(true)
+    }
+  }, [teamMembers])
+
+  const updateRoleData = (memberId, field, value) => {
+    setRoleData(prev => prev.map(m => 
+      m.id === memberId ? { ...m, [field]: value } : m
+    ))
+  }
+
+  const saveRoleChanges = async () => {
+    if (!projectId) return
+    setSavingRoles(true)
+    try {
+      // Update each member with their role_badge and skill_description
+      for (const member of roleData) {
+        const { error } = await supabase
+          .from('project_members')
+          .update({
+            role_badge: member.role_badge,
+            skill_description: member.skill_description,
+          })
+          .eq('project_id', projectId)
+          .eq('user_id', member.id)
+        
+        if (error) throw error
+      }
+      showToast('Roles and skills updated successfully!', 'success')
+      setShowEditRoles(false)
+      window.location.reload()
+    } catch (err) {
+      console.error('Failed to update roles:', err)
+      showToast('Failed to update roles. Please try again.', 'error')
+    } finally {
+      setSavingRoles(false)
+    }
+  }
+
   return (
     <div className="p-8 max-w-7xl mx-auto animate-fade-in">
       <div className="flex justify-between items-center mb-6">
@@ -182,10 +236,19 @@ export default function TeamManagement() {
           <h1 className="text-4xl font-bold text-[#131b2e]">Team Directory</h1>
           <p className="text-base text-[#464555] mt-1">Manage project access and roles.</p>
         </div>
-        <button onClick={() => setShowInvite(true)} className="bg-[#3525cd] text-white rounded-full py-2 px-5 text-sm font-semibold flex items-center gap-2 hover:bg-[#4f46e5] transition-colors">
-          <span className="material-symbols-outlined text-lg">add</span>
-          Invite Member
-        </button>
+        <div className="flex items-center gap-3">
+          <button 
+            onClick={openEditRoles} 
+            className="bg-[#3525cd] text-white rounded-full py-2 px-5 text-sm font-semibold flex items-center gap-2 hover:bg-[#4f46e5] transition-colors"
+          >
+            <span className="material-symbols-outlined text-lg">badge</span>
+            Edit Roles
+          </button>
+          <button onClick={() => setShowInvite(true)} className="bg-[#3525cd] text-white rounded-full py-2 px-5 text-sm font-semibold flex items-center gap-2 hover:bg-[#4f46e5] transition-colors">
+            <span className="material-symbols-outlined text-lg">add</span>
+            Invite Member
+          </button>
+        </div>
       </div>
 
       <div className="bg-white rounded-2xl border border-[#c7c4d8] shadow-sm overflow-visible">
@@ -303,6 +366,84 @@ export default function TeamManagement() {
                 className="px-5 py-2 text-sm font-semibold bg-[#3525cd] text-white rounded-lg hover:bg-[#4f46e5] shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {inviting ? 'Sending...' : 'Send Invitation'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Roles Modal */}
+      {showEditRoles && (
+        <div className="fixed inset-0 bg-[#283044]/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl overflow-hidden border border-[#c7c4d8] flex flex-col animate-slide-up max-h-[85vh]">
+            <div className="flex items-center justify-between px-8 py-6 border-b border-[#c7c4d8] bg-[#faf8ff]">
+              <h3 className="text-2xl font-semibold text-[#131b2e]">Edit Team Roles & Skills</h3>
+              <button onClick={() => setShowEditRoles(false)} className="text-[#464555] hover:bg-[#f2f3ff] p-1.5 rounded-full transition-colors">
+                <span className="material-symbols-outlined text-2xl">close</span>
+              </button>
+            </div>
+            <div className="p-6 overflow-y-auto bg-[#faf8ff]">
+              <p className="text-sm text-[#464555] mb-6">Set role badges and skill descriptions for team members. This helps AI agents understand team structure and assign appropriate tasks.</p>
+              
+              <div className="space-y-4">
+                {roleData.map((member, idx) => (
+                  <div key={member.id} className="bg-white rounded-xl border border-[#c7c4d8] p-5 shadow-sm">
+                    <div className="flex items-start gap-4">
+                      <div className="w-12 h-12 rounded-full bg-[#d5e3fc] text-[#3525cd] flex items-center justify-center font-bold text-sm border border-[#c7c4d8] flex-shrink-0">
+                        {member.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between mb-3">
+                          <div>
+                            <p className="text-base font-semibold text-[#131b2e]">{member.name}</p>
+                            <p className="text-sm text-[#464555]">{member.email || ''}</p>
+                          </div>
+                        </div>
+                        
+                        <div className="space-y-3">
+                          <div>
+                            <label className="block text-xs font-bold text-[#515f74] mb-1.5">Role Badge</label>
+                            <input
+                              type="text"
+                              value={member.role_badge}
+                              onChange={(e) => updateRoleData(member.id, 'role_badge', e.target.value)}
+                              className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors"
+                              placeholder="e.g., Frontend Developer, Researcher"
+                            />
+                          </div>
+                          
+                          <div>
+                            <label className="block text-xs font-bold text-[#515f74] mb-1.5">Skill Description</label>
+                            <textarea
+                              value={member.skill_description}
+                              onChange={(e) => updateRoleData(member.id, 'skill_description', e.target.value)}
+                              className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors resize-none"
+                              placeholder="e.g., Can build React components, familiar with Tailwind CSS"
+                              rows={2}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="px-8 py-6 border-t border-[#c7c4d8] bg-[#faf8ff] flex justify-end gap-3">
+              <button onClick={() => setShowEditRoles(false)} className="px-5 py-2.5 text-sm font-medium text-[#515f74] hover:bg-[#f2f3ff] rounded-lg transition-colors">Cancel</button>
+              <button
+                onClick={saveRoleChanges}
+                disabled={savingRoles}
+                className="px-6 py-2.5 text-sm font-semibold bg-[#3525cd] text-white rounded-lg hover:bg-[#4f46e5] shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+              >
+                {savingRoles ? (
+                  <>
+                    <span className="material-symbols-outlined animate-spin text-xl">progress_activity</span>
+                    Saving...
+                  </>
+                ) : (
+                  'Save Changes'
+                )}
               </button>
             </div>
           </div>

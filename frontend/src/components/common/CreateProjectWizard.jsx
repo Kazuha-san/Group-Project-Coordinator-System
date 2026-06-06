@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
+import { ENHANCE_PROJECT_DESCRIPTION_PROMPT } from '@/assistant/assistantConfig'
+import { callGeminiFlash } from '@/assistant/geminiClient'
 
 const PROJECT_TYPES = [
   { value: 'software', label: 'software' },
@@ -49,6 +51,14 @@ export default function CreateProjectWizard({ onClose }) {
     connectorSelections: {},
     connectorLinks: {},
   })
+  // Guided fields for enhancement - now always visible as input fields
+  const [endGoal, setEndGoal] = useState('')
+  const [technologies, setTechnologies] = useState('')
+  const [whatNeedsBuilt, setWhatNeedsBuilt] = useState('')
+  const [knownConstraints, setKnownConstraints] = useState('')
+  const [isEnhancing, setIsEnhancing] = useState(false)
+  const [originalDesc, setOriginalDesc] = useState('')
+  const [canRevert, setCanRevert] = useState(false)
 
   const selectedConnectors = useMemo(
     () => CONNECTORS.filter(connector => formData.connectorSelections[connector.id]),
@@ -75,6 +85,45 @@ export default function CreateProjectWizard({ onClose }) {
       connectorLinks: { ...prev.connectorLinks, [connectorId]: value },
     }))
   }
+
+  // Enhance description using Gemini Flash - includes all fields
+  const handleEnhanceDescription = async () => {
+    if (isEnhancing) return;
+    
+    // Save original description for revert
+    if (!canRevert) {
+      setOriginalDesc(formData.description);
+      setCanRevert(true);
+    }
+    
+    setIsEnhancing(true);
+    
+    try {
+      const prompt = ENHANCE_PROJECT_DESCRIPTION_PROMPT(
+        formData.description || '',
+        endGoal || '',
+        technologies || '',
+        whatNeedsBuilt || '',
+        knownConstraints || ''
+      );
+      
+      const enhancedDesc = await callGeminiFlash(prompt);
+      update('description', enhancedDesc.trim());
+    } catch (err) {
+      console.error('Failed to enhance description:', err);
+      showToast(`Enhancement failed: ${err.message}. Please try again.`, 'error');
+    } finally {
+      setIsEnhancing(false);
+    }
+  };
+  
+  // Revert to original description
+  const handleRevertDescription = () => {
+    if (originalDesc !== '') {
+      update('description', originalDesc);
+      setCanRevert(false);
+    }
+  };
 
   const validateDetails = () => {
     if (!formData.name.trim()) {
@@ -171,7 +220,78 @@ export default function CreateProjectWizard({ onClose }) {
 
               <div className="flex flex-col gap-2">
                 <label className="text-sm font-medium text-[#515f74]" htmlFor="projectDescription">Description</label>
-                <textarea className="w-full bg-[#faf8ff] border border-[#c7c4d8] rounded-lg px-4 py-3 text-base text-[#131b2e] placeholder:text-[#777587] focus:border-[#3525cd] focus:ring-2 focus:ring-[#e2dfff] focus:outline-none transition-all shadow-sm resize-none" id="projectDescription" placeholder="Briefly describe the goals and scope..." rows={4} value={formData.description} onChange={e => update('description', e.target.value)} />
+                <textarea 
+                  className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-3 text-base text-[#131b2e] placeholder:text-[#777587] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors resize-none" 
+                  id="projectDescription" 
+                  placeholder="What is this project trying to do?" 
+                  rows={3} 
+                  value={formData.description} 
+                  onChange={e => update('description', e.target.value)} 
+                />
+                
+                {/* New fields for enhancement */}
+                <div className="space-y-3">
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium text-[#515f74]">Tech Stack</label>
+                    <input
+                      type="text"
+                      value={technologies}
+                      onChange={(e) => setTechnologies(e.target.value)}
+                      placeholder="Languages, frameworks, tools..."
+                      className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors"
+                    />
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium text-[#515f74]">What needs to be built?</label>
+                    <textarea
+                      value={whatNeedsBuilt}
+                      onChange={(e) => setWhatNeedsBuilt(e.target.value)}
+                      placeholder="Describe the main features and deliverables..."
+                      className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors resize-none"
+                      rows={2}
+                    />
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium text-[#515f74]">Any known constraints?</label>
+                    <textarea
+                      value={knownConstraints}
+                      onChange={(e) => setKnownConstraints(e.target.value)}
+                      placeholder="Deadlines, resources, technical limitations..."
+                      className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors resize-none"
+                      rows={2}
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleEnhanceDescription}
+                  disabled={isEnhancing}
+                  className="flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-indigo-500 to-purple-600 text-white rounded-lg hover:shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed w-full"
+                >
+                  {isEnhancing ? (
+                    <>
+                      <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                      Enhancing...
+                    </>
+                  ) : (
+                    <>
+                      <span className="material-symbols-outlined text-xl">auto_awesome</span>
+                      <span className="font-semibold">Enhance Project Details</span>
+                    </>
+                  )}
+                </button>
+                {canRevert && (
+                  <button
+                    type="button"
+                    onClick={handleRevertDescription}
+                    className="text-xs text-[#515f74] hover:text-[#131b2e] underline transition-colors text-center"
+                  >
+                    Revert to original
+                  </button>
+                )}
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

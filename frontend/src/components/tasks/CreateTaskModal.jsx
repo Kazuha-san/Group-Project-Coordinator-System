@@ -1,8 +1,12 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useApp } from '@/contexts/AppContext'
+import { useAssistant } from '@/assistant/useAssistant'
+import { ENHANCE_TASK_DESCRIPTION_PROMPT } from '@/assistant/assistantConfig'
+import { callGeminiFlash } from '@/assistant/geminiClient'
 
 export default function CreateTaskModal({ onClose, onSubmit, task }) {
-  const { members: teamMembers, addTask, updateTask } = useApp()
+  const { members: teamMembers, addTask, updateTask, activeProjectId } = useApp()
+  const { user } = useApp()
   const isEditing = Boolean(task?.id)
   const [title, setTitle] = useState(task?.title || '')
   const [desc, setDesc] = useState(task?.description || task?.desc || '')
@@ -12,8 +16,59 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [showAssigneeDropdown, setShowAssigneeDropdown] = useState(false)
+  
+  // Guided fields for enhancement - now always visible as input fields
+  const [expectedOutput, setExpectedOutput] = useState('')
+  const [dependencies, setDependencies] = useState('')
+  const [technologies, setTechnologies] = useState('')
+  const [isEnhancing, setIsEnhancing] = useState(false)
+  const [originalDesc, setOriginalDesc] = useState('')
+  const [canRevert, setCanRevert] = useState(false)
 
   const selectedMember = teamMembers.find(m => m.id === assignee)
+
+  // Enhance description using Gemini Flash
+  const handleEnhanceDescription = async () => {
+    if (isEnhancing) return;
+    
+    // Save original description for revert
+    if (!canRevert) {
+      setOriginalDesc(desc);
+      setCanRevert(true);
+    }
+    
+    setIsEnhancing(true);
+    setError('');
+    
+    try {
+      // Get project context
+      const projectName = 'Active Project'; // Would need to get from context
+      const projectDescription = 'Software development project'; // Would need to get from context
+      
+      const prompt = ENHANCE_TASK_DESCRIPTION_PROMPT(
+        desc || '',
+        expectedOutput || '',
+        dependencies || '',
+        technologies || ''
+      );
+      
+      const enhancedDesc = await callGeminiFlash(prompt);
+      setDesc(enhancedDesc.trim());
+    } catch (err) {
+      console.error('Failed to enhance description:', err);
+      setError(`Enhancement failed: ${err.message}. Please try again.`);
+    } finally {
+      setIsEnhancing(false);
+    }
+  };
+  
+  // Revert to original description
+  const handleRevertDescription = () => {
+    if (originalDesc !== '') {
+      setDesc(originalDesc);
+      setCanRevert(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -62,21 +117,92 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4 md:p-8">
-      <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl p-8 relative flex flex-col gap-4 animate-slide-up">
+      <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl p-6 relative flex flex-col gap-4 animate-slide-up max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between">
           <h2 className="text-2xl font-semibold text-[#131b2e]">{isEditing ? 'Edit Task' : 'Create New Task'}</h2>
           <button onClick={onClose} className="text-[#464555] hover:text-[#131b2e] transition-colors">
             <span className="material-symbols-outlined">close</span>
           </button>
         </div>
-        <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
+        <form className="flex flex-col gap-3" onSubmit={handleSubmit}>
           <div className="flex flex-col gap-2">
             <label className="text-sm font-medium text-[#464555]" htmlFor="task-title">Task Title</label>
             <input className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors" id="task-title" placeholder="e.g., Review Literature Drafts" type="text" value={title} onChange={e => setTitle(e.target.value)} required />
           </div>
           <div className="flex flex-col gap-2">
             <label className="text-sm font-medium text-[#464555]" htmlFor="task-desc">Description</label>
-            <textarea className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors resize-none" id="task-desc" placeholder="Enter task details..." rows={3} value={desc} onChange={e => setDesc(e.target.value)} />
+            <textarea 
+              className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors resize-none" 
+              id="task-desc" 
+              placeholder="What needs to be done?" 
+              rows={2} 
+              value={desc} 
+              onChange={e => setDesc(e.target.value)} 
+            />
+            
+            {/* New fields for enhancement */}
+            <div className="space-y-2">
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-medium text-[#515f74]">Expected Output</label>
+                <input
+                  type="text"
+                  value={expectedOutput}
+                  onChange={(e) => setExpectedOutput(e.target.value)}
+                  placeholder="What does 'done' look like?"
+                  className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors"
+                />
+              </div>
+              
+              <div className="space-y-2">
+                <label className="text-xs font-medium text-[#515f74]">Dependencies</label>
+                <input
+                  type="text"
+                  value={dependencies}
+                  onChange={(e) => setDependencies(e.target.value)}
+                  placeholder="What does this need before it can start?"
+                  className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors"
+                />
+              </div>
+              
+              <div className="space-y-2">
+                <label className="text-xs font-medium text-[#515f74]">Tech / Tools</label>
+                <input
+                  type="text"
+                  value={technologies}
+                  onChange={(e) => setTechnologies(e.target.value)}
+                  placeholder="Languages, libraries, or services?"
+                  className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors"
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleEnhanceDescription}
+              disabled={isEnhancing}
+              className="flex items-center justify-center gap-2 px-4 py-2 bg-gradient-to-r from-indigo-500 to-purple-600 text-white rounded-lg hover:shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed w-full"
+            >
+              {isEnhancing ? (
+                <>
+                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                  <span className="text-sm font-semibold">Enhancing...</span>
+                </>
+              ) : (
+                <>
+                  <span className="material-symbols-outlined text-sm">auto_awesome</span>
+                  <span className="text-sm font-semibold">Enhance Task Details</span>
+                </>
+              )}
+            </button>
+            {canRevert && (
+              <button
+                type="button"
+                onClick={handleRevertDescription}
+                className="text-xs text-[#515f74] hover:text-[#131b2e] underline transition-colors text-center w-full"
+              >
+                Revert to original
+              </button>
+            )}
           </div>
           <div className="flex flex-col gap-2">
             <label className="text-sm font-medium text-[#464555]">Assign To</label>

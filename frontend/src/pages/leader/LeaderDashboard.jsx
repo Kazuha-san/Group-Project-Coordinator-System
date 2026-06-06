@@ -8,8 +8,7 @@ import TeamManagement from '@/pages/leader/TeamManagement'
 import AIInsightsPage from '@/pages/leader/AIInsightsPage'
 import ConflictFeedPage from '@/pages/leader/ConflictFeedPage'
 import ConflictDetailsPage from '@/pages/leader/ConflictDetailsPage'
-import GithubMonitorPage from '@/pages/leader/GithubMonitorPage'
-import DriveMonitorPage from '@/pages/leader/DriveMonitorPage'
+import ConnectorMonitorPage from '@/pages/connectors/ConnectorMonitorPage'
 import TimelineManagement from '@/pages/leader/TimelineManagement'
 import BroadcastPage from '@/pages/leader/BroadcastPage'
 
@@ -20,9 +19,7 @@ const leaderNavItems = [
   { path: 'team', icon: 'groups', label: 'Team Management' },
   { path: 'ai-insights', icon: 'auto_awesome', label: 'AI Insights' },
   { path: 'conflicts', icon: 'crisis_alert', label: 'Conflict Feed' },
-  { path: 'github', icon: 'terminal', label: 'GitHub Monitor' },
-  { path: 'drive', icon: 'folder_shared', label: 'Drive Monitor' },
-  { path: 'timeline', icon: 'timeline', label: 'Timeline Management' },
+  { path: 'connector', icon: 'terminal', label: 'Monitors' },
 ]
 
 export default function LeaderDashboard() {
@@ -39,11 +36,15 @@ export default function LeaderDashboard() {
   const projectName = project ? project.name : 'Project'
   const activeConflicts = conflictList.filter(c => c.status !== 'resolved').length
 
+  // Determine which connectors are available
+  const hasGithub = !!project?.connectors?.github || !!project?.github_repo_url || !!project?.githubUrl
+  const hasDrive = !!project?.connectors?.drive || !!project?.drive_folder_url || !!project?.driveFolderUrl
+
+  // Only show connector nav item if at least one connector is configured
+  const showConnectorItem = hasGithub || hasDrive
+
   const filteredNavItems = leaderNavItems.filter(item => {
-    const hasGithub = !!project?.connectors?.github || !!project?.github_repo_url
-    const hasDrive = !!project?.connectors?.drive || !!project?.drive_folder_url
-    if (item.path === 'github' && !hasGithub) return false
-    if (item.path === 'drive' && !hasDrive) return false
+    if (item.path === 'connector' && !showConnectorItem) return false
     return true
   })
 
@@ -83,12 +84,10 @@ export default function LeaderDashboard() {
         <Route path="ai-insights" element={<AIInsightsPage />} />
         <Route path="conflicts" element={<ConflictFeedPage />} />
         <Route path="conflicts/:conflictId" element={<ConflictDetailsPage />} />
-        <Route path="github" element={<GithubMonitorPage />} />
-        <Route path="drive" element={<DriveMonitorPage />} />
+        <Route path="connector" element={<ConnectorMonitorPage />} />
         <Route path="timeline" element={<TimelineManagement />} />
         <Route path="*" element={<Navigate to={`${basePath}/dashboard`} replace />} />
       </Routes>
     </DashboardLayout>
   )
 }
-

@@ -181,10 +181,10 @@ async def get_member_progress(
 ):
     """Get per-member task progress with new 4-score breakdown."""
     try:
-        # Fetch project members with user details
+        # Fetch project members with user details and role info
         members_res = (
             db.table("project_members")
-            .select("user_id, role, users(id, name, email, github_username)")
+            .select("user_id, role, role_badge, skill_description, users(id, name, email, github_username)")
             .eq("project_id", project_id)
             .execute()
         )
@@ -279,6 +279,8 @@ async def get_member_progress(
                 "email": member_user.get("email"),
                 "github_username": member_user.get("github_username"),
                 "role": member_role,
+                "role_badge": member.get("role_badge") or (member_role == "leader" and "Leader") or "Member",
+                "skill_description": member.get("skill_description") or "",
                 **progress,
             })
         

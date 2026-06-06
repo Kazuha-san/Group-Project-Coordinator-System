@@ -264,9 +264,13 @@ def _collect_member_context(project_id: str, user_id: str) -> dict:
             if member_name_lower in str((f.get("modifier") or "")).lower()
         ]
 
+    # Get skill description from project_members
+    skill_description = (membership_res.data or {}).get("skill_description") or ""
+    
     return {
         "user": user,
         "role": role,
+        "skill_description": skill_description,
         "project_type": project_type,
         "tasks": tasks,
         "open_tasks": open_tasks,
@@ -352,6 +356,9 @@ def _build_member_prompt(context: dict, mode: str, focus: str | None = None) -> 
         ),
     }
 
+    skill_desc = context.get("skill_description") or ""
+    skill_text = f"- skills: {skill_desc}" if skill_desc else ""
+
     return f"""
 PROJECT MEMORY (What has happened so far):
 {context.get('memory_context', 'No history yet.')}
@@ -361,6 +368,7 @@ You are an AI project coach helping one current user in a student project system
 Current user:
 - name: {member_name}
 - role in this project: {role}
+{skill_text}
 
 Assigned open tasks for this user:
 {tasks_text or '- (none)'}

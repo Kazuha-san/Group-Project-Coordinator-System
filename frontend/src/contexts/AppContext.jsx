@@ -1410,7 +1410,7 @@ function AppProvider({ children }) {
     // Team
     members, addMember, removeMember, leaveProject,
     // Conflicts
-    conflictList, resolveConflict, updateConflictStatus, getConflictById, sendConflictMessage,
+    conflictList, resolveConflict, updateConflictStatus, getConflictById, sendConflictMessage, fetchConflicts,
     // Notifications
     notificationList, addNotification, markAllNotificationsRead, unreadNotificationCount,
     fetchNotifications, markNotificationRead,

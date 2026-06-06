@@ -5,19 +5,17 @@ import DashboardLayout from '@/components/layout/DashboardLayout'
 import TeamOverview from '@/pages/team/TeamOverview'
 import AssignedTasks from '@/pages/team/AssignedTasks'
 import TimelineView from '@/pages/team/TimelineView'
-import TeamGithubPage from '@/pages/team/TeamGithubPage'
+import ConnectorMonitorPage from '@/pages/connectors/ConnectorMonitorPage'
 import TeamConflictPage from '@/pages/team/TeamConflictPage'
 import ConflictDetailsPage from '@/pages/leader/ConflictDetailsPage'
 import TeamBroadcastPage from '@/pages/team/TeamBroadcastPage'
-import DriveMonitorPage from '@/pages/leader/DriveMonitorPage'
 
 const teamNavItems = [
   { path: 'overview', icon: 'dashboard', label: 'Personal Overview' },
   { path: 'announcements', icon: 'campaign', label: 'Announcements' },
   { path: 'tasks', icon: 'task_alt', label: 'Assigned Tasks' },
   { path: 'timeline', icon: 'timeline', label: 'Timeline View' },
-  { path: 'github', icon: 'terminal', label: 'GitHub Monitor' },
-  { path: 'drive', icon: 'folder_shared', label: 'Drive Monitor' },
+  { path: 'connector', icon: 'terminal', label: 'Monitors' },
   { path: 'conflicts', icon: 'crisis_alert', label: 'Conflict Feed' },
 ]
 
@@ -34,11 +32,13 @@ export default function TeamDashboard() {
   const project = getProjectById(projectId)
   const projectName = project ? project.name : 'Project'
 
+  // Determine which connectors are available
+  const hasGithub = !!project?.connectors?.github || !!project?.github_repo_url || !!project?.githubUrl
+  const hasDrive = !!project?.connectors?.drive || !!project?.drive_folder_url || !!project?.driveFolderUrl
+  const showConnectorItem = hasGithub || hasDrive
+
   const filteredNavItems = teamNavItems.filter(item => {
-    const hasGithub = !!project?.connectors?.github || !!project?.github_repo_url
-    const hasDrive = !!project?.connectors?.drive || !!project?.drive_folder_url
-    if (item.path === 'github' && !hasGithub) return false
-    if (item.path === 'drive' && !hasDrive) return false
+    if (item.path === 'connector' && !showConnectorItem) return false
     return true
   })
 
@@ -68,8 +68,7 @@ export default function TeamDashboard() {
         <Route path="announcements" element={<TeamBroadcastPage />} />
         <Route path="tasks" element={<AssignedTasks />} />
         <Route path="timeline" element={<TimelineView />} />
-        <Route path="github" element={<TeamGithubPage />} />
-        <Route path="drive" element={<DriveMonitorPage />} />
+        <Route path="connector" element={<ConnectorMonitorPage />} />
         <Route path="conflicts" element={<TeamConflictPage />} />
         <Route path="conflicts/:conflictId" element={<ConflictDetailsPage />} />
         <Route path="*" element={<Navigate to={`${basePath}/overview`} replace />} />
@@ -77,4 +76,3 @@ export default function TeamDashboard() {
     </DashboardLayout>
   )
 }
-

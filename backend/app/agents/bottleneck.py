@@ -37,7 +37,8 @@ def _build_prompt(project: dict, members: List[dict], overdue_tasks: List[dict],
     pct = round((done / total) * 100) if total else 0
 
     members_text = "\n".join(
-        f'- {m.get("name")}: {m.get("done",0)}/{m.get("total",0)} tasks done, '
+        f'- {m.get("name")}: {m.get("role_badge", "Member")} | {m.get("skill_description", "No specific skills listed")}, '
+        f'{m.get("done",0)}/{m.get("total",0)} tasks done, '
         f'{m.get("stuck",0)} stuck in progress, last commit {m.get("last_commit_hours") or "N/A"}h ago'
         for m in members
     )
@@ -163,7 +164,7 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
                 continue
 
     # 4) Members and simple stats
-    members_res = db.table("project_members").select("user_id, role, users(id, name)").eq("project_id", project_id).execute()
+    members_res = db.table("project_members").select("user_id, role, role_badge, skill_description, users(id, name)").eq("project_id", project_id).execute()
     members_rows = members_res.data or []
     members = []
     for m in members_rows:
@@ -173,7 +174,15 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
         done_count = len([t for t in user_tasks if (t.get("status") or "") in ("done", "completed")])
         total_count = len(user_tasks)
         stuck = len([t for t in user_tasks if (t.get("status") or "") == "in_progress"])
-        members.append({"name": user.get("name"), "done": done_count, "total": total_count, "stuck": stuck, "last_commit_hours": None})
+        members.append({
+            "name": user.get("name"), 
+            "role_badge": m.get("role_badge") or (user.get("role") == "leader" if m.get("role") == "leader" else "Member"),
+            "skill_description": m.get("skill_description") or "",
+            "done": done_count, 
+            "total": total_count, 
+            "stuck": stuck, 
+            "last_commit_hours": None
+        })
 
     # 5) Open conflicts
     conflicts_res = db.table("conflicts").select("type, raised_by, description").eq("project_id", project_id).neq("status", "resolved").execute()
