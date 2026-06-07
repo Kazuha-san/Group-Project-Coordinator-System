@@ -177,6 +177,10 @@ export default function ProgressDashboard() {
       assigned: m.total || 0,
       done: m.completed || 0,
       overdue: m.overdue || 0,
+      combined_score: m.combined_score || 0,
+      task_completion_rate: m.task_completion_rate || 0,
+      verification_health: m.verification_health || 0,
+      github_activity_index: m.github_activity_index || null,
     }))
   }, [memberProgress])
 
@@ -468,7 +472,7 @@ export default function ProgressDashboard() {
         {memberRows.length > 0 ? (
           <div className="space-y-2">
             {memberRows.map((m, i) => {
-              const pct      = m.assigned > 0 ? Math.round((m.done / m.assigned) * 100) : 0
+              const pct      = m.combined_score || (m.assigned > 0 ? Math.round((m.done / m.assigned) * 100) : 0)
               const isLeader = m.role === 'leader'
               const status   = m.assigned === 0 ? { label: 'No Tasks',    bg: 'bg-[#f9fafb]',   text: 'text-[#6b7280]',  border: 'border-[#e9e9f0]' }
                              : m.done === m.assigned && m.assigned > 0

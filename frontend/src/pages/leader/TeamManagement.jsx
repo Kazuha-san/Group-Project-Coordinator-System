@@ -67,11 +67,10 @@ function MemberActionsMenu({ member, teamMembers, onMakeLeader, onRemove, onTran
               </button>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   const targetName = member.name || member.email || 'this member'
-                  if (!window.confirm(`Remove ${targetName} from this project?`)) return
                   closeMenu()
-                  onRemove(member.id)
+                  await onRemove(member.id)
                 }}
                 className="w-full text-left px-4 py-3 text-sm font-semibold text-[#b91c1c] hover:bg-[#fff1f2]"
               >
@@ -86,13 +85,14 @@ function MemberActionsMenu({ member, teamMembers, onMakeLeader, onRemove, onTran
 }
 
 export default function TeamManagement() {
-  const { members: teamMembers, removeMember, user: currentUser } = useApp()
+  const { members: teamMembers, removeMember, fetchMembers, user: currentUser } = useApp()
   const { showToast } = useToast()
   const [showInvite, setShowInvite] = useState(false)
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteSuggestions, setInviteSuggestions] = useState([])
   const [searching, setSearching] = useState(false)
   const [inviting, setInviting] = useState(false)
+  const selectedEmailRef = useRef(null)
 
   const projectId = window.location.pathname.match(/\/project\/([^/]+)/)?.[1]
 
@@ -107,6 +107,13 @@ export default function TeamManagement() {
     }
 
     if (query.length < 2) {
+      setInviteSuggestions([])
+      setSearching(false)
+      return
+    }
+
+    // If the current inviteEmail matches a recently-selected suggestion, skip searching
+    if (inviteEmail.trim() && selectedEmailRef.current && inviteEmail.trim().toLowerCase() === selectedEmailRef.current.toLowerCase()) {
       setInviteSuggestions([])
       setSearching(false)
       return
@@ -140,12 +147,18 @@ export default function TeamManagement() {
     if (!email || !projectId) return
     setInviting(true)
     try {
-      await teamApi.inviteByEmail(projectId, email)
+      const response = await teamApi.inviteByEmail(projectId, email)
       showToast(`${email} has been invited!`, 'success')
       setShowInvite(false)
-      // The AppContext will refetch members on next project selection
-      // Force a refresh by calling window reload or re-fetch
-      window.location.reload()
+      setInviteEmail('')
+      setInviteSuggestions([])
+      
+      // Refresh the team members list so the UI updates (no full reload)
+      try {
+        await fetchMembers(projectId)
+      } catch (err) {
+        console.error('Failed to refresh members after invite:', err)
+      }
     } catch (err) {
       const msg = err.message?.includes('already') ? 'User is already a member.' : 'Failed to invite user.'
       showToast(msg, 'error')
@@ -166,14 +179,39 @@ export default function TeamManagement() {
     try {
       await teamApi.transferLeader(projectId, memberId, currentUser.id)
       showToast('Leadership transferred!', 'success')
-      window.location.reload()
     } catch {
       showToast('Failed to transfer leadership.', 'error')
     }
   }
 
   const handleMakeLeader = async (memberId) => {
-    await handleTransferRole(memberId)
+    try {
+      await handleTransferRole(memberId)
+    } catch {
+      showToast('Failed to make member a leader.', 'error')
+    }
+  }
+
+  const handleRemoveMember = async (memberId) => {
+    try {
+      // Prefer context helper if available, but fall back to direct API call
+      if (typeof removeMember === 'function') {
+        await removeMember(memberId)
+      } else {
+        if (!projectId || !currentUser?.id) throw new Error('Missing project or user')
+        await teamApi.remove(projectId, memberId, currentUser.id)
+      }
+      // Refresh members list
+      try {
+        await fetchMembers(projectId)
+      } catch (err) {
+        console.error('Failed to refresh members after removal:', err)
+      }
+      showToast('Member removed successfully.', 'success')
+    } catch (err) {
+      console.error('Failed to remove member:', err)
+      showToast('Failed to remove member.', 'error')
+    }
   }
 
   // Role editing state
@@ -220,7 +258,6 @@ export default function TeamManagement() {
       }
       showToast('Roles and skills updated successfully!', 'success')
       setShowEditRoles(false)
-      window.location.reload()
     } catch (err) {
       console.error('Failed to update roles:', err)
       showToast('Failed to update roles. Please try again.', 'error')
@@ -288,7 +325,7 @@ export default function TeamManagement() {
                     member={m}
                     teamMembers={teamMembers}
                     onMakeLeader={handleMakeLeader}
-                    onRemove={removeMember}
+                    onRemove={handleRemoveMember}
                     onTransferRole={handleTransferRole}
                   />
                 )}
@@ -321,7 +358,11 @@ export default function TeamManagement() {
                     placeholder="student@school.edu"
                     type="email"
                     value={inviteEmail}
-                    onChange={e => setInviteEmail(e.target.value)}
+                    onChange={e => {
+                      // clear recent-selection guard when user types
+                      selectedEmailRef.current = null
+                      setInviteEmail(e.target.value)
+                    }}
                   />
 
                   {searching && (
@@ -332,21 +373,24 @@ export default function TeamManagement() {
                 {inviteSuggestions.length > 0 && (
                   <div className="mt-2 max-h-[220px] overflow-y-auto rounded-xl border border-[#e2dfff] bg-white shadow-sm">
                     {inviteSuggestions.map(user => (
-                      <button
+                      <div
                         key={user.id}
-                        type="button"
-                        onClick={() => {
-                          setInviteEmail(user.email || '')
-                          setInviteSuggestions([])
-                        }}
-                        className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left hover:bg-[#f2f3ff] transition-colors border-b border-[#f1f5f9] last:border-0"
+                        onClick={(e) => {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            const emailToUse = user.email || ''
+                            selectedEmailRef.current = emailToUse
+                            setInviteEmail(emailToUse)
+                            setInviteSuggestions([])
+                          }}
+                        className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left hover:bg-[#f2f3ff] cursor-pointer border-b border-[#f1f5f9] last:border-0"
                       >
                         <div>
                           <div className="text-sm font-semibold text-[#131b2e]">{user.name || 'Unnamed user'}</div>
                           <div className="text-xs text-[#464555]">{user.email}</div>
                         </div>
                         <span className="text-xs font-bold text-[#4f46e5]">Use</span>
-                      </button>
+                      </div>
                     ))}
                   </div>
                 )}
@@ -361,6 +405,7 @@ export default function TeamManagement() {
             <div className="px-6 py-4 border-t border-[#c7c4d8] bg-[#faf8ff] flex justify-end gap-3">
               <button onClick={resetInviteModal} className="px-4 py-2 text-sm font-medium text-[#515f74] hover:bg-[#f2f3ff] rounded-lg transition-colors">Cancel</button>
               <button
+                type="button"
                 onClick={handleInvite}
                 disabled={!inviteEmail.trim() || inviting}
                 className="px-5 py-2 text-sm font-semibold bg-[#3525cd] text-white rounded-lg hover:bg-[#4f46e5] shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"

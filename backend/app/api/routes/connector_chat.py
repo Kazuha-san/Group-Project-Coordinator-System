@@ -6,6 +6,7 @@ Allows users to ask questions about project connector data (GitHub, Drive, etc.)
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -14,6 +15,7 @@ from app.core.limiter import limiter
 from app.core.auth import get_current_user
 from app.core.gemini import client, flash_config, FLASH_MODEL
 from app.core.supabase import db
+from app.core.memory import get_project_memory
 import asyncio
 import os
 from google.genai import types
@@ -25,19 +27,7 @@ AI_REQUEST_TIMEOUT_SECONDS = float(os.environ.get("AI_REQUEST_TIMEOUT_SECONDS", 
 MAX_MESSAGE_LENGTH = 2000
 MAX_HISTORY_LENGTH = 10
 
-# Chat-specific Gemini config (plain text responses)
-chat_config = types.GenerateContentConfig(
-    temperature=0.4,
-    max_output_tokens=1024,
-    system_instruction=(
-        "You are a project intelligence assistant for Nexus Connect. "
-        "You have access to the team's connected tool data shown below. "
-        "Answer the user's questions about their project's GitHub activity, "
-        "Drive documents, and any other connected data concisely and helpfully. "
-        "Do not make up data that is not in the context. "
-        "If data is not available say so clearly."
-    )
-)
+# Chat-specific Gemini config will be created dynamically with project context
 
 # Request/Response Models
 class ChatMessage(BaseModel):
@@ -252,11 +242,58 @@ async def connector_chat(
         if not is_member:
             raise HTTPException(status_code=403, detail="You are not a member of this project")
         
-        # 2. Fetch connector snapshots
+        # 2. Fetch project data for context
+        # Fetch members with github usernames
+        members_res = db.table("project_members") \
+            .select("user_id, role, users(name, github_username)") \
+            .eq("project_id", project_id) \
+            .execute()
+        members_rows = members_res.data or []
+        
+        member_mapping = "\n".join(
+            f"  - {(m.get('users') or {}).get('name', 'Unknown')} "
+            f"(github: {(m.get('users') or {}).get('github_username') or 'not linked'})"
+            for m in members_rows
+        )
+        
+        # Fetch basic project state
+        project_res = db.table("projects").select("name, deadline").eq("id", project_id).maybe_single().execute()
+        project_data = project_res.data or {}
+        
+        # Fetch memory for health context
+        memory = await get_project_memory(project_id)
+        realtime = memory.get('realtime', {})
+        periodic = memory.get('periodic', {})
+        tasks_data = realtime.get('tasks', {})
+        project_health = realtime.get('project', {}).get('health', 'unknown')
+        last_bottleneck = periodic.get('agent_history', {}).get('last_bottleneck', {})
+        bottleneck_summary = ', '.join(last_bottleneck.get('findings', [])[:2]) or 'No recent analysis'
+        
+        # Calculate days remaining
+        days_remaining = None
+        if project_data.get('deadline'):
+            deadline_date = datetime.fromisoformat(project_data['deadline'].replace('Z', '+00:00'))
+            days_remaining = max(0, (deadline_date - datetime.now(deadline_date.tzinfo)).days)
+        
+        # Build project context
+        project_context = f"""
+Project: {project_data.get('name', 'Unknown')}
+Deadline: {project_data.get('deadline', 'No deadline set')}
+Overall progress: {tasks_data.get('progress_pct', 0)}% of tasks complete
+Days remaining: {days_remaining if days_remaining is not None else 'Not set'}
+        
+Team members and their GitHub usernames:
+{member_mapping}
+        
+Project health from last analysis: {project_health}
+Last bottleneck findings: {bottleneck_summary}
+"""
+        
+        # 3. Fetch connector snapshots
         snapshots = await _get_latest_snapshots(project_id)
         
-        # 3. Build context string
-        context_parts = []
+        # 4. Build context string
+        context_parts = [project_context]  # Start with project context
         connectors_used = []
         
         if snapshots.get("github"):
@@ -273,17 +310,46 @@ async def connector_chat(
         
         connector_context = "\n\n".join(context_parts) if context_parts else "No connector data available for this project."
         
-        # 4. Build conversation history
+        # 5. Build conversation history
         history_context = _format_history(chat_request.history)
         
-        # 5. Call Gemini
-        # Build the prompt
+        # 6. Create dynamic system instruction with project context
+        dynamic_system_instruction = f"""
+You are the NexusConnect project intelligence assistant — a smart analyst helping a student project team understand their external tool activity.
+
+{project_context}
+
+Connected tool data is provided below. Use it to answer questions specifically about this team's activity.
+
+Rules:
+- Always connect commit authors or Drive contributors back to the team member names above
+- When asked about a specific member, look for their GitHub username or Drive contributor name in the data
+- If data is not available for something, say so clearly — never invent activity
+- Be direct and specific — students want to know what actually happened, not general advice
+- If asked about progress or health, combine the task data above with the connector activity below
+- Keep answers concise — 3-5 sentences unless detail is specifically requested
+"""
+        
+        # Create dynamic chat config
+        dynamic_chat_config = types.GenerateContentConfig(
+            temperature=0.4,
+            max_output_tokens=1024,
+            system_instruction=dynamic_system_instruction
+        )
+        
+        # 7. Call Gemini
+        # Build the prompt with connector data
         prompt_parts = []
         if connector_context:
-            prompt_parts.append(f"Here is the current connector data:\n\n{connector_context}")
+            # Check if we have actual connector data (not just project context)
+            has_connector_data = any(connector in connector_context for connector in ["=== GITHUB DATA ===", "=== DRIVE DATA ==="])
+            if has_connector_data:
+                prompt_parts.append(f"=== CONNECTED TOOL DATA ===\n\n{connector_context}")
+            else:
+                prompt_parts.append(f"=== PROJECT DATA ===\n\n{connector_context}")
         
         if history_context:
-            prompt_parts.append(f"Here is the conversation history:\n\n{history_context}")
+            prompt_parts.append(f"=== CONVERSATION HISTORY ===\n\n{history_context}")
         
         prompt_parts.append(f"User question: {chat_request.message}")
         prompt_parts.append("Please provide a helpful answer based on the available data.")
@@ -295,7 +361,7 @@ async def connector_chat(
                 client.aio.models.generate_content(
                     model=FLASH_MODEL,
                     contents=full_prompt,
-                    config=chat_config
+                    config=dynamic_chat_config
                 ),
                 timeout=AI_REQUEST_TIMEOUT_SECONDS
             )
@@ -306,11 +372,11 @@ async def connector_chat(
             print(f"Gemini API error: {e}")
             assistant_response = "I'm having trouble accessing the data right now. Please try again."
         
-        # 6. Save messages to database
+        # 8. Save messages to database
         await _save_chat_message(project_id, user_id, "user", chat_request.message)
         await _save_chat_message(project_id, user_id, "assistant", assistant_response)
         
-        # 7. Return response
+        # 9. Return response
         return ChatResponse(
             response=assistant_response,
             connectors_used=connectors_used
@@ -338,11 +404,14 @@ async def get_chat_history(
         if not is_member:
             raise HTTPException(status_code=403, detail="You are not a member of this project")
         
-        # Get last 20 messages for this user+project
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+
+        # Get recent messages for this user+project from the last 24 hours
         result = db.table("connector_chat_messages") \
             .select("role, message, created_at") \
             .eq("project_id", project_id) \
             .eq("user_id", user_id) \
+            .gte("created_at", cutoff) \
             .order("created_at", desc=False) \
             .limit(20) \
             .execute()

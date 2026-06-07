@@ -77,7 +77,9 @@ export default function AIAssistantPulse() {
 
   // Render chat panel
   const ChatPanel = () => (
-    <div className="fixed bottom-28 right-8 w-[380px] h-[520px] bg-white rounded-2xl shadow-2xl border border-gray-200 flex flex-col z-50 overflow-hidden animate-slide-up">
+    <div 
+      className={`fixed bottom-28 right-8 w-[380px] h-[520px] bg-white rounded-2xl shadow-2xl border border-gray-200 flex flex-col z-50 overflow-hidden transition-all duration-300 ${isPanelOpen ? 'opacity-100 scale-100 pointer-events-auto' : 'opacity-0 scale-95 pointer-events-none'}`}
+    >
       {/* Header */}
       <div className="px-5 py-4 border-b border-gray-100 bg-gradient-to-r from-indigo-50 to-purple-50 flex justify-between items-center shrink-0">
         <div className="flex items-center gap-3">
@@ -212,7 +214,7 @@ export default function AIAssistantPulse() {
   return (
     <>
       {!isPanelOpen && <FloatingButton />}
-      {isPanelOpen && <ChatPanel />}
+      <ChatPanel />
       
       {/* Agentic Modal */}
       <AgenticModal

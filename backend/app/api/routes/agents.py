@@ -225,14 +225,17 @@ async def get_member_progress(
                 commits = github_snapshot.get("commits") or []
                 pull_requests = github_snapshot.get("pull_requests") or []
                 
-                # Filter commits for this user (PushEvent)
+                # Filter commits for this user. GitHub 'PushEvent' is not scored
+                # by our activity index, so treat matching commits as lightweight
+                # `PullRequestReviewEvent` (action: reviewed) to conservatively
+                # register activity (+1) without inflating merged PR scores.
                 for commit in commits:
                     author_login = ((commit.get("author") or {}).get("login") or "").lower()
                     author_name = ((commit.get("author") or {}).get("name") or "").lower()
                     if author_login == github_username or (member_name and author_name in member_name):
                         member_github_events.append({
-                            "type": "PushEvent",
-                            "action": "pushed",
+                            "type": "PullRequestReviewEvent",
+                            "action": "reviewed",
                         })
                 
                 # Filter PRs for this user (PullRequestEvent)
@@ -281,6 +284,7 @@ async def get_member_progress(
                 "role": member_role,
                 "role_badge": member.get("role_badge") or (member_role == "leader" and "Leader") or "Member",
                 "skill_description": member.get("skill_description") or "",
+                "tasks": member_tasks if member_tasks else [],  # Include member's tasks for display
                 **progress,
             })
         

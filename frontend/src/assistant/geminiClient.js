@@ -4,7 +4,7 @@
 // ==================== CONFIGURATION ====================
 const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY;
 const GEMINI_FLASH_MODEL = 'gemini-2.0-flash';
-const GEMINI_PRO_MODEL = 'gemini-1.5-pro';
+const GEMINI_PRO_MODEL = 'gemini-2.0-flash';
 
 // ==================== UTILITY FUNCTIONS ====================
 const callGemini = async (model, prompt) => {
@@ -81,7 +81,7 @@ export const enhanceDescription = async (prompt) => {
 
 /**
  * Stream Gemini response for real-time typing effect
- * @param {string} model - 'gemini-1.5-flash' or 'gemini-1.5-pro'
+ * @param {string} model - 'gemini-2.0-flash' or other Gemini model name
  * @param {string} prompt - The prompt
  * @param {function} onChunk - Callback for each chunk of text
  * @returns {Promise<string>} - Complete response
@@ -124,24 +124,24 @@ export const streamGeminiResponse = async (model, prompt, onChunk) => {
       const { done, value } = await reader.read();
       if (done) break;
       
-      const chunk = decoder.decode(value);
-      const lines = chunk.split('\n');
+      const chunk = decoder.decode(value, { stream: true });
       
-      for (const line of lines) {
-        if (line.startsWith('data: ')) {
+      try {
+        // Gemini streams as JSON array chunks — parse each complete JSON object
+        const jsonMatches = chunk.match(/\{[^{}]*"text"[^{}]*\}/g) || [];
+        for (const match of jsonMatches) {
           try {
-            const data = JSON.parse(line.slice(6));
-            if (data.candidates && data.candidates[0] && data.candidates[0].content) {
-              const text = data.candidates[0].content.parts[0].text;
-              if (text) {
-                fullResponse += text;
-                onChunk(text);
-              }
+            const data = JSON.parse(match);
+            if (data.text) {
+              fullResponse += data.text;
+              onChunk(data.text);
             }
           } catch (e) {
-            // Skip invalid JSON lines
+            // skip malformed chunks
           }
         }
+      } catch (e) {
+        // skip unparseable chunks
       }
     }
     

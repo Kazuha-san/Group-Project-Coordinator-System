@@ -52,7 +52,6 @@ export default function CreateProjectWizard({ onClose }) {
     connectorLinks: {},
   })
   // Guided fields for enhancement - now always visible as input fields
-  const [endGoal, setEndGoal] = useState('')
   const [technologies, setTechnologies] = useState('')
   const [whatNeedsBuilt, setWhatNeedsBuilt] = useState('')
   const [knownConstraints, setKnownConstraints] = useState('')
@@ -101,7 +100,6 @@ export default function CreateProjectWizard({ onClose }) {
     try {
       const prompt = ENHANCE_PROJECT_DESCRIPTION_PROMPT(
         formData.description || '',
-        endGoal || '',
         technologies || '',
         whatNeedsBuilt || '',
         knownConstraints || ''

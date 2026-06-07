@@ -15,9 +15,6 @@ class BroadcastCreateRequest(BaseModel):
     type: str = Field(..., max_length=50)
     title: str = Field(..., min_length=1, max_length=200)
     content: Optional[str] = None
-    file_url: Optional[str] = None
-    file_name: Optional[str] = None
-    file_type: Optional[str] = None
     pinned: Optional[bool] = False
 
 
@@ -104,9 +101,6 @@ async def create_broadcast(project_id: str, body: BroadcastCreateRequest, curren
         "type": body.type,
         "title": body.title,
         "content": body.content,
-        "file_url": body.file_url,
-        "file_name": body.file_name,
-        "file_type": body.file_type,
         "pinned": body.pinned,
     }
     

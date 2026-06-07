@@ -118,12 +118,14 @@ export default function TimelineWorkspace() {
 
     for (let day = 1; day <= totalDays; day++) {
       const isoDate = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+      const dayMarkers = markers.filter(marker => String(marker.date).slice(0, 10) === isoDate)
       cells.push({
         dayNum: day,
         isCurrentMonth: true,
         date: isoDate,
         isToday: isoDate === new Date().toISOString().slice(0, 10),
-        markers: markers.filter(marker => String(marker.date).slice(0, 10) === isoDate),
+        markers: dayMarkers,
+        eventCount: dayMarkers.length,
       })
     }
 
@@ -189,61 +191,74 @@ export default function TimelineWorkspace() {
         )}
       </section>
 
-      <section className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm overflow-hidden">
-        <div className="flex flex-col gap-4 border-b border-[#c7c4d8] p-6 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="text-2xl font-semibold text-[#131b2e]">{monthTitle}</h3>
-            <p className="text-sm text-[#515f74] mt-1">Calendar markers update from the timeline agent every 12 hours.</p>
+      <div className="flex flex-col lg:flex-row gap-6">
+        {/* Left side: 3/4 width - Calendar */}
+        <section className="flex-1 bg-white rounded-xl border border-[#c7c4d8] shadow-sm overflow-hidden">
+          <div className="flex flex-col gap-4 border-b border-[#c7c4d8] p-6 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="text-2xl font-semibold text-[#131b2e]">{monthTitle}</h3>
+              <p className="text-sm text-[#515f74] mt-1">Calendar markers update from the timeline agent every 12 hours.</p>
+            </div>
+            <div className="flex items-center gap-2 rounded-lg border border-[#c7c4d8] bg-[#faf8ff] p-1">
+              <button onClick={() => setMonthOffset(prev => prev - 1)} className="p-2 hover:bg-[#f2f3ff] rounded-md transition-colors" aria-label="Previous month"><span className="material-symbols-outlined">chevron_left</span></button>
+              <button onClick={() => setMonthOffset(0)} className="px-4 py-2 text-sm font-semibold hover:bg-[#f2f3ff] rounded-md transition-colors text-[#131b2e]">Today</button>
+              <button onClick={() => setMonthOffset(prev => prev + 1)} className="p-2 hover:bg-[#f2f3ff] rounded-md transition-colors" aria-label="Next month"><span className="material-symbols-outlined">chevron_right</span></button>
+            </div>
           </div>
-          <div className="flex items-center gap-2 rounded-lg border border-[#c7c4d8] bg-[#faf8ff] p-1">
-            <button onClick={() => setMonthOffset(prev => prev - 1)} className="p-2 hover:bg-[#f2f3ff] rounded-md transition-colors" aria-label="Previous month"><span className="material-symbols-outlined">chevron_left</span></button>
-            <button onClick={() => setMonthOffset(0)} className="px-4 py-2 text-sm font-semibold hover:bg-[#f2f3ff] rounded-md transition-colors text-[#131b2e]">Today</button>
-            <button onClick={() => setMonthOffset(prev => prev + 1)} className="p-2 hover:bg-[#f2f3ff] rounded-md transition-colors" aria-label="Next month"><span className="material-symbols-outlined">chevron_right</span></button>
-          </div>
-        </div>
 
-        <div className="grid grid-cols-7 border-b border-[#c7c4d8] bg-[#f2f3ff]">
-          {DAY_LABELS.map(day => (
-            <div key={day} className="py-3 text-center text-sm font-bold text-[#515f74]">{day}</div>
-          ))}
-        </div>
-        <div className="grid grid-cols-7 auto-rows-[132px] bg-[#faf8ff]">
-          {calendarCells.map((cell, index) => (
-            <div key={index} className={`border-r border-b border-[#c7c4d8] p-2 text-sm ${cell.isCurrentMonth ? 'text-[#131b2e]' : 'text-[#515f74]/40'} ${cell.isToday ? 'bg-[#eaedff]/60 font-bold' : ''}`}>
-              <span className={cell.isToday ? 'inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#3525cd] text-white' : ''}>{cell.dayNum}</span>
-              <div className="mt-2 flex max-h-[92px] flex-col gap-1 overflow-y-auto">
-                {cell.markers.map(marker => (
-                  <div key={`${marker.id}-${marker.type}`} className={`truncate rounded border-l-2 px-1.5 py-0.5 text-[10px] font-semibold ${markerStyle(marker.type, marker.status)}`} title={marker.title}>
-                    {marker.title}
+          <div className="grid grid-cols-7 border-b border-[#c7c4d8] bg-[#f2f3ff]">
+            {DAY_LABELS.map(day => (
+              <div key={day} className="py-3 text-center text-sm font-bold text-[#515f74]">{day}</div>
+            ))}
+          </div>
+          <div className="grid grid-cols-7 auto-rows-[132px] bg-[#faf8ff]">
+            {calendarCells.map((cell, index) => (
+              <div key={index} className={`border-r border-b border-[#c7c4d8] p-2 text-sm relative ${cell.isCurrentMonth ? 'text-[#131b2e]' : 'text-[#515f74]/40'} ${cell.isToday ? 'bg-[#eaedff]/60 font-bold' : ''}`}>
+                <div className="flex items-center justify-between">
+                  <span className={cell.isToday ? 'inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#3525cd] text-white' : ''}>{cell.dayNum}</span>
+                  {cell.eventCount > 0 && (
+                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#3525cd] text-[10px] font-bold text-white">
+                      {cell.eventCount}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-2 flex max-h-[92px] flex-col gap-1 overflow-y-auto">
+                  {cell.markers.map((marker, markerIndex) => (
+                    <div key={`${marker.id}-${markerIndex}`} className={`truncate rounded border-l-2 px-1.5 py-0.5 text-[10px] font-semibold ${markerStyle(marker.type, marker.status)}`} title={marker.title}>
+                      {marker.title}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Right side: 1/4 width - Milestones Archive */}
+        <aside className="w-full lg:w-80 flex-shrink-0 space-y-6">
+          <section className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm p-6">
+            <div className="mb-4">
+              <h3 className="text-2xl font-semibold text-[#131b2e]">Milestones Achieved</h3>
+              <p className="text-sm text-[#515f74] mt-1">A record of what has already happened, generated by the summariser flow.</p>
+            </div>
+            <div className="space-y-3">
+              {achieved.length > 0 ? achieved.map((item, index) => (
+                <div key={`${item.title}-${index}`} className="rounded-lg border border-[#eaedff] bg-[#faf8ff] p-4">
+                  <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                    <h4 className="text-sm font-semibold text-[#131b2e]">{item.title}</h4>
+                    <time className="text-xs font-bold text-[#515f74]">{formatDate(item.date, { month: 'short', day: 'numeric', year: 'numeric' })}</time>
                   </div>
-                ))}
-              </div>
+                  <p className="mt-2 text-sm leading-6 text-[#464555]">{item.summary}</p>
+                </div>
+              )) : (
+                <div className="rounded-lg border border-dashed border-[#c7c4d8] bg-[#faf8ff] p-4 text-sm text-[#515f74]">
+                  No achieved milestones have been recorded yet.
+                </div>
+              )}
             </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm p-6">
-        <div className="mb-4">
-          <h3 className="text-2xl font-semibold text-[#131b2e]">Milestones Achieved</h3>
-          <p className="text-sm text-[#515f74] mt-1">A record of what has already happened, generated by the summariser flow.</p>
-        </div>
-        <div className="space-y-3">
-          {achieved.length > 0 ? achieved.map((item, index) => (
-            <div key={`${item.title}-${index}`} className="rounded-lg border border-[#eaedff] bg-[#faf8ff] p-4">
-              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                <h4 className="text-sm font-semibold text-[#131b2e]">{item.title}</h4>
-                <time className="text-xs font-bold text-[#515f74]">{formatDate(item.date, { month: 'short', day: 'numeric', year: 'numeric' })}</time>
-              </div>
-              <p className="mt-2 text-sm leading-6 text-[#464555]">{item.summary}</p>
-            </div>
-          )) : (
-            <div className="rounded-lg border border-dashed border-[#c7c4d8] bg-[#faf8ff] p-4 text-sm text-[#515f74]">
-              No achieved milestones have been recorded yet.
-            </div>
-          )}
-        </div>
-      </section>
+          </section>
+        </aside>
+      </div>
     </div>
   )
 }

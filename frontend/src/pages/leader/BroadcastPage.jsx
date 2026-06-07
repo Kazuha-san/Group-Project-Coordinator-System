@@ -104,27 +104,6 @@ export default function BroadcastPage() {
       <h3 className="text-xl font-bold text-gray-900 mb-2">{b.title}</h3>
       {b.content && <p className="text-gray-700 whitespace-pre-wrap mb-4">{b.content}</p>}
       
-      {b.file_url && (
-        <div className="mt-4 border border-gray-200 rounded-lg p-4 flex items-center justify-between bg-gray-50">
-          <div className="flex items-center gap-3 overflow-hidden">
-            <span className="material-symbols-outlined text-[#3525cd]">
-              {b.type === 'image' ? 'image' : 'draft'}
-            </span>
-            <span className="text-sm font-medium text-gray-800 truncate">{b.file_name || 'Attached file'}</span>
-          </div>
-          <a href={b.file_url} target="_blank" rel="noopener noreferrer" className="text-sm text-[#3525cd] hover:underline font-medium flex items-center shrink-0 ml-4">
-            <span className="material-symbols-outlined text-sm mr-1">download</span>
-            Download
-          </a>
-        </div>
-      )}
-      
-      {b.type === 'image' && b.file_url && (
-        <div className="mt-4 rounded-lg overflow-hidden border border-gray-200">
-          <img src={b.file_url} alt={b.file_name || 'Broadcast image'} className="max-h-96 object-contain w-full bg-gray-50" />
-        </div>
-      )}
-      
       <div className="mt-6 flex items-center gap-2 border-t border-gray-100 pt-4">
         {b.users?.avatar_url ? (
           <img src={b.users.avatar_url} alt="" className="w-6 h-6 rounded-full" />

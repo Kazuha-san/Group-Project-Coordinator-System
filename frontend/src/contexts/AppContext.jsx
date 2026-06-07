@@ -543,15 +543,18 @@ function AppProvider({ children }) {
 
       const project = await projectApi.get(projectId)
       const projectMembers = Array.isArray(project?.project_members) ? project.project_members : []
-      setMembers(projectMembers.map(member => ({
+      const membersData = projectMembers.map(member => ({
         ...(member.users || {}),
         role: member.role,
         joined_at: member.joined_at,
-      })))
+      }))
+      setMembers(membersData)
+      console.log('Members fetched:', membersData.length, 'members')
+      return membersData
     } catch (err) {
       console.error('Error fetching members:', err)
     }
-  }, [user])
+  }, [user, activeProjectId, projectApi])
 
   const addMember = useCallback(async (member) => {
     // Managed via TeamManagement.jsx lookup and call
@@ -1408,7 +1411,7 @@ function AppProvider({ children }) {
     // Tasks / Kanban
     kanbanColumns, addTask, updateTask, moveTask, updateTaskProgress,
     // Team
-    members, addMember, removeMember, leaveProject,
+    members, addMember, removeMember, leaveProject, fetchMembers,
     // Conflicts
     conflictList, resolveConflict, updateConflictStatus, getConflictById, sendConflictMessage, fetchConflicts,
     // Notifications

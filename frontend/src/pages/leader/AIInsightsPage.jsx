@@ -5,7 +5,7 @@ import { useToast } from '@/contexts/ToastContext'
 import { aiApi } from '@/services/api'
 
 // ─────────────────────────────────────────────
-// Helper functions
+// Helpers
 // ─────────────────────────────────────────────
 
 function getHealthStatus(overallProgress, expectedProgress, openConflicts) {
@@ -17,10 +17,10 @@ function getHealthStatus(overallProgress, expectedProgress, openConflicts) {
 
 function getHealthBadge(healthStatus) {
   const configs = {
-    on_track: { bg: '#f0fdf4', text: '#059669', label: 'On Track' },
-    behind: { bg: '#fffbeb', text: '#92400e', label: 'Behind Schedule' },
-    at_risk: { bg: '#fffbeb', text: '#92400e', label: 'At Risk' },
-    critical: { bg: '#fef2f2', text: '#ba1a1a', label: 'Critical' }
+    on_track:  { bg: '#f0fdf4', text: '#059669', label: 'On Track' },
+    behind:    { bg: '#fffbeb', text: '#92400e', label: 'Behind Schedule' },
+    at_risk:   { bg: '#fffbeb', text: '#92400e', label: 'At Risk' },
+    critical:  { bg: '#fef2f2', text: '#ba1a1a', label: 'Critical' },
   }
   return configs[healthStatus] || configs.on_track
 }
@@ -32,8 +32,7 @@ function getTodayDateString() {
 function getRemainingRefreshes(projectId) {
   const key = `nexus_report_refreshes_${projectId}_${getTodayDateString()}`
   const stored = localStorage.getItem(key)
-  const count = stored ? parseInt(stored, 10) : 0
-  return Math.max(0, 2 - count)
+  return Math.max(0, 2 - (stored ? parseInt(stored, 10) : 0))
 }
 
 function incrementRefreshCount(projectId) {
@@ -43,197 +42,396 @@ function incrementRefreshCount(projectId) {
 }
 
 function getCachedReport(projectId) {
-  const key = `nexus_ai_report_${projectId}`
-  const cached = localStorage.getItem(key)
-  if (!cached) return null
   try {
+    const cached = localStorage.getItem(`nexus_ai_report_${projectId}`)
+    if (!cached) return null
     const parsed = JSON.parse(cached)
-    const age = Date.now() - new Date(parsed.cachedAt).getTime()
-    if (age < 24 * 60 * 60 * 1000) {
-      return parsed.data
-    }
+    if (Date.now() - new Date(parsed.cachedAt).getTime() < 24 * 60 * 60 * 1000) return parsed.data
     return null
-  } catch {
-    return null
-  }
+  } catch { return null }
 }
 
 function cacheReport(projectId, data) {
-  const key = `nexus_ai_report_${projectId}`
-  localStorage.setItem(key, JSON.stringify({ data, cachedAt: new Date().toISOString() }))
+  localStorage.setItem(`nexus_ai_report_${projectId}`, JSON.stringify({ data, cachedAt: new Date().toISOString() }))
+}
+
+function downloadTxt(content, filename) {
+  const blob = new Blob([content], { type: 'text/plain' })
+  const url  = URL.createObjectURL(blob)
+  const a    = document.createElement('a')
+  a.href = url; a.download = filename; a.click()
+  URL.revokeObjectURL(url)
 }
 
 // ─────────────────────────────────────────────
-// Components
+// Summary parsers
+// ─────────────────────────────────────────────
+
+function parseLeaderNextStep(summary) {
+  if (!summary) return null
+  const match = summary.match(/Leader next step\s*\n([\s\S]*?)(?=\n[A-Z][a-zA-Z ]+\n|\n[A-Z][a-z]+ [a-z]|$)/i)
+  return match ? match[1].trim() : null
+}
+
+function parseSummarySection(summary, sectionName) {
+  if (!summary) return null
+  const regex = new RegExp(`${sectionName}\\s*\\n([\\s\\S]*?)(?=\\n[A-Z][a-zA-Z ]+\\n|\\n[A-Z][a-z]+ [a-z]|$)`, 'i')
+  const match = summary.match(regex)
+  return match ? match[1].trim() : null
+}
+
+function parseProjectMemory(summary) {
+  if (!summary) return {}
+  const recentlyCompleted = []
+  const completedSection = summary.match(/Recently completed:\n([\s\S]*?)(?=\nProject health|\n[A-Z])/i)
+  if (completedSection) {
+    completedSection[1].split('\n').filter(l => l.trim().startsWith('-')).forEach(line => {
+      const m = line.match(/- '(.+?)' by (.+)/)
+      if (m) recentlyCompleted.push({ task: m[1], member: m[2] })
+    })
+  }
+  return {
+    recentlyCompleted,
+    lastEvent:      summary.match(/Last event: (.+)/)?.[1]?.trim()      || null,
+    lastBottleneck: summary.match(/Last bottleneck analysis found: (.+)/)?.[1]?.trim() || null,
+  }
+}
+
+// ─────────────────────────────────────────────
+// SkeletonCard
+// ─────────────────────────────────────────────
+
+function SkeletonCard({ height = 'h-32' }) {
+  return <div className={`bg-[#f2f3ff] rounded-xl animate-pulse ${height}`} />
+}
+
+// ─────────────────────────────────────────────
+// HealthVisual
 // ─────────────────────────────────────────────
 
 function HealthVisual({ overallProgress, expectedProgress, daysRemaining }) {
   return (
     <div className="space-y-3">
-      <div className="space-y-2">
+      <div className="space-y-1.5">
         <div className="flex justify-between text-xs text-[#515f74]">
-          <span>Actual</span>
-          <span>{overallProgress}% Complete</span>
+          <span>Actual</span><span>{overallProgress}% Complete</span>
         </div>
         <div className="w-full bg-[#f2f3ff] rounded-full h-3 overflow-hidden">
-          <div className="bg-[#4f46e5] h-3 rounded-full" style={{ width: `${overallProgress}%` }}></div>
+          <div className="bg-[#4f46e5] h-3 rounded-full transition-all duration-500" style={{ width: `${overallProgress}%` }} />
         </div>
       </div>
-      <div className="space-y-2">
+      <div className="space-y-1.5">
         <div className="flex justify-between text-xs text-[#515f74]">
-          <span>Expected</span>
-          <span>{expectedProgress}% Expected</span>
+          <span>Expected</span><span>{expectedProgress}% Expected</span>
         </div>
         <div className="w-full bg-[#f2f3ff] rounded-full h-3 overflow-hidden">
-          <div className="bg-[#c7c4d8] h-3 rounded-full" style={{ width: `${expectedProgress}%` }}></div>
+          <div className="bg-[#c7c4d8] h-3 rounded-full transition-all duration-500" style={{ width: `${expectedProgress}%` }} />
         </div>
       </div>
       <div className="flex gap-4 pt-2 border-t border-[#e9e9f0]">
-        <div className="flex-1 text-center">
-          <div className="text-sm font-bold text-[#131b2e]">{overallProgress}%</div>
-          <div className="text-xs text-[#6b7280]">Complete</div>
-        </div>
-        <div className="flex-1 text-center">
-          <div className="text-sm font-bold text-[#131b2e]">{expectedProgress}%</div>
-          <div className="text-xs text-[#6b7280]">Expected</div>
-        </div>
-        <div className="flex-1 text-center">
-          <div className="text-sm font-bold text-[#131b2e]">{daysRemaining}</div>
-          <div className="text-xs text-[#6b7280]">Days Left</div>
-        </div>
-      </div>
-      <div className="flex items-center gap-2">
-        <div className="w-2 h-2 rounded-full bg-[#059669]"></div>
-        <span className="text-sm font-medium text-[#131b2e]">On Track</span>
+        {[
+          { val: `${overallProgress}%`, label: 'Complete' },
+          { val: `${expectedProgress}%`, label: 'Expected' },
+          { val: daysRemaining, label: 'Days Left' },
+        ].map(({ val, label }) => (
+          <div key={label} className="flex-1 text-center">
+            <div className="text-sm font-bold text-[#131b2e]">{val}</div>
+            <div className="text-xs text-[#6b7280]">{label}</div>
+          </div>
+        ))}
       </div>
     </div>
   )
 }
 
-function TimelineMilestones({ milestones, warnings, recommendations }) {
-  if (!milestones || !Array.isArray(milestones) || milestones.length === 0) {
-    return (
-      <div className="rounded-xl border border-[#c7c4d8] bg-white p-6 text-center text-sm text-[#515f74]">
-        No milestones defined for this project yet.
+// ─────────────────────────────────────────────
+// LeaderNextStepCard
+// ─────────────────────────────────────────────
+
+function LeaderNextStepCard({ leaderNextStep }) {
+  if (!leaderNextStep) return null
+  return (
+    <div className="bg-white border border-[#c7c4d8] border-l-4 border-l-[#4f46e5] rounded-xl shadow-sm p-5">
+      <div className="flex items-center justify-between mb-2">
+        <div className="flex items-center gap-2">
+          <span className="material-symbols-outlined text-[#4f46e5]">arrow_forward</span>
+          <h4 className="text-base font-semibold text-[#131b2e]">Leader Next Step</h4>
+        </div>
+        <span className="bg-[#f2f3ff] text-[#4f46e5] text-[10px] px-2 py-0.5 rounded-full font-medium">
+          auto-generated
+        </span>
+      </div>
+      <p className="text-sm leading-relaxed text-[#131b2e]">{leaderNextStep}</p>
+    </div>
+  )
+}
+
+// ─────────────────────────────────────────────
+// ProjectCalendar  (proper month grid)
+// ─────────────────────────────────────────────
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTHS   = ['January','February','March','April','May','June','July','August','September','October','November','December']
+
+function sameDay(a, b) {
+  return a.getFullYear() === b.getFullYear() &&
+         a.getMonth()    === b.getMonth()    &&
+         a.getDate()     === b.getDate()
+}
+
+function isoToDate(str) {
+  if (!str) return null
+  const d = new Date(str)
+  return isNaN(d) ? null : d
+}
+
+function ProjectCalendar({ milestones = [], summary = '', deadline, projectStartDate }) {
+  const today     = new Date()
+  const [current, setCurrent] = useState(new Date(today.getFullYear(), today.getMonth(), 1))
+
+  const startLimit    = isoToDate(projectStartDate)
+  const deadlineLimit = isoToDate(deadline)
+
+  const prevMonthStart = new Date(current.getFullYear(), current.getMonth() - 1, 1)
+  const nextMonthStart = new Date(current.getFullYear(), current.getMonth() + 1, 1)
+
+  const canGoPrev = !startLimit    || prevMonthStart >= new Date(startLimit.getFullYear(), startLimit.getMonth(), 1)
+  const canGoNext = !deadlineLimit || nextMonthStart <= new Date(deadlineLimit.getFullYear(), deadlineLimit.getMonth(), 1)
+
+  const memory       = parseProjectMemory(summary)
+  const daysInMonth  = new Date(current.getFullYear(), current.getMonth() + 1, 0).getDate()
+  const firstWeekday = new Date(current.getFullYear(), current.getMonth(), 1).getDay()
+
+  // Build lookup: YYYY-MM-DD → { milestones: [], completed: [] }
+  const dayMap = {}
+  milestones.forEach(m => {
+    const raw = m.target_date || m.due_date
+    if (!raw) return
+    const key = raw.split('T')[0]
+    if (!dayMap[key]) dayMap[key] = { milestones: [], completed: [] }
+    dayMap[key].milestones.push(m)
+  })
+  memory.recentlyCompleted?.forEach(t => {
+    const key = getTodayDateString() // approximation — use today's date since we don't have exact completion date
+    if (!dayMap[key]) dayMap[key] = { milestones: [], completed: [] }
+    dayMap[key].completed.push(t)
+  })
+
+  const deadlineKey = deadline ? deadline.split('T')[0] : null
+
+  const cells = []
+  // Empty prefix cells
+  for (let i = 0; i < firstWeekday; i++) {
+    cells.push(<div key={`e${i}`} className="h-14" />)
+  }
+  // Day cells
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dateStr  = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+    const dayInfo  = dayMap[dateStr] || { milestones: [], completed: [] }
+    const isToday  = sameDay(new Date(current.getFullYear(), current.getMonth(), d), today)
+    const isDeadline = dateStr === deadlineKey
+    const hasMilestone = dayInfo.milestones.length > 0
+    const hasCompleted = dayInfo.completed.length > 0
+
+    const tooltipParts = [
+      ...dayInfo.milestones.map(m => `📍 ${m.title}`),
+      ...dayInfo.completed.map(t => `✅ ${t.task}`),
+      isDeadline ? '🏁 Project Deadline' : null,
+    ].filter(Boolean).join('\n')
+
+    cells.push(
+      <div
+        key={d}
+        title={tooltipParts || undefined}
+        className={`relative h-14 rounded-lg flex flex-col items-center justify-start pt-1.5 cursor-default transition-colors
+          ${isToday     ? 'bg-[#4f46e5] text-white'         : ''}
+          ${isDeadline  ? 'bg-[#fef2f2] border border-[#fecaca]' : ''}
+          ${!isToday && !isDeadline ? 'hover:bg-[#f2f3ff]' : ''}
+        `}
+      >
+        <span className={`text-xs font-medium leading-none
+          ${isToday ? 'text-white' : isDeadline ? 'text-[#ba1a1a]' : 'text-[#131b2e]'}`}>
+          {d}
+        </span>
+        {/* Dot indicators */}
+        <div className="flex gap-0.5 mt-1 flex-wrap justify-center px-1">
+          {hasMilestone && (
+            <span
+              className={`w-1.5 h-1.5 rounded-full flex-shrink-0
+                ${isToday ? 'bg-white' : 'bg-[#4f46e5]'}`}
+            />
+          )}
+          {hasCompleted && (
+            <span
+              className={`w-1.5 h-1.5 rounded-full flex-shrink-0
+                ${isToday ? 'bg-[#a5f3fc]' : 'bg-[#059669]'}`}
+            />
+          )}
+          {isDeadline && !hasMilestone && (
+            <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[#ba1a1a]" />
+          )}
+        </div>
       </div>
     )
   }
 
   return (
-    <div className="space-y-4">
-      <div className="space-y-3">
-        {milestones.map((milestone, i) => (
-          <div key={i} className="flex items-start gap-3">
-            <div className={`w-6 h-6 rounded-full flex items-center justify-center mt-0.5 flex-shrink-0
-              ${milestone.status === 'done' ? 'bg-[#059669] text-white' : 'bg-white border border-[#c7c4d8] text-[#6b7280]'}`}>
-              {milestone.status === 'done' ? (
-                <span className="material-symbols-outlined text-[10px]">check</span>
-              ) : (
-                <span className="material-symbols-outlined text-[10px]">circle</span>
-              )}
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-[#131b2e] truncate pr-2">{milestone.title}</span>
-                {milestone.due_date && (
-                  <span className={`text-xs ${milestone.status !== 'done' && new Date(milestone.due_date) < new Date() ? 'text-[#ba1a1a]' : 'text-[#6b7280]'}`}>
-                    {milestone.due_date.split('T')[0]}
-                  </span>
-                )}
-              </div>
-              {milestone.status !== 'done' && milestone.due_date && (
-                <div className="text-xs text-[#6b7280]">
-                  {new Date(milestone.due_date) < new Date() 
-                    ? `Overdue ${Math.ceil((new Date() - new Date(milestone.due_date)) / (1000 * 60 * 60 * 24))} days`
-                    : `${Math.ceil((new Date(milestone.due_date) - new Date()) / (1000 * 60 * 60 * 24))} days remaining`
-                  }
-                </div>
-              )}
-            </div>
-            {i < milestones.length - 1 && (
-              <div className="absolute w-0.5 bg-[#e9e9f0]" style={{ left: '1.5rem', top: '2rem', bottom: '0' }}></div>
-            )}
+    <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-5">
+      {/* Header */}
+      <div className="flex items-center justify-between mb-4">
+        <h4 className="text-base font-semibold text-[#131b2e]">Project Timeline</h4>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => canGoPrev && setCurrent(prevMonthStart)}
+            disabled={!canGoPrev}
+            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors
+              ${canGoPrev ? 'bg-[#f2f3ff] text-[#4f46e5] hover:bg-[#e0e7ff]' : 'bg-[#f2f3ff] text-[#c7c4d8] cursor-not-allowed'}`}
+          >
+            <span className="material-symbols-outlined text-[16px]">chevron_left</span>
+          </button>
+          <span className="text-sm font-semibold text-[#131b2e] min-w-[110px] text-center">
+            {MONTHS[current.getMonth()]} {current.getFullYear()}
+          </span>
+          <button
+            onClick={() => canGoNext && setCurrent(nextMonthStart)}
+            disabled={!canGoNext}
+            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors
+              ${canGoNext ? 'bg-[#f2f3ff] text-[#4f46e5] hover:bg-[#e0e7ff]' : 'bg-[#f2f3ff] text-[#c7c4d8] cursor-not-allowed'}`}
+          >
+            <span className="material-symbols-outlined text-[16px]">chevron_right</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Weekday headers */}
+      <div className="grid grid-cols-7 mb-1">
+        {WEEKDAYS.map(w => (
+          <div key={w} className="text-center text-[10px] font-semibold text-[#6b7280] py-1 uppercase tracking-wide">
+            {w}
           </div>
         ))}
       </div>
-      
-      {warnings && warnings.length > 0 && (
-        <div className="space-y-2 mt-4 pt-4 border-t border-[#e9e9f0]">
-          <div className="text-xs font-semibold text-[#6b7280] uppercase tracking-wider">Warnings</div>
-          {warnings.map((w, i) => (
-            <div key={i} className="bg-[#fffbeb] border border-[#fde68a] rounded-lg p-3">
-              <div className="flex items-start gap-2">
-                <span className="material-symbols-outlined text-[#92400e] text-[18px] mt-0.5">warning</span>
-                <p className="text-sm text-[#92400e]">{w}</p>
-              </div>
+
+      {/* Day grid */}
+      <div className="grid grid-cols-7 gap-1 mb-4">
+        {cells}
+      </div>
+
+      {/* Legend */}
+      <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-[#e9e9f0]">
+        <div className="flex items-center gap-1.5">
+          <span className="w-2 h-2 rounded-full bg-[#4f46e5] flex-shrink-0" />
+          <span className="text-xs text-[#515f74]">Milestone</span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className="w-2 h-2 rounded-full bg-[#059669] flex-shrink-0" />
+          <span className="text-xs text-[#515f74]">Completed</span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className="w-2 h-2 rounded-full bg-[#ba1a1a] flex-shrink-0" />
+          <span className="text-xs text-[#515f74]">Deadline</span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className="w-5 h-5 rounded-md bg-[#4f46e5] flex-shrink-0" />
+          <span className="text-xs text-[#515f74]">Today</span>
+        </div>
+      </div>
+
+      {/* Last event / bottleneck chips */}
+      {(memory.lastEvent || memory.lastBottleneck) && (
+        <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-[#e9e9f0]">
+          {memory.lastEvent && (
+            <div className="flex items-center gap-1.5 bg-[#f2f3ff] border border-[#c7c4d8] px-2.5 py-1 rounded-lg max-w-xs">
+              <span className="material-symbols-outlined text-[#4f46e5] text-[13px] flex-shrink-0">event</span>
+              <span className="text-xs text-[#515f74] truncate">{memory.lastEvent}</span>
             </div>
-          ))}
+          )}
+          {memory.lastBottleneck && (
+            <div className="flex items-center gap-1.5 bg-[#fffbeb] border border-[#fde68a] px-2.5 py-1 rounded-lg max-w-xs">
+              <span className="material-symbols-outlined text-[#92400e] text-[13px] flex-shrink-0">warning</span>
+              <span className="text-xs text-[#92400e] truncate">{memory.lastBottleneck}</span>
+            </div>
+          )}
         </div>
       )}
 
-      {recommendations && recommendations.length > 0 && (
-        <div className="space-y-2 mt-4 pt-4 border-t border-[#e9e9f0]">
-          <div className="text-xs font-semibold text-[#6b7280] uppercase tracking-wider">Recommendations</div>
-          {recommendations.map((r, i) => (
-            <div key={i} className="bg-[#f2f3ff] border-l-4 border-l-[#4f46e5] rounded-r-lg p-3">
-              <p className="text-sm text-[#131b2e]">{r}</p>
-            </div>
-          ))}
+      {/* Milestone list below calendar */}
+      {milestones.length > 0 && (
+        <div className="mt-4 pt-4 border-t border-[#e9e9f0] space-y-2">
+          <div className="text-xs font-semibold text-[#6b7280] uppercase tracking-wider mb-2">Milestones</div>
+          {milestones.map((m, i) => {
+            const mDate    = isoToDate(m.target_date || m.due_date)
+            const overdue  = mDate && mDate < today && m.status !== 'done'
+            const daysLeft = mDate ? Math.ceil((mDate - today) / (1000 * 60 * 60 * 24)) : null
+            return (
+              <div key={i} className="flex items-center gap-3">
+                <div className={`w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0
+                  ${m.status === 'done' ? 'bg-[#059669]' : overdue ? 'bg-[#fef2f2] border border-[#fecaca]' : 'bg-[#f2f3ff] border border-[#c7c4d8]'}`}>
+                  {m.status === 'done'
+                    ? <span className="material-symbols-outlined text-white text-[10px]">check</span>
+                    : overdue
+                      ? <span className="material-symbols-outlined text-[#ba1a1a] text-[10px]">warning</span>
+                      : <span className="material-symbols-outlined text-[#6b7280] text-[10px]">circle</span>
+                  }
+                </div>
+                <div className="flex-1 min-w-0 flex items-center justify-between">
+                  <span className="text-xs font-medium text-[#131b2e] truncate pr-2">{m.title}</span>
+                  <span className={`text-[10px] flex-shrink-0 font-medium
+                    ${overdue ? 'text-[#ba1a1a]' : m.status === 'done' ? 'text-[#059669]' : 'text-[#6b7280]'}`}>
+                    {m.status === 'done'
+                      ? 'Done'
+                      : overdue
+                        ? `${Math.abs(daysLeft)}d overdue`
+                        : daysLeft !== null
+                          ? `${daysLeft}d left`
+                          : ''}
+                  </span>
+                </div>
+              </div>
+            )
+          })}
         </div>
       )}
     </div>
   )
 }
 
+// ─────────────────────────────────────────────
+// TeamPerformance
+// ─────────────────────────────────────────────
+
 function TeamPerformance({ memberProgress }) {
-  if (!memberProgress || !Array.isArray(memberProgress) || memberProgress.length === 0) {
+  if (!memberProgress?.length) {
     return (
       <div className="rounded-xl border border-[#c7c4d8] bg-white p-6 text-center text-sm text-[#515f74]">
         Team performance data will appear once members have tasks.
       </div>
     )
   }
-
   return (
     <div className="flex gap-4 overflow-x-auto pb-2 scrollbar-hide">
       {memberProgress.map((member, i) => {
-        const completion = member.totalTasks > 0 ? Math.round((member.completedTasks / member.totalTasks) * 100) : 0
-        const hasOverdue = member.overdueTasks > 0
-        let statusText = 'On Track'
-        let statusColor = 'text-[#4f46e5]'
-        if (completion === 100) {
-          statusText = 'Complete'
-          statusColor = 'text-[#059669]'
-        } else if (hasOverdue) {
-          statusText = 'Behind'
-          statusColor = 'text-[#92400e]'
-        } else if (member.totalTasks === 0) {
-          statusText = 'No tasks'
-          statusColor = 'text-[#6b7280]'
-        }
-
+        const totalTasks = member.totalTasks || member.total || 0
+        const completedTasks = member.completedTasks || member.completed || 0
+        const overdueTasks = member.overdueTasks || 0
+        const pct       = member.combined_score || (totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0)
+        const hasOverdue = overdueTasks > 0
+        const statusText  = pct === 100 ? 'Complete' : hasOverdue ? 'Behind' : totalTasks === 0 ? 'No tasks' : 'On Track'
+        const statusColor = pct === 100 ? 'text-[#059669]' : hasOverdue ? 'text-[#92400e]' : totalTasks === 0 ? 'text-[#6b7280]' : 'text-[#4f46e5]'
         return (
           <div key={i} className="min-w-[200px] bg-white border border-[#c7c4d8] rounded-xl p-4 flex-shrink-0">
             <div className="flex items-center justify-between mb-2">
-              <span className="font-semibold text-[#131b2e]">{member.name}</span>
+              <span className="font-semibold text-[#131b2e] text-sm truncate pr-1">{member.name}</span>
               {member.role === 'leader' && (
-                <span className="bg-[#f2f3ff] text-[#4f46e5] text-[10px] px-2 py-0.5 rounded-full">Leader</span>
+                <span className="bg-[#f2f3ff] text-[#4f46e5] text-[10px] px-2 py-0.5 rounded-full flex-shrink-0">Leader</span>
               )}
             </div>
-            <div className="text-sm text-[#515f74] mb-2">
-              {member.completedTasks} / {member.totalTasks} tasks
-            </div>
+            <div className="text-xs text-[#515f74] mb-2">{completedTasks} / {totalTasks} tasks</div>
             <div className="w-full bg-[#f2f3ff] rounded-full h-1.5 mb-2 overflow-hidden">
-              <div className="bg-[#4f46e5] h-1.5 rounded-full" style={{ width: `${completion}%` }}></div>
+              <div className="bg-[#4f46e5] h-1.5 rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
             </div>
-            {hasOverdue && (
-              <div className="flex items-center gap-2 mb-2">
-                <span className="text-xs font-medium text-[#ba1a1a]">{member.overdueTasks} overdue</span>
-              </div>
-            )}
-            <div className={`text-xs font-medium ${statusColor}`}>
-              {statusText}
-            </div>
+            {hasOverdue && <div className="text-xs font-medium text-[#ba1a1a] mb-1">{overdueTasks} overdue</div>}
+            <div className={`text-xs font-medium ${statusColor}`}>{statusText}</div>
           </div>
         )
       })}
@@ -241,52 +439,51 @@ function TeamPerformance({ memberProgress }) {
   )
 }
 
+// ─────────────────────────────────────────────
+// BottleneckReport
+// ─────────────────────────────────────────────
+
 function BottleneckReport({ bottlenecks }) {
-  if (!bottlenecks || bottlenecks.length === 0) {
+  if (!bottlenecks?.length) {
     return (
       <div className="bg-[#f0fdf4] border border-[#bbf7d0] rounded-xl p-6 flex items-center gap-4">
         <div className="w-10 h-10 bg-[#059669] rounded-lg flex items-center justify-center flex-shrink-0">
           <span className="material-symbols-outlined text-white">check_circle</span>
         </div>
         <div>
-          <h4 className="text-lg font-semibold text-[#059669]">All Clear</h4>
+          <h4 className="text-base font-semibold text-[#059669]">All Clear</h4>
           <p className="text-sm text-[#065f46]">No bottlenecks detected. Your project is running smoothly!</p>
         </div>
       </div>
     )
   }
-
-  const highCount = bottlenecks.filter(b => b.severity?.toLowerCase() === 'high').length
+  const highCount   = bottlenecks.filter(b => b.severity?.toLowerCase() === 'high').length
   const mediumCount = bottlenecks.filter(b => b.severity?.toLowerCase() === 'medium').length
-  const severitySummary = `${highCount} high${mediumCount > 0 ? ` · ${mediumCount} medium` : ''}`
-
+  const bgMap    = { high: '#fef2f2',  medium: '#fffbeb',  low: '#f0fdf4' }
+  const textMap  = { high: '#ba1a1a',  medium: '#92400e',  low: '#059669' }
+  const badgeBg  = { high: '#fef2f2',  medium: '#fffbeb',  low: '#f0fdf4' }
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <h4 className="text-lg font-semibold text-[#131b2e]">Bottleneck Analysis</h4>
-        <span className="text-xs font-medium text-[#515f74]">{severitySummary}</span>
+        <h4 className="text-base font-semibold text-[#131b2e]">Bottleneck Analysis</h4>
+        <span className="text-xs font-medium text-[#515f74]">
+          {highCount} high{mediumCount > 0 ? ` · ${mediumCount} medium` : ''}
+        </span>
       </div>
       <div className="space-y-3">
         {bottlenecks.map((b, i) => {
-          const severity = (b.severity || 'medium').toLowerCase()
-          const bgColors = { high: '#fef2f2', medium: '#fffbeb', low: '#f0fdf4' }
-          const borderColors = { high: '#fecaca', medium: '#fde68a', low: '#bbf7d0' }
-          const textColors = { high: '#ba1a1a', medium: '#92400e', low: '#059669' }
-
+          const sev = (b.severity || 'medium').toLowerCase()
           return (
-            <div key={i} className={`bg-[${bgColors[severity]}] border-l-4 border-l-[${textColors[severity]}] rounded-lg p-4`}>
+            <div key={i} className="rounded-lg p-4 border-l-4" style={{ backgroundColor: bgMap[sev] || '#fffbeb', borderLeftColor: textMap[sev] || '#92400e' }}>
               <div className="flex items-start justify-between gap-2 mb-2">
-                <span className="font-medium text-[#131b2e]">{b.title}</span>
-                <span className={`text-xs font-bold px-2 py-0.5 rounded-full
-                  ${severity === 'high' ? 'bg-[#fef2f2] text-[#ba1a1a]' : 
-                    severity === 'medium' ? 'bg-[#fffbeb] text-[#92400e]' : 'bg-[#f0fdf4] text-[#059669]'}`}>
+                <span className="font-medium text-[#131b2e] text-sm">{b.title}</span>
+                <span className="text-xs font-bold px-2 py-0.5 rounded-full flex-shrink-0"
+                  style={{ backgroundColor: badgeBg[sev] || '#fffbeb', color: textMap[sev] || '#92400e' }}>
                   {b.severity || 'Medium'}
                 </span>
               </div>
               <p className="text-sm text-[#515f74] mb-2">{b.description}</p>
-              <div className="flex items-center gap-2 mb-2">
-                <span className="text-xs font-medium text-[#131b2e]">→ {b.action}</span>
-              </div>
+              <p className="text-xs font-medium text-[#131b2e] mb-2">→ {b.action}</p>
               {b.member && (
                 <div className="flex items-center gap-2">
                   <span className="bg-[#f2f3ff] text-[#4f46e5] text-[10px] px-2 py-0.5 rounded">
@@ -303,35 +500,37 @@ function BottleneckReport({ bottlenecks }) {
   )
 }
 
+// ─────────────────────────────────────────────
+// ConflictPulse
+// ─────────────────────────────────────────────
+
 function ConflictPulse({ conflicts }) {
-  if (!conflicts || !Array.isArray(conflicts) || conflicts.length === 0) {
+  if (!conflicts?.length) {
     return (
       <div className="bg-[#f0fdf4] border border-[#bbf7d0] rounded-xl p-6 flex items-center gap-4">
         <div className="w-10 h-10 bg-[#059669] rounded-lg flex items-center justify-center flex-shrink-0">
           <span className="material-symbols-outlined text-white">check_circle</span>
         </div>
         <div>
-          <h4 className="text-lg font-semibold text-[#059669]">No Active Conflicts</h4>
+          <h4 className="text-base font-semibold text-[#059669]">No Active Conflicts</h4>
           <p className="text-sm text-[#065f46]">All team conflicts have been resolved.</p>
         </div>
       </div>
     )
   }
-
-  const openConflicts = conflicts.filter(c => c.status === 'open').length
-  const inDiscussion = conflicts.filter(c => c.status === 'in_discussion').length
-  const resolved = conflicts.filter(c => c.status === 'resolved').length
-
+  const open       = conflicts.filter(c => c.status === 'open').length
+  const discussing = conflicts.filter(c => c.status === 'in_discussion').length
+  const resolved   = conflicts.filter(c => c.status === 'resolved').length
   return (
     <div className="space-y-4">
-      <h4 className="text-lg font-semibold text-[#131b2e]">Conflict Pulse</h4>
-      <div className="flex gap-2 mb-4">
+      <h4 className="text-base font-semibold text-[#131b2e]">Conflict Pulse</h4>
+      <div className="flex gap-2">
         <div className="bg-[#fef2f2] border border-[#fecaca] rounded-lg px-3 py-1.5">
-          <span className="font-semibold text-[#ba1a1a]">{openConflicts}</span>
+          <span className="font-semibold text-[#ba1a1a]">{open}</span>
           <span className="text-xs text-[#6b7280] ml-1">open</span>
         </div>
         <div className="bg-[#fffbeb] border border-[#fde68a] rounded-lg px-3 py-1.5">
-          <span className="font-semibold text-[#92400e]">{inDiscussion}</span>
+          <span className="font-semibold text-[#92400e]">{discussing}</span>
           <span className="text-xs text-[#6b7280] ml-1">discussing</span>
         </div>
         <div className="bg-[#f0fdf4] border border-[#bbf7d0] rounded-lg px-3 py-1.5">
@@ -339,15 +538,14 @@ function ConflictPulse({ conflicts }) {
           <span className="text-xs text-[#6b7280] ml-1">resolved</span>
         </div>
       </div>
-      <div className="space-y-2 max-h-[300px] overflow-y-auto">
+      <div className="space-y-2 max-h-[280px] overflow-y-auto">
         {conflicts.filter(c => c.status === 'open').slice(0, 5).map((c, i) => (
           <div key={i} className="bg-[#f9fafb] rounded-lg p-3 border border-[#e9e9f0]">
             <div className="flex items-center gap-2 mb-1">
               <span className="bg-[#f2f3ff] text-[#4f46e5] text-[10px] px-2 py-0.5 rounded-full">
                 {c.type === 'task_conflict' ? 'Task Conflict' : 'Member Conflict'}
               </span>
-              <span className={`text-xs font-medium
-                ${c.severity === 'critical' || c.severity === 'serious' ? 'text-[#ba1a1a]' : 'text-[#6b7280]'}`}>
+              <span className={`text-xs font-medium ${c.severity === 'critical' || c.severity === 'serious' ? 'text-[#ba1a1a]' : 'text-[#6b7280]'}`}>
                 {c.severity === 'critical' || c.severity === 'serious' ? 'Serious' : 'Minor'}
               </span>
             </div>
@@ -360,291 +558,340 @@ function ConflictPulse({ conflicts }) {
   )
 }
 
-function SkeletonCard({ height = 'h-32' }) {
+// ─────────────────────────────────────────────
+// CollapsibleSummaryCard
+// ─────────────────────────────────────────────
+
+function CollapsibleSummaryCard({ title, icon, onDownload, downloadFilename, children }) {
+  const [expanded, setExpanded] = useState(false)
   return (
-    <div className={`bg-[#f2f3ff] rounded-xl animate-pulse ${height}`}></div>
+    <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm overflow-hidden">
+      <div className="p-5 flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <span className="material-symbols-outlined text-[#4f46e5] text-[20px]">{icon}</span>
+          <h4 className="text-base font-semibold text-[#131b2e]">{title}</h4>
+          <span className="bg-[#f2f3ff] text-[#4f46e5] text-[10px] px-2 py-0.5 rounded-full font-medium">
+            auto-generated
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          {onDownload && (
+            <button
+              onClick={onDownload}
+              title={`Download ${downloadFilename}`}
+              className="flex items-center gap-1 px-2.5 py-1.5 bg-[#f2f3ff] text-[#4f46e5] rounded-lg hover:bg-[#e0e7ff] transition-colors text-xs font-medium"
+            >
+              <span className="material-symbols-outlined text-[14px]">download</span>
+              .txt
+            </button>
+          )}
+          <button
+            onClick={() => setExpanded(e => !e)}
+            className="flex items-center gap-1 px-2.5 py-1.5 bg-[#f2f3ff] text-[#4f46e5] rounded-lg hover:bg-[#e0e7ff] transition-colors text-xs font-medium"
+          >
+            <span className="material-symbols-outlined text-[14px]">
+              {expanded ? 'expand_less' : 'expand_more'}
+            </span>
+            {expanded ? 'Collapse' : 'Expand'}
+          </button>
+        </div>
+      </div>
+      {expanded && (
+        <div className="px-5 pb-5 border-t border-[#e9e9f0] pt-4">
+          {children}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SummarySubCard({ title, content, borderColor }) {
+  if (!content) return null
+  return (
+    <div className="bg-white rounded-xl border border-[#e9e9f0] border-l-4 p-4" style={{ borderLeftColor: borderColor }}>
+      <h5 className="text-xs font-semibold text-[#131b2e] uppercase tracking-wide mb-2">{title}</h5>
+      <p className="text-sm text-[#515f74] leading-relaxed whitespace-pre-line">{content}</p>
+    </div>
   )
 }
 
 // ─────────────────────────────────────────────
-// Main Component
+// Main
 // ─────────────────────────────────────────────
 
 export default function AIInsightsPage() {
   const { projectId } = useParams()
-  const { showToast } = useToast()
-  const { 
-    activeProjectId,
-    projectDashboard,
-    memberProgress,
-    conflictList,
+  const { showToast }  = useToast()
+  const {
     fetchProjectDashboard,
     fetchMemberProgress,
-    fetchConflicts
+    fetchConflicts,
   } = useApp()
 
   const [reportData, setReportData] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(null)
+  const [loading,    setLoading]    = useState(true)
+  const [error,      setError]      = useState(null)
+
+  const buildData = useCallback(async () => {
+    const dashboard = await fetchProjectDashboard(projectId).catch(err => { console.error('Dashboard error:', err); return null })
+    const memberProgressData = await fetchMemberProgress(projectId).catch(err => { console.error('Member progress error:', err); return { members: [] } })
+    const conflicts = await fetchConflicts(projectId).catch(err => { console.error('Conflicts error:', err); return [] })
+    const bottlenecks = await aiApi.getBottlenecks(projectId).catch(err => { console.error('Bottlenecks error:', err); return null })
+    const summary = await aiApi.getSummary(projectId, { summaryType: 'leader' }).catch(err => { console.error('Summary error:', err); return { summary: '' } })
+    const taskSummary = await aiApi.getSummary(projectId, { summaryType: 'member' }).catch(err => { console.error('Task summary error:', err); return { summary: '' } })
+    const timelineData = await aiApi.getDeadline(projectId).catch(err => { console.error('Timeline error:', err); return null })
+
+    const healthStatus = getHealthStatus(
+      dashboard?.overallProgress || 0,
+      dashboard?.expectedProgress || 100,
+      conflicts?.filter(c => c.status === 'open').length || 0
+    )
+
+    // Normalise milestone data from multiple possible shapes
+    const rawMilestones =
+      timelineData?.milestones ||
+      timelineData?.timeline_analysis?.milestones ||
+      timelineData?.timeline_events?.filter(e => e.type === 'milestone').map(e => ({
+        title: e.title, target_date: e.date, status: e.status,
+      })) || []
+
+    return {
+      healthStatus,
+      dashboard,
+      bottlenecks:    bottlenecks?.bottlenecks || [],
+      memberProgress: memberProgressData || [],
+      conflicts:      conflicts || [],
+      summary:        summary?.summary || '',
+      taskSummary:    taskSummary?.summary || '',
+      milestones:     rawMilestones,
+      projectName:    dashboard?.project_name || timelineData?.project?.name || 'Project',
+      deadline:       timelineData?.project?.deadline || dashboard?.deadline || null,
+      projectStart:   timelineData?.project?.created_at || null,
+      generatedAt:    new Date().toISOString(),
+    }
+  }, [projectId, fetchProjectDashboard, fetchMemberProgress, fetchConflicts])
 
   useEffect(() => {
     if (!projectId) return
-
     const cached = getCachedReport(projectId)
-    if (cached) {
-      setReportData(cached)
-      setLoading(false)
-    }
+    if (cached) { setReportData(cached); setLoading(false); return }
 
-    const fetchData = async () => {
-      try {
-        setLoading(true)
-        const [dashboard, memberProgressData, conflicts, bottlenecks, summary] = await Promise.all([
-          fetchProjectDashboard(projectId),
-          fetchMemberProgress(projectId),
-          fetchConflicts(projectId),
-          aiApi.getBottlenecks(projectId),
-          aiApi.getSummary(projectId, { summaryType: 'leader' })
-        ])
-
-        const healthStatus = getHealthStatus(
-          dashboard?.overallProgress || 0,
-          dashboard?.expectedProgress || 100,
-          conflicts?.filter(c => c.status === 'open').length || 0
-        )
-
-        const data = {
-          healthStatus,
-          dashboard,
-          bottlenecks: bottlenecks?.bottlenecks || [],
-          memberProgress: memberProgressData || [],
-          conflicts: conflicts || [],
-          summary: summary?.summary || '',
-          generatedAt: new Date().toISOString()
-        }
-
-        setReportData(data)
-        cacheReport(projectId, data)
-        incrementRefreshCount(projectId)
-      } catch (err) {
-        console.error('Failed to fetch AI insights:', err)
-        setError(err.message)
-        showToast('Failed to load AI insights. Please try again.', 'error')
-      } finally {
-        setLoading(false)
-      }
-    }
-
-    fetchData()
-  }, [projectId, fetchProjectDashboard, fetchMemberProgress, fetchConflicts, showToast])
+    buildData()
+      .then(data => { setReportData(data); cacheReport(projectId, data); incrementRefreshCount(projectId); setError(null) })
+      .catch(err  => { 
+        console.error('AI Insights error:', err)
+        setError(err.message); 
+        showToast(`Failed to load AI insights: ${err.message}`, 'error') 
+      })
+      .finally(()  => setLoading(false))
+  }, [projectId, buildData, showToast])
 
   const handleRefresh = async () => {
-    if (!projectId) return
-    const remaining = getRemainingRefreshes(projectId)
-    if (remaining === 0) return
-
+    if (!projectId || getRemainingRefreshes(projectId) === 0) return
+    setLoading(true)
     try {
-      setLoading(true)
-      const [dashboard, memberProgressData, conflicts, bottlenecks, summary] = await Promise.all([
-        fetchProjectDashboard(projectId),
-        fetchMemberProgress(projectId),
-        fetchConflicts(projectId),
-        aiApi.getBottlenecks(projectId),
-        aiApi.getSummary(projectId, { summaryType: 'leader' })
-      ])
-
-      const healthStatus = getHealthStatus(
-        dashboard?.overallProgress || 0,
-        dashboard?.expectedProgress || 100,
-        conflicts?.filter(c => c.status === 'open').length || 0
-      )
-
-      const data = {
-        healthStatus,
-        dashboard,
-        bottlenecks: bottlenecks?.bottlenecks || [],
-        memberProgress: memberProgressData || [],
-        conflicts: conflicts || [],
-        summary: summary?.summary || '',
-        generatedAt: new Date().toISOString()
-      }
-
-      setReportData(data)
-      cacheReport(projectId, data)
-      incrementRefreshCount(projectId)
+      const data = await buildData()
+      setReportData(data); cacheReport(projectId, data); incrementRefreshCount(projectId); setError(null)
       showToast('AI report refreshed!', 'success')
     } catch (err) {
-      console.error('Failed to refresh AI insights:', err)
-      showToast('Failed to refresh AI report. Please try again.', 'error')
+      console.error('Refresh error:', err)
+      showToast(`Failed to refresh: ${err.message}`, 'error')
     } finally {
       setLoading(false)
     }
   }
 
-  const remainingRefreshes = getRemainingRefreshes(projectId)
-  const canRefresh = remainingRefreshes > 0 && !loading
+  if (!projectId) return (
+    <div className="p-8 flex items-center justify-center">
+      <p className="text-[#515f74]">No project selected</p>
+    </div>
+  )
 
-  if (!projectId) {
-    return (
-      <div className="p-6 md:p-8 max-w-7xl mx-auto">
-        <div className="text-center py-12">
-          <span className="material-symbols-outlined text-[#6b7280] text-4xl mb-4">error</span>
-          <p className="text-[#515f74]">No project selected</p>
-        </div>
-      </div>
-    )
-  }
-
-  const healthBadge = getHealthBadge(reportData?.healthStatus || 'on_track')
-  const relativeTime = reportData?.generatedAt 
-    ? new Date(reportData.generatedAt).toLocaleDateString(undefined, { 
-        month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' 
-      })
+  const remaining  = getRemainingRefreshes(projectId)
+  const canRefresh = remaining > 0 && !loading
+  const badge      = getHealthBadge(reportData?.healthStatus || 'on_track')
+  const relativeTime = reportData?.generatedAt
+    ? new Date(reportData.generatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
     : 'Just now'
 
+  const leaderNextStep = parseLeaderNextStep(reportData?.summary)
+
   return (
-    <div className="p-6 md:p-8 max-w-7xl mx-auto animate-fade-in space-y-6">
-      {/* SECTION 1: Report Header */}
+    <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6">
+
+      {/* ── Header ─────────────────────────────── */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className="material-symbols-outlined fill text-[#4f46e5] text-2xl">auto_awesome</span>
-            <h2 className="text-3xl font-bold text-[#131b2e]">AI Project Report</h2>
+            <h2 className="text-2xl font-bold text-[#131b2e]">AI Project Report</h2>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
             <span className="text-sm text-[#515f74]">Generated {relativeTime} · Auto-refreshes every 24hrs</span>
-            <span className={`px-3 py-1 rounded-full text-xs font-bold ${healthBadge.bg} ${healthBadge.text}`}>
-              {healthBadge.label}
+            <span className="px-3 py-1 rounded-full text-xs font-bold" style={{ backgroundColor: badge.bg, color: badge.text }}>
+              {badge.label}
             </span>
           </div>
         </div>
         <button
           onClick={handleRefresh}
           disabled={!canRefresh}
-          className={`flex items-center gap-3 px-6 py-3 rounded-xl font-semibold transition-all
-            ${canRefresh 
-              ? 'bg-[#4f46e5] text-white hover:bg-[#4338ca] shadow-sm' 
-              : 'bg-[#c7c4d8] text-[#6b7280] cursor-not-allowed'}`}
+          className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm transition-all
+            ${canRefresh ? 'bg-[#4f46e5] text-white hover:bg-[#4338ca] shadow-sm' : 'bg-[#c7c4d8] text-[#6b7280] cursor-not-allowed'}`}
         >
-          <span className="material-symbols-outlined">refresh</span>
-          <span>Refresh Report</span>
-          {remainingRefreshes === 0 ? (
-            <span className="text-xs text-[#6b7280]">Resets tomorrow</span>
-          ) : (
-            <span className="text-xs text-[#e0e7ff]">({remainingRefreshes} remaining today)</span>
-          )}
+          <span className="material-symbols-outlined text-[18px]">refresh</span>
+          Refresh Report
+          <span className={`text-xs ${canRefresh ? 'text-[#e0e7ff]' : 'text-[#6b7280]'}`}>
+            {remaining === 0 ? '(resets tomorrow)' : `(${remaining} left)`}
+          </span>
         </button>
       </div>
 
+      {/* ── Loading skeleton ───────────────────── */}
       {loading && !reportData ? (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            {[1, 2, 3, 4].map(i => <SkeletonCard key={i} height="h-32" />)}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {[1,2,3,4].map(i => <SkeletonCard key={i} height="h-28" />)}
           </div>
+          <SkeletonCard height="h-36" />
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 space-y-6">
-              <SkeletonCard height="h-64" />
-              <SkeletonCard height="h-80" />
-            </div>
-            <div className="space-y-6">
-              <SkeletonCard height="h-64" />
-              <SkeletonCard height="h-48" />
-            </div>
+            <div className="lg:col-span-2 space-y-6"><SkeletonCard height="h-48" /><SkeletonCard height="h-64" /></div>
+            <div className="space-y-6"><SkeletonCard height="h-96" /><SkeletonCard height="h-48" /></div>
           </div>
           <SkeletonCard height="h-48" />
+          <SkeletonCard height="h-20" />
+          <SkeletonCard height="h-20" />
         </div>
       ) : (
         <div className="space-y-6">
-          {/* SECTION 2: Vitals Row */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-5 border-l-4 border-l-[#4f46e5]">
-              <div className="text-3xl font-bold text-[#4f46e5]">{reportData?.dashboard?.overallProgress || 0}%</div>
-              <div className="text-sm text-[#515f74] mt-1">Completion</div>
-              <div className="text-xs text-[#6b7280] mt-1">{reportData?.dashboard?.totalTasks || 0} tasks total</div>
-            </div>
-            <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-5 border-l-4 border-l-[#059669]">
-              <div className="text-3xl font-bold text-[#059669]">{reportData?.dashboard?.tasksCompleted || 0}</div>
-              <div className="text-sm text-[#515f74] mt-1">Tasks Done</div>
-              <div className="text-xs text-[#6b7280] mt-1">
-                {reportData?.dashboard?.totalTasks ? reportData.dashboard.totalTasks - (reportData.dashboard.tasksCompleted || 0) : 0} remaining
+
+          {/* ── Vitals row ──────────────────────── */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              { val: `${reportData?.dashboard?.overallProgress || 0}%`,    label: 'Completion',     sub: `${reportData?.dashboard?.totalTasks || 0} tasks total`,                                                                   accent: '#4f46e5' },
+              { val: reportData?.dashboard?.tasksCompleted || 0,           label: 'Tasks Done',     sub: `${(reportData?.dashboard?.totalTasks || 0) - (reportData?.dashboard?.tasksCompleted || 0)} remaining`,                    accent: '#059669' },
+              { val: reportData?.dashboard?.activeBlockers || 0,           label: 'Overdue',        sub: `${reportData?.conflicts?.filter(c => c.status === 'open').length || 0} open conflicts`,                                   accent: '#f59e0b' },
+              { val: reportData?.conflicts?.filter(c => c.status === 'open').length || 0, label: 'Open Conflicts', sub: `${reportData?.conflicts?.filter(c => c.status === 'resolved').length || 0} resolved`, accent: '#ba1a1a' },
+            ].map(({ val, label, sub, accent }) => (
+              <div key={label} className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-5 border-l-4" style={{ borderLeftColor: accent }}>
+                <div className="text-2xl font-bold" style={{ color: accent }}>{val}</div>
+                <div className="text-sm text-[#515f74] mt-1">{label}</div>
+                <div className="text-xs text-[#6b7280] mt-0.5">{sub}</div>
               </div>
-            </div>
-            <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-5 border-l-4 border-l-[#f59e0b]">
-              <div className="text-3xl font-bold text-[#f59e0b]">{reportData?.dashboard?.activeBlockers || 0}</div>
-              <div className="text-sm text-[#515f74] mt-1">Overdue</div>
-              <div className="text-xs text-[#6b7280] mt-1">{reportData?.conflicts?.filter(c => c.status === 'open').length || 0} open conflicts</div>
-            </div>
-            <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-5 border-l-4 border-l-[#ba1a1a]">
-              <div className="text-3xl font-bold text-[#ba1a1a]">{reportData?.conflicts?.filter(c => c.status === 'open').length || 0}</div>
-              <div className="text-sm text-[#515f74] mt-1">Open Conflicts</div>
-              <div className="text-xs text-[#6b7280] mt-1">{reportData?.conflicts?.filter(c => c.status === 'resolved').length || 0} resolved</div>
-            </div>
+            ))}
           </div>
 
-          {/* SECTION 3: Two column row */}
+          {/* ── Project Health ──────────────────── */}
+          <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
+            <h3 className="text-base font-semibold text-[#131b2e] mb-4">Project Health</h3>
+            <HealthVisual
+              overallProgress={reportData?.dashboard?.overallProgress || 0}
+              expectedProgress={reportData?.dashboard?.expectedProgress || 100}
+              daysRemaining={reportData?.dashboard?.daysRemaining || 0}
+            />
+          </div>
+
+          {/* ── Leader Next Step ────────────────── */}
+          {leaderNextStep && <LeaderNextStepCard leaderNextStep={leaderNextStep} />}
+
+          {/* ── Team Performance ────────────────── */}
+          <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
+            <h3 className="text-base font-semibold text-[#131b2e] mb-4">Team Performance</h3>
+            <TeamPerformance memberProgress={reportData?.memberProgress?.members || reportData?.memberProgress || []} />
+          </div>
+
+          {/* ── Two-col: Calendar | Conflicts ───── */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 space-y-6">
-              <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-                <h3 className="text-lg font-semibold text-[#131b2e] mb-4">Project Health</h3>
-                <HealthVisual
-                  overallProgress={reportData?.dashboard?.overallProgress || 0}
-                  expectedProgress={reportData?.dashboard?.expectedProgress || 100}
-                  daysRemaining={reportData?.dashboard?.daysRemaining || 0}
-                />
-              </div>
-
-              <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-                <h3 className="text-lg font-semibold text-[#131b2e] mb-4">Team Performance</h3>
-                <TeamPerformance memberProgress={reportData?.memberProgress?.members || []} />
-              </div>
+            <div className="lg:col-span-2">
+              <ProjectCalendar
+                milestones={reportData?.milestones || []}
+                summary={reportData?.summary || ''}
+                deadline={reportData?.deadline}
+                projectStartDate={reportData?.projectStart}
+              />
             </div>
-
-            <div className="space-y-6">
-              <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-lg font-semibold text-[#131b2e]">Milestones</h3>
-                  <span className="bg-[#f2f3ff] text-[#4f46e5] text-[10px] px-2 py-0.5 rounded-full">
-                    {reportData?.timeline?.milestones?.length || 0}
-                  </span>
-                </div>
-                <TimelineMilestones 
-                  milestones={reportData?.timeline?.milestones || []}
-                  warnings={reportData?.timeline?.warnings || []}
-                  recommendations={reportData?.timeline?.recommendations || []}
-                />
-              </div>
-
-              <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-                <ConflictPulse conflicts={reportData?.conflicts} />
-              </div>
+            <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
+              <ConflictPulse conflicts={reportData?.conflicts} />
             </div>
           </div>
 
-          {/* SECTION 4: Bottleneck Report */}
+          {/* ── Bottleneck ──────────────────────── */}
           <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
             <BottleneckReport bottlenecks={reportData?.bottlenecks} />
           </div>
 
-          {/* SECTION 5: AI Summary (Full Width at Bottom) */}
-          <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-            <div className="flex items-center gap-2 mb-4">
-              <h3 className="text-lg font-semibold text-[#131b2e]">AI Summary</h3>
-              <span className="bg-[#f2f3ff] text-[#4f46e5] text-[10px] px-2 py-0.5 rounded-full">auto-generated</span>
+          {/* ── Module 2: Project Summary ────────── */}
+          <CollapsibleSummaryCard
+            title="Project Summary"
+            icon="summarize"
+            onDownload={() => downloadTxt(reportData?.summary || '', `${reportData?.projectName || 'project'}_summary_${getTodayDateString()}.txt`)}
+            downloadFilename="summary.txt"
+          >
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <SummarySubCard
+                title="Overall Status"
+                content={parseSummarySection(reportData?.summary, 'Overall status')}
+                borderColor="#4f46e5"
+              />
+              <SummarySubCard
+                title="Work Completed"
+                content={parseSummarySection(reportData?.summary, 'Work completed')}
+                borderColor="#059669"
+              />
+              <SummarySubCard
+                title="Risks & Follow-up"
+                content={parseSummarySection(reportData?.summary, 'Risks and follow-up')}
+                borderColor="#f59e0b"
+              />
             </div>
-            <p className="text-sm leading-relaxed text-[#131b2e] whitespace-pre-line">
-              {reportData?.summary || 'Summary will appear after first analysis run.'}
-            </p>
-          </div>
+          </CollapsibleSummaryCard>
+
+          {/* ── Module 3: Task Summary ───────────── */}
+          <CollapsibleSummaryCard
+            title="Task Summary"
+            icon="task_alt"
+            onDownload={() => downloadTxt(reportData?.taskSummary || '', `${reportData?.projectName || 'project'}_task_summary_${getTodayDateString()}.txt`)}
+            downloadFilename="task_summary.txt"
+          >
+            {reportData?.taskSummary ? (() => {
+              // Parse member blocks — each block starts with a name line followed by content
+              const blocks = reportData.taskSummary
+                .split(/\n(?=[A-Z][a-z]+(?: [A-Z][a-z]+)*\s*:?\s*\n)/)
+                .filter(Boolean)
+                .slice(0, 6)
+              const colors = ['#4f46e5','#059669','#f59e0b','#6750a4','#0284c7','#dc2626']
+              return (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {blocks.map((block, i) => {
+                    const lines   = block.trim().split('\n')
+                    const title   = lines[0]?.replace(/:$/, '').trim() || `Member ${i + 1}`
+                    const content = lines.slice(1).join('\n').trim()
+                    if (!content) return null
+                    return (
+                      <SummarySubCard
+                        key={i}
+                        title={title}
+                        content={content}
+                        borderColor={colors[i % colors.length]}
+                      />
+                    )
+                  })}
+                </div>
+              )
+            })() : (
+              <p className="text-sm text-[#515f74]">Task summary will appear after the next analysis run.</p>
+            )}
+          </CollapsibleSummaryCard>
+
         </div>
       )}
 
       {error && (
         <div className="bg-[#fef2f2] border border-[#fecaca] rounded-lg p-4">
-          <p className="text-sm text-[#ba1a1a]">
-            Could not load some data. This section will appear after next analysis run.
-          </p>
+          <p className="text-sm text-[#ba1a1a]">Could not load some data. This will appear after the next analysis run.</p>
         </div>
       )}
+
     </div>
   )
 }

@@ -222,19 +222,61 @@ async def generate_full_timeline(project: dict, tasks: List[dict], members: List
 
     # ---------------- Gemini Prompt ----------------------------------------
     prompt = f"""
-    PROJECT: {project.get('name') or 'Unnamed'}
-    Description: {project.get('description') or ''}
-    Created: {project.get('created_at') or ''}
-    Deadline: {project.get('deadline') or ''}
-    Days Total: {days_total or 'N/A'}
-    Days Elapsed: {days_elapsed or 'N/A'}
-    Days Remaining: {days_remaining or 'N/A'}
+    You are a project timeline analyst for a student team.
 
-    MEMBERS ({len(member_stats)}):\n{json.dumps(member_stats, indent=2)}
+    PROJECT: {project.get('name')}
+    Description: {project.get('description') or 'No description provided'}
+    Start date: {project.get('created_at') or 'Unknown'}
+    Deadline: {project.get('deadline') or 'Unknown'}
+    Days elapsed: {days_elapsed or 'N/A'} of {days_total or 'N/A'} total days
+    Days remaining: {days_remaining or 'N/A'}
+    Overall progress: {round(completion_rate)}% complete (expected: {round(expected_completion_rate)}%)
+    Status: {'BEHIND SCHEDULE' if is_behind else 'ON TRACK'}
 
-    TASKS ({total_tasks}):\n{json.dumps(enriched_tasks, indent=2)}
+    TEAM ({len(member_stats)} members):
+    {chr(10).join(f"  - {m['name']}: {m['tasks_assigned']} tasks assigned, {m['tasks_done']} done, {m['tasks_overdue']} overdue" for m in member_stats)}
 
-    Provide the JSON response exactly as the schema described in the specification, no extra text.
+    TASKS BY STATUS:
+      Completed ({len(completed_tasks)}): {', '.join(t['title'] for t in completed_tasks[:5]) or 'none'}
+      In progress ({len(in_progress_tasks)}): {', '.join(t['title'] for t in in_progress_tasks[:5]) or 'none'}
+      Todo ({len(todo_tasks)}): {', '.join(t['title'] for t in todo_tasks[:5]) or 'none'}
+      Overdue ({len(overdue_tasks)}): {', '.join(t['title'] for t in overdue_tasks[:5]) or 'none'}
+
+    Return ONLY valid JSON matching this exact structure — no extra text, no markdown:
+    {{
+      "timeline_analysis": {{
+        "health": "on_track | behind | critical | complete",
+        "completion_rate": 45,
+        "expected_rate": 60,
+        "deficit": 15,
+        "summary": "2 sentence plain English summary of where the project stands"
+      }},
+      "task_distribution": [
+        {{"member": "name", "assigned": 3, "done": 1, "overdue": 0, "load": "balanced | overloaded | underloaded"}}
+      ],
+      "milestones": [
+        {{
+          "id": "m1",
+          "title": "short milestone name",
+          "target_date": "YYYY-MM-DD",
+          "description": "what should be done by this date",
+          "tasks_expected_done": 3,
+          "completion_criteria": "how to know this milestone is met"
+        }}
+      ],
+      "completed_task_history": [
+        {{"title": "task name", "completed_by": "member name", "date": "YYYY-MM-DD"}}
+      ],
+      "warnings": ["plain text warning string"],
+      "recommendations": ["plain text recommendation string"]
+    }}
+
+    Rules:
+    - Generate 4 to 5 milestones spaced between today and the deadline
+    - Base milestones on actual tasks and due dates, not invented deliverables
+    - warnings should flag overdue tasks, at-risk members, and deadline pressure
+    - recommendations should be specific actions the leader can take today
+    - completed_task_history should only include actually completed tasks
     """
     try:
         response_text = await _ask(prompt)
@@ -270,6 +312,9 @@ async def generate_full_timeline(project: dict, tasks: List[dict], members: List
             "recommendations": [],
         }
 
+
+async def generate_milestones(project: dict, tasks: List[dict], members: List[dict]) -> list[dict]:
+    """Generate timeline milestones for a project."""
     total_tasks = len(tasks)
     done_tasks = sum(1 for task in tasks if task.get("status") in ("done", "completed"))
     days_left = _days_until(project.get("deadline"))

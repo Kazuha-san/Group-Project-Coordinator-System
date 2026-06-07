@@ -372,6 +372,17 @@ def calc_member_task_progress(
     # C) github_activity_index: GitHub contribution (None if non-developer or no data)
     github_activity_index = _calc_github_activity_index(github_events, member_role)
 
+    # Calculate overdue tasks count
+    today = datetime.now(timezone.utc).date()
+    overdueTasks = 0
+    for t in task_list:
+        if t.get("status") not in ("done", "completed"):
+            due_date_str = t.get("due_date")
+            if due_date_str:
+                due_date = _parse_deadline(due_date_str)
+                if due_date and due_date.date() < today:
+                    overdueTasks += 1
+
     # D) combined_score: weighted blend
     # Developer: (task × 0.5) + (verification × 0.3) + (github × 0.2)
     # Non-developer: (task × 0.65) + (verification × 0.35)
@@ -391,12 +402,15 @@ def calc_member_task_progress(
 
     return {
         "completed": completed,
+        "completedTasks": completed,  # alias for frontend compatibility
         "total": total,
+        "totalTasks": total,  # alias for frontend compatibility
+        "overdueTasks": overdueTasks,
         "task_completion_rate": task_completion_rate,
         "verification_health": verification_health,
         "github_activity_index": github_activity_index,
         "combined_score": combined_score,
-        "percentage": combined_score  # alias for backward compatibility
+        "percentage": combined_score,  # alias for backward compatibility
     }
 
 

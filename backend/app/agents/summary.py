@@ -143,6 +143,10 @@ def _build_status_sections(activity: dict) -> str:
 
 
 def _build_summary_prompt(project: dict, members: List[dict], activity: dict, reports_map: dict | None = None) -> str:
+    # Memory context cleanup - only include if there's real content
+    memory_text = project.get('memory_context', '').strip()
+    memory_section = f"PROJECT HISTORY (for context only):\n{memory_text}\n\n" if memory_text and memory_text != 'No history yet.' else ""
+    
     def _format_completed_with_reports(tasks: List[dict]) -> str:
         lines = []
         for t in tasks:
@@ -188,10 +192,7 @@ def _build_summary_prompt(project: dict, members: List[dict], activity: dict, re
     )
 
     return f"""
-PROJECT MEMORY (What has happened so far):
-{project.get('memory_context', 'No history yet.')}
-
-Write a detailed overall project report for a student software development team leader.
+{memory_section}Write a detailed overall project report for a student software development team leader.
 This report is shown on the leader's progress dashboard.
 
 PROJECT: {project.get('name')}
@@ -235,16 +236,17 @@ Instructions:
 
 
 def _build_member_summary_prompt(project: dict, member: dict, tasks: List[dict]) -> str:
+    # Memory context cleanup - only include if there's real content
+    memory_text = project.get('memory_context', '').strip()
+    memory_section = f"PROJECT HISTORY (for context only):\n{memory_text}\n\n" if memory_text and memory_text != 'No history yet.' else ""
+    
     tasks_text = "\n".join(
         f'- "{t.get("title")}" | id: {t.get("id")} | status: {t.get("status")} | due: {t.get("due_date") or "no due date"} | description: {t.get("description") or "no description"}'
         for t in tasks
     ) or "- No assigned tasks."
 
     return f"""
-PROJECT MEMORY (What has happened so far):
-{project.get('memory_context', 'No history yet.')}
-
-Write personal task summaries for {member.get('name') or member.get('email') or 'this team member'} in the project "{project.get('name')}".
+{memory_section}Write personal task summaries for {member.get('name') or member.get('email') or 'this team member'} in the project "{project.get('name')}".
 
 Assigned tasks:
 {tasks_text}
@@ -259,6 +261,10 @@ Instructions:
 
 
 def _build_leader_task_summary_prompt(project: dict, tasks: List[dict], member_names: dict, reports_map: dict | None = None) -> str:
+    # Memory context cleanup - only include if there's real content
+    memory_text = project.get('memory_context', '').strip()
+    memory_section = f"PROJECT HISTORY (for context only):\n{memory_text}\n\n" if memory_text and memory_text != 'No history yet.' else ""
+    
     def _format_report_info(reports: List[dict]) -> str:
         if not reports:
             return ""
@@ -302,10 +308,7 @@ def _build_leader_task_summary_prompt(project: dict, tasks: List[dict], member_n
     ) or "- No tasks in this project."
 
     return f"""
-PROJECT MEMORY (What has happened so far):
-{project.get('memory_context', 'No history yet.')}
-
-Write task-by-task summaries for the leader of project "{project.get('name')}".
+{memory_section}Write task-by-task summaries for the leader of project "{project.get('name')}".
 
 Project tasks:
 {tasks_text}
@@ -336,7 +339,9 @@ def _build_fallback_overall_report(project: dict, activity: dict) -> str:
     is_complete = total_count > 0 and done_count == total_count
 
     title = f"Overall Report - {project.get('name')} - {date.today().strftime('%B %d, %Y')}"
-    memory = f"PROJECT MEMORY:\n{project.get('memory_context', 'No history yet.')}"
+    # Memory context cleanup - only include if there's real content
+    memory_text = project.get('memory_context', '').strip()
+    memory = f"PROJECT MEMORY:\n{memory_text}\n\n" if memory_text and memory_text != 'No history yet.' else ""
     status_sections = _build_status_sections(activity)
     if is_complete:
         return (

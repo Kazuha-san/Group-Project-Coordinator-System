@@ -1,24 +1,15 @@
 import React, { useState } from 'react';
-import { supabase } from '../../lib/supabase';
 import { commsApi } from '../../services/api';
 import { useToast } from '../../contexts/ToastContext';
 
 export default function BroadcastModal({ isOpen, onClose, projectId, onBroadcastCreated }) {
   const { showToast } = useToast();
-  const [type, setType] = useState('announcement');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
-  const [file, setFile] = useState(null);
   const [pinned, setPinned] = useState(false);
   const [loading, setLoading] = useState(false);
 
   if (!isOpen) return null;
-
-  const handleFileChange = (e) => {
-    if (e.target.files && e.target.files[0]) {
-      setFile(e.target.files[0]);
-    }
-  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -26,40 +17,14 @@ export default function BroadcastModal({ isOpen, onClose, projectId, onBroadcast
       showToast('Title is required', 'error');
       return;
     }
+    
     setLoading(true);
 
-    let fileUrl = null;
-    let fileName = null;
-    let fileType = null;
-
     try {
-      if (file) {
-        const fileExt = file.name.split('.').pop();
-        const uniqueName = `${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`;
-        const filePath = `${projectId}/broadcast/${uniqueName}`;
-
-        const { data, error } = await supabase.storage
-          .from('project-files')
-          .upload(filePath, file);
-
-        if (error) throw error;
-
-        const { data: publicUrlData } = supabase.storage
-          .from('project-files')
-          .getPublicUrl(filePath);
-
-        fileUrl = publicUrlData.publicUrl;
-        fileName = file.name;
-        fileType = file.type;
-      }
-
       await commsApi.createBroadcast(projectId, {
-        type,
+        type: 'announcement', // Broadcasts are always announcements
         title,
         content,
-        file_url: fileUrl,
-        file_name: fileName,
-        file_type: fileType,
         pinned
       });
 
@@ -68,7 +33,8 @@ export default function BroadcastModal({ isOpen, onClose, projectId, onBroadcast
       onClose();
     } catch (err) {
       console.error('Failed to create broadcast:', err);
-      showToast('Failed to send broadcast', 'error');
+      console.error('Error details:', err.message, err.response);
+      showToast(`Failed to send broadcast: ${err.message || 'Unknown error'}`, 'error');
     } finally {
       setLoading(false);
     }
@@ -89,22 +55,6 @@ export default function BroadcastModal({ isOpen, onClose, projectId, onBroadcast
         
         <form onSubmit={handleSubmit} className="p-6 space-y-5">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Type</label>
-            <select
-              value={type}
-              onChange={(e) => setType(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#3525cd] bg-white text-gray-700"
-            >
-              <option value="announcement">Announcement</option>
-              <option value="meeting_report">Meeting Report</option>
-              <option value="plan">Plan</option>
-              <option value="file">File</option>
-              <option value="image">Image</option>
-              <option value="general">General</option>
-            </select>
-          </div>
-
-          <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Title</label>
             <input
               type="text"
@@ -124,15 +74,6 @@ export default function BroadcastModal({ isOpen, onClose, projectId, onBroadcast
               className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#3525cd] h-32 resize-none"
               placeholder="Write your broadcast message..."
             ></textarea>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Attachment (optional)</label>
-            <input
-              type="file"
-              onChange={handleFileChange}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-[#eaedff] file:text-[#3525cd] hover:file:bg-[#d5e3fc] cursor-pointer"
-            />
           </div>
 
           <div className="flex items-center pt-1">

@@ -20,6 +20,7 @@ const leaderNavItems = [
   { path: 'ai-insights', icon: 'auto_awesome', label: 'AI Insights' },
   { path: 'conflicts', icon: 'crisis_alert', label: 'Conflict Feed' },
   { path: 'connector', icon: 'terminal', label: 'Monitors' },
+  { path: 'timeline', icon: 'timeline', label: 'Timeline View' },
 ]
 
 export default function LeaderDashboard() {

@@ -111,14 +111,16 @@ OVERDUE TASKS:
 OPEN CONFLICTS:
 {conflicts_text}{external_context}
 
-Return a JSON array. Each item must have:
-- id          : "bn_1", "bn_2", etc.
-- title       : short title under 8 words
-- description : 2 sentences explaining the risk
-- severity    : "high" or "medium" or "low"
-- category    : "commit_silence" | "overdue_task" | "low_velocity" | "conflict" | "deadline_risk" | "blocked_dependency"
-- member      : member name, or null if team-wide
-- action      : one specific thing the leader should do today
+Return a JSON array of the top 3 to 5 bottlenecks only. Each item must have:
+- id: "bn_1", "bn_2", etc.
+- title: under 8 words, specific to this project (not generic)
+- description: exactly 2 sentences — first sentence states the specific problem with names/numbers, second sentence explains why it puts the deadline at risk
+- severity: "high" if deadline impact is immediate, "medium" if developing, "low" if minor
+- category: "commit_silence" | "overdue_task" | "low_velocity" | "conflict" | "deadline_risk" | "blocked_dependency"
+- member: the specific member name this affects, or null if team-wide
+- action: one concrete action the leader should take TODAY — name the specific task or person, not generic advice
+
+Do not return generic bottlenecks. Every bottleneck must reference specific data from the project above. If there are no real bottlenecks, return an empty array. Do not invent problems.
 """
 
 

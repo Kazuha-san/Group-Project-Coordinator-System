@@ -626,14 +626,16 @@ async def add_member(request: Request, project_id: str, body: AddMemberRequest, 
         "timestamp": datetime.now(timezone.utc).isoformat()
     }))
 
-    # 4. Return updated member list
-    members_res = (
-        db.table("project_members")
-        .select("role, joined_at, users(id, name, email, avatar_url, github_username)")
-        .eq("project_id", project_id)
+    # 4. Return updated project with members
+    proj_res = (
+        db.table("projects")
+        .select("*, project_members(role, joined_at, users(id, name, email, avatar_url, github_username))")
+        .eq("id", project_id)
+        .limit(1)
         .execute()
     )
-    return members_res.data or []
+    project = _first_row(proj_res)
+    return _with_dynamic_counts(project)
 
 
 @router.patch("/{project_id}/members/transfer-leader")

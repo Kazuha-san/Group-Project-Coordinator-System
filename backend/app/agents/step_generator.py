@@ -359,9 +359,7 @@ def _build_member_prompt(context: dict, mode: str, focus: str | None = None) -> 
     skill_desc = context.get("skill_description") or ""
     skill_text = f"- skills: {skill_desc}" if skill_desc else ""
 
-    return f"""
-PROJECT MEMORY (What has happened so far):
-{context.get('memory_context', 'No history yet.')}
+    return f"""{f"Project history:{chr(10)}{context['memory_context']}{chr(10)}" if context.get('memory_context') and context['memory_context'] != 'No history yet.' else ''}
 
 You are an AI project coach helping one current user in a student project system.
 

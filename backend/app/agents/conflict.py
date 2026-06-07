@@ -79,9 +79,44 @@ async def analyze_conflict(conflict: dict, project_context: dict, thread_context
     - suggestions
     """
 
+    # Extract project_id from conflict data FIRST
+    project_id = conflict.get('project_id')
+    if not project_id:
+        raise ValueError('project_id is required in conflict data')
+
+    # 0) Fetch project memory for context
+    memory = await get_project_memory(project_id)
+    memory_context = build_memory_context_string(memory.get('realtime', {}), memory.get('periodic', {}))
+
+    # Formatting helpers
+    tasks = project_context.get('tasks', [])
+    done = len([t for t in tasks if t.get('status') in ('done', 'completed')])
+    in_progress = len([t for t in tasks if t.get('status') == 'in_progress'])
+    total = len(tasks)
+
+    workloads = project_context.get('member_workloads', [])
+    workload_text = '\n'.join(
+        f"  - {m.get('name', 'Unknown')}: {m.get('task_count', 0)} tasks assigned, {m.get('done_count', 0)} done"
+        for m in workloads
+    ) or '  - No workload data available'
+
+    bottlenecks = project_context.get('recent_bottlenecks', [])
+    bottleneck_text = '\n'.join(
+        f"  - {b.get('title', '')}: {b.get('description', '')}"
+        for b in bottlenecks[:3]
+    ) or '  - None recently flagged'
+
+    messages = thread_context.get('messages', []) if thread_context else []
+    thread_text = '\n'.join(
+        f"  {m.get('sender', 'Unknown')}: {m.get('message', '')}"
+        for m in messages[-5:]
+    ) or '  - No thread messages yet'
+
     prompt = f"""
     You are a neutral project mediator analyzing a conflict in a student software team.
-
+    
+    Project history (for context): {memory_context}
+    
     Conflict details:
     - Type: {conflict['type']}
     - Severity: {conflict['severity']}
@@ -91,18 +126,16 @@ async def analyze_conflict(conflict: dict, project_context: dict, thread_context
     - Description: {conflict['description']}
 
     Project context:
-    - Tasks: {project_context.get('tasks', [])}
-    - Team members and workloads: {project_context.get('member_workloads', [])}
-    - Recent bottlenecks: {project_context.get('recent_bottlenecks', [])}
-    - Open conflicts count: {project_context.get('open_conflicts_count', 0)}
+    - Total tasks: {total} | Completed: {done} | In progress: {in_progress}
+    - Open conflicts in this project: {project_context.get('open_conflicts_count', 0)}
+    - Team workloads: {workload_text}
+    - Recent bottlenecks flagged: {bottleneck_text}
 
-    Conversation history:
-    - Messages: {thread_context.get('messages', []) if thread_context else []}
-    - Audit trail: {thread_context.get('audit_log', []) if thread_context else []}
+    Conversation thread (if any): {thread_text}
 
     Generate:
-    1. A neutral_summary: 2-3 sentences restating the situation objectively without assigning blame, and reflect the latest exchange if one exists
-    2. Three resolution suggestions ordered from least to most disruptive, based on both the original conflict and the latest back-and-forth
+    1. A neutral_summary: 2-3 sentences restating the situation objectively without assigning blame
+    2. Three resolution suggestions ordered from least to most disruptive
 
     Respond ONLY in valid JSON:
     {{
@@ -112,15 +145,6 @@ async def analyze_conflict(conflict: dict, project_context: dict, thread_context
         ]
     }}
     """
-
-    # Extract project_id from conflict data
-    project_id = conflict.get('project_id')
-    if not project_id:
-        raise ValueError('project_id is required in conflict data')
-
-    # 0) Fetch project memory for context
-    memory = await get_project_memory(project_id)
-    memory_context = build_memory_context_string(memory.get('realtime', {}), memory.get('periodic', {}))
 
     # 1) Retrieve all conflicts for pattern analysis
     all_conflicts = db.table('conflicts')\

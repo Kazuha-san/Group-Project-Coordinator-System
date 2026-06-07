@@ -20,6 +20,21 @@ import {
 // TODO: Import this when knowledge base is created
 import { KNOWLEDGE_BASE } from './knowledge_base';
 
+/**
+ * Build project context block for RAG system prompt
+ */
+const buildProjectContext = (projectId, projectData) => {
+  if (!projectId || !projectData) return '';
+  return `
+Current project: ${projectData.name}
+Progress: ${projectData.progress}% complete
+Deadline: ${projectData.deadline}
+Members: ${projectData.members?.map(m => m.name).join(', ')}
+Overdue tasks: ${projectData.overdueTasks || 0}
+Open conflicts: ${projectData.openConflicts || 0}
+`.trim();
+};
+
 export const useAssistant = (userContext) => {
   // ==================== STATE ====================
   const [mode, setMode] = useState('rag'); // 'rag' or 'agentic'
@@ -53,8 +68,7 @@ export const useAssistant = (userContext) => {
   const closeAssistant = useCallback(() => {
     setIsOpen(false);
     setMode('rag');
-    setMessages([]);
-    conversationRef.current = [];
+    // Don't clear messages to preserve history
     abortControllerRef.current?.abort();
     setIsLoading(false);
   }, []);
@@ -148,15 +162,67 @@ export const useAssistant = (userContext) => {
    * Process a user message in RAG mode
    */
   const processRAGMessage = useCallback(async (userMessage) => {
-    const ragPrompt = RAG_SYSTEM_PROMPT(KNOWLEDGE_BASE || 'Knowledge base not yet configured. Please ask about NexusConnect features.');
+    let projectContextBlock = '';
     
-    const fullPrompt = ragPrompt + '\n\nUser: ' + userMessage + '\n\nAssistant:';
+    // If user has a current project, fetch project data
+    if (projectId) {
+      try {
+        // Fetch project data from backend
+        const projectResponse = await fetch(`/api/projects/${projectId}`, {
+          headers: {
+            'Authorization': `Bearer ${localStorage.getItem('token')}`
+          }
+        });
+        
+        if (projectResponse.ok) {
+          const projectData = await projectResponse.json();
+          // Fetch additional project stats if needed
+          const statsResponse = await fetch(`/api/projects/${projectId}/stats`, {
+            headers: {
+              'Authorization': `Bearer ${localStorage.getItem('token')}`
+            }
+          });
+          
+          let projectStats = {};
+          if (statsResponse.ok) {
+            projectStats = await statsResponse.json();
+          }
+          
+          // Combine project data with stats
+          const fullProjectData = {
+            ...projectData,
+            progress: projectData.progress || 0,
+            deadline: projectData.deadline || 'No deadline set',
+            members: projectData.members || [],
+            overdueTasks: projectStats.overdue_tasks || 0,
+            openConflicts: projectStats.open_conflicts || 0
+          };
+          
+          projectContextBlock = buildProjectContext(projectId, fullProjectData);
+        }
+      } catch (error) {
+        console.error('Failed to fetch project data for context:', error);
+        // Continue without project context if fetch fails
+      }
+    }
+    
+    const ragPrompt = RAG_SYSTEM_PROMPT(
+      KNOWLEDGE_BASE || 'Knowledge base not yet configured. Please ask about NexusConnect features.',
+      projectContextBlock
+    );
+    
+    // Add user context variables
+    const promptWithUserContext = ragPrompt
+      .replace('{username}', username || 'Current User')
+      .replace('{userRole}', userRole || 'User');
+    
+    const fullPrompt = promptWithUserContext + '\n\nUser: ' + userMessage + '\n\nAssistant:';
     
     addMessage('user', userMessage);
     addMessage('ai', ''); // Empty message for streaming
     
     await streamAIReply(fullPrompt);
-  }, [addMessage, streamAIReply]);
+  }, [addMessage, streamAIReply, projectId, username, userRole]);
 
   /**
    * Classify a message and handle accordingly
@@ -198,7 +264,9 @@ export const useAssistant = (userContext) => {
     
     setValidationConversation(newConversation);
     
-    const conversationText = newConversation.map(msg => `${msg.role}: ${msg.text}`).join('\n');
+    const conversationText = newConversation
+      .map(msg => `${msg.role === 'ai' ? 'Assistant' : 'User'}: ${msg.text}`)
+      .join('\n\n');
     const validationResponse = await validateProjectInfo([conversationText], callGeminiFlash);
     
     setValidationConversation(prev => [...prev, { role: 'ai', text: validationResponse }]);
@@ -371,12 +439,12 @@ export const useAssistant = (userContext) => {
   /**
    * Enhance a project description using Gemini Flash
    */
-  const enhanceProjectDescription = useCallback(async (description, endGoal, technologies, teamInfo) => {
+  const enhanceProjectDescription = useCallback(async (description, technologies, whatNeedsBuilt, knownConstraints = '') => {
     const prompt = ENHANCE_PROJECT_DESCRIPTION_PROMPT(
       description || '',
-      endGoal || '',
       technologies || '',
-      teamInfo || ''
+      whatNeedsBuilt || '',
+      knownConstraints || ''
     );
     
     try {
