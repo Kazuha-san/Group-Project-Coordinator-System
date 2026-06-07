@@ -4,6 +4,7 @@ import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { aiApi } from '@/services/api'
 import { setCooldown, timeRemaining, formatCooldown } from '@/lib/cooldown'
+import { getDailyRemaining } from '@/lib/dailyLimit'
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -128,6 +129,7 @@ export default function TeamOverview() {
   const [taskSummaries, setTaskSummaries]     = useState([])
   const [loadingSummary, setLoadingSummary]   = useState(false)
   const [cooldownLeft, setCooldownLeft]       = useState(0)
+  const dailyRemaining = projectId ? getDailyRemaining(projectId) : 0
 
   // ── Derived task stats ───────────────────────────────────────────────────
   const tasks     = assignedTasksList || []
@@ -176,6 +178,10 @@ export default function TeamOverview() {
   // ── Generate personal summary ────────────────────────────────────────────
   const handleGenerateSummary = useCallback(async () => {
     if (!projectId || loadingSummary || cooldownLeft > 0) return
+    if (dailyRemaining === 0) {
+      showToast('Daily AI call limit reached for today.', 'error')
+      return
+    }
     setLoadingSummary(true)
     setCooldown('summary', projectId)
     setCooldownLeft(timeRemaining('summary', projectId))
@@ -462,16 +468,21 @@ export default function TeamOverview() {
               AI-generated status notes for every task assigned to you
             </p>
           </div>
-          <button
-            onClick={handleGenerateSummary}
-            disabled={loadingSummary || cooldownLeft > 0}
-            className="flex items-center gap-2 px-4 py-2 bg-[#4f46e5] text-white rounded-xl text-sm font-semibold hover:bg-[#4338ca] disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex-shrink-0"
-          >
-            <span className={`material-symbols-outlined text-base ${loadingSummary ? 'animate-spin' : ''}`}>
-              {loadingSummary ? 'progress_activity' : 'summarize'}
-            </span>
-            {loadingSummary ? 'Generating…' : cooldownLeft > 0 ? formatCooldown(cooldownLeft) : 'Generate Summary'}
-          </button>
+          <div className="flex flex-col items-end gap-2 flex-shrink-0">
+            <button
+              onClick={handleGenerateSummary}
+              disabled={loadingSummary || cooldownLeft > 0 || dailyRemaining === 0}
+              className="flex items-center gap-2 px-4 py-2 bg-[#4f46e5] text-white rounded-xl text-sm font-semibold hover:bg-[#4338ca] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            >
+              <span className={`material-symbols-outlined text-base ${loadingSummary ? 'animate-spin' : ''}`}>
+                {loadingSummary ? 'progress_activity' : 'summarize'}
+              </span>
+              {loadingSummary ? 'Generating…' : cooldownLeft > 0 ? formatCooldown(cooldownLeft) : 'Generate Summary'}
+            </button>
+            <p className="text-[11px] text-[#515f74]">
+              {dailyRemaining > 0 ? `${dailyRemaining} AI calls left today` : 'Daily AI call limit reached'}
+            </p>
+          </div>
         </div>
 
         {taskSummaries.length > 0 ? (

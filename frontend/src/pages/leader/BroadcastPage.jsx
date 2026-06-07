@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { commsApi } from '../../services/api';
 import { useToast } from '../../contexts/ToastContext';
 import BroadcastModal from '../../components/common/BroadcastModal';
+import { getCache, setCache, invalidateCache } from '../../lib/cache';
 
 export default function BroadcastPage() {
   const { projectId } = useParams();
@@ -12,17 +13,25 @@ export default function BroadcastPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   const fetchBroadcasts = async () => {
-    try {
-      setLoading(true);
-      const data = await commsApi.getBroadcasts(projectId);
-      setBroadcasts(data || []);
-    } catch (err) {
-      console.error('Failed to fetch broadcasts:', err);
-      showToast('Failed to load broadcasts', 'error');
-    } finally {
-      setLoading(false);
+    const cacheKey = `nexus_broadcasts_${projectId}`
+    const cached = getCache(cacheKey)
+    if (cached) {
+      setBroadcasts(cached)
+      setLoading(false)
+      return
     }
-  };
+    try {
+      setLoading(true)
+      const data = await commsApi.getBroadcasts(projectId)
+      setBroadcasts(data || [])
+      setCache(cacheKey, data || [], 5 * 60 * 1000)
+    } catch (err) {
+      console.error('Failed to fetch broadcasts:', err)
+      showToast('Failed to load broadcasts', 'error')
+    } finally {
+      setLoading(false)
+    }
+  }
 
   useEffect(() => {
     if (projectId) {
@@ -33,6 +42,7 @@ export default function BroadcastPage() {
   const handlePinToggle = async (broadcastId, currentPinned) => {
     try {
       await commsApi.pinBroadcast(broadcastId, !currentPinned);
+      invalidateCache(`nexus_broadcasts_${projectId}`)
       showToast(currentPinned ? 'Broadcast unpinned' : 'Broadcast pinned', 'success');
       fetchBroadcasts();
     } catch (err) {
@@ -45,6 +55,7 @@ export default function BroadcastPage() {
     if (!window.confirm('Are you sure you want to delete this broadcast?')) return;
     try {
       await commsApi.deleteBroadcast(broadcastId);
+      invalidateCache(`nexus_broadcasts_${projectId}`)
       showToast('Broadcast deleted', 'success');
       fetchBroadcasts();
     } catch (err) {
@@ -52,6 +63,11 @@ export default function BroadcastPage() {
       showToast('Failed to delete broadcast', 'error');
     }
   };
+
+  const reloadBroadcasts = async () => {
+    invalidateCache(`nexus_broadcasts_${projectId}`)
+    await fetchBroadcasts()
+  }
 
   const getTypeBadge = (type) => {
     switch(type) {
@@ -175,7 +191,10 @@ export default function BroadcastPage() {
         isOpen={isModalOpen} 
         onClose={() => setIsModalOpen(false)} 
         projectId={projectId}
-        onBroadcastCreated={fetchBroadcasts}
+        onBroadcastCreated={() => {
+          invalidateCache(`nexus_broadcasts_${projectId}`)
+          fetchBroadcasts()
+        }}
       />
     </div>
   );

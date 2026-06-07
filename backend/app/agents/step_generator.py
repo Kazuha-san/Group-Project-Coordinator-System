@@ -536,6 +536,10 @@ async def stream_steps_for_member(
     context = _collect_member_context(project_id, user_id)
     context["memory_context"] = memory_context
     
+    if not context.get("tasks"):
+        yield "You have no assigned tasks in this project. Ask your leader to assign tasks to you."
+        return
+
     selected_task = _fetch_selected_task(project_id, user_id, task_id)
     if selected_task:
         context["task"] = selected_task

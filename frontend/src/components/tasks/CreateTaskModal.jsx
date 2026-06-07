@@ -41,10 +41,6 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
     setError('');
     
     try {
-      // Get project context
-      const projectName = 'Active Project'; // Would need to get from context
-      const projectDescription = 'Software development project'; // Would need to get from context
-      
       const prompt = ENHANCE_TASK_DESCRIPTION_PROMPT(
         desc || '',
         expectedOutput || '',

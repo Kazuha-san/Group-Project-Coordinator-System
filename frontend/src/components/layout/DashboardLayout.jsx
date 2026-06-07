@@ -4,6 +4,7 @@ import UserDropdown from '@/components/common/UserDropdown'
 import Notifications from '@/components/common/Notifications'
 import CreateProjectWizard from '@/components/common/CreateProjectWizard'
 import WhisperPanel from '@/components/common/WhisperPanel'
+import AIAssistantPulse from '@/components/common/AIAssistantPulse'
 import { useApp } from '@/contexts/AppContext'
 
 export default function DashboardLayout({ children, title = 'Nexus', navItems = [], projectName = '', headerActions = null }) {
@@ -133,6 +134,7 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
 
         {/* Page Content */}
         <main className="flex-1 overflow-y-auto">{children}</main>
+        <AIAssistantPulse />
       </div>
 
       {/* Create Project Wizard */}

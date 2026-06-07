@@ -4,6 +4,7 @@ import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { aiApi } from '@/services/api'
 import { isCoolingDown, setCooldown, timeRemaining, formatCooldown } from '@/lib/cooldown'
+import { getDailyRemaining } from '@/lib/dailyLimit'
 
 const REFRESH_INTERVAL_MS = 12 * 60 * 60 * 1000
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -56,6 +57,7 @@ export default function TimelineWorkspace() {
   const [loading, setLoading] = useState(false)
   const [monthOffset, setMonthOffset] = useState(0)
   const [cooldownRemaining, setCooldownRemaining] = useState(0)
+  const dailyRemaining = projectId ? getDailyRemaining(projectId) : 0
 
   const fetchTimeline = useCallback(async (silent = false) => {
     if (!projectId) return
@@ -147,10 +149,13 @@ export default function TimelineWorkspace() {
           <h2 className="text-3xl font-bold text-[#131b2e]">Project Timeline</h2>
           <p className="text-base text-[#464555] mt-1">{timelineData?.project?.name || project?.name || 'Current project'} timeline, task dates, and milestone record.</p>
         </div>
-        <button onClick={handleRefreshTimeline} disabled={loading || cooldownRemaining > 0} className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
+        <button onClick={handleRefreshTimeline} disabled={loading || cooldownRemaining > 0 || dailyRemaining === 0} className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
           <span className={`material-symbols-outlined text-lg ${loading ? 'animate-spin' : ''}`}>{loading ? 'progress_activity' : 'sync'}</span>
           {loading ? 'Refreshing...' : (cooldownRemaining > 0 ? formatCooldown(cooldownRemaining) : 'Refresh Timeline')}
         </button>
+        <span className="text-xs text-[#515f74]">
+          {dailyRemaining > 0 ? `${dailyRemaining} AI calls left today` : 'Daily AI call limit reached'}
+        </span>
       </div>
 
       <section className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm p-6 overflow-hidden">

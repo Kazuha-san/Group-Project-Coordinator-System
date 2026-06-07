@@ -84,6 +84,21 @@ async def analyze_conflict(conflict: dict, project_context: dict, thread_context
     if not project_id:
         raise ValueError('project_id is required in conflict data')
 
+    # ── Minimum data guard ──────────────────────────────────────────────────
+    description = (conflict.get('description') or '').strip()
+    if len(description) < 20:
+        return {
+            "neutral_summary": "The conflict description is too brief to analyze effectively.",
+            "suggestions": [
+                {
+                    "action": "Provide more conflict details",
+                    "rationale": "The analysis requires a clearer description of the issue to generate useful guidance.",
+                    "impact": "Low disruption"
+                }
+            ],
+        }
+    # ────────────────────────────────────────────────────────────────────────
+
     # 0) Fetch project memory for context
     memory = await get_project_memory(project_id)
     memory_context = build_memory_context_string(memory.get('realtime', {}), memory.get('periodic', {}))

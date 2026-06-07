@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { aiApi } from '@/services/api'
+import { getCache, setCache } from '@/lib/cache'
 
 // ─────────────────────────────────────────────
 // Helpers
@@ -27,6 +28,12 @@ function getHealthBadge(healthStatus) {
 
 function getTodayDateString() {
   return new Date().toISOString().split('T')[0]
+}
+
+function getDaysRemaining(deadline) {
+  if (!deadline) return null
+  const diff = new Date(deadline) - new Date()
+  return Math.ceil(diff / (1000 * 60 * 60 * 24))
 }
 
 function getRemainingRefreshes(projectId) {
@@ -239,15 +246,13 @@ function ProjectCalendar({ milestones = [], summary = '', deadline, projectStart
       isDeadline ? '🏁 Project Deadline' : null,
     ].filter(Boolean).join('\n')
 
-    cells.push(
+      cells.push(
       <div
         key={d}
         title={tooltipParts || undefined}
-        className={`relative h-14 rounded-lg flex flex-col items-center justify-start pt-1.5 cursor-default transition-colors
-          ${isToday     ? 'bg-[#4f46e5] text-white'         : ''}
-          ${isDeadline  ? 'bg-[#fef2f2] border border-[#fecaca]' : ''}
-          ${!isToday && !isDeadline ? 'hover:bg-[#f2f3ff]' : ''}
-        `}
+        className={`relative h-14 rounded-lg flex flex-col items-center justify-start pt-1.5 cursor-default transition-colors ${
+          isToday ? 'bg-[#4f46e5] text-white' : isDeadline ? 'bg-[#fef2f2] border border-[#fecaca]' : 'hover:bg-[#f2f3ff]'
+        }`}
       >
         <span className={`text-xs font-medium leading-none
           ${isToday ? 'text-white' : isDeadline ? 'text-[#ba1a1a]' : 'text-[#131b2e]'}`}>
@@ -356,7 +361,7 @@ function ProjectCalendar({ milestones = [], summary = '', deadline, projectStart
       )}
 
       {/* Milestone list below calendar */}
-      {milestones.length > 0 && (
+      {milestones.length > 0 ? (
         <div className="mt-4 pt-4 border-t border-[#e9e9f0] space-y-2">
           <div className="text-xs font-semibold text-[#6b7280] uppercase tracking-wider mb-2">Milestones</div>
           {milestones.map((m, i) => {
@@ -390,6 +395,10 @@ function ProjectCalendar({ milestones = [], summary = '', deadline, projectStart
               </div>
             )
           })}
+        </div>
+      ) : (
+        <div className="mt-4 pt-4 border-t border-[#e9e9f0] text-sm text-[#515f74]">
+          No milestones generated yet. The AI will create these based on your tasks and deadline.
         </div>
       )}
     </div>
@@ -525,16 +534,16 @@ function ConflictPulse({ conflicts }) {
     <div className="space-y-4">
       <h4 className="text-base font-semibold text-[#131b2e]">Conflict Pulse</h4>
       <div className="flex gap-2">
-        <div className="bg-[#fef2f2] border border-[#fecaca] rounded-lg px-3 py-1.5">
-          <span className="font-semibold text-[#ba1a1a]">{open}</span>
+        <div className="inline-flex items-center gap-1 bg-[#fef2f2] border border-[#fecaca] rounded-lg px-3 py-1.5">
+          <span className="font-semibold leading-none text-[#ba1a1a]">{open}</span>
           <span className="text-xs text-[#6b7280] ml-1">open</span>
         </div>
-        <div className="bg-[#fffbeb] border border-[#fde68a] rounded-lg px-3 py-1.5">
-          <span className="font-semibold text-[#92400e]">{discussing}</span>
+        <div className="inline-flex items-center gap-1 bg-[#fffbeb] border border-[#fde68a] rounded-lg px-3 py-1.5">
+          <span className="font-semibold leading-none text-[#92400e]">{discussing}</span>
           <span className="text-xs text-[#6b7280] ml-1">discussing</span>
         </div>
-        <div className="bg-[#f0fdf4] border border-[#bbf7d0] rounded-lg px-3 py-1.5">
-          <span className="font-semibold text-[#059669]">{resolved}</span>
+        <div className="inline-flex items-center gap-1 bg-[#f0fdf4] border border-[#bbf7d0] rounded-lg px-3 py-1.5">
+          <span className="font-semibold leading-none text-[#059669]">{resolved}</span>
           <span className="text-xs text-[#6b7280] ml-1">resolved</span>
         </div>
       </div>
@@ -623,9 +632,10 @@ export default function AIInsightsPage() {
   const { projectId } = useParams()
   const { showToast }  = useToast()
   const {
-    fetchProjectDashboard,
-    fetchMemberProgress,
-    fetchConflicts,
+    getProjectById,
+    dashboardStats,
+    conflictList,
+    memberProgress,
   } = useApp()
 
   const [reportData, setReportData] = useState(null)
@@ -633,13 +643,39 @@ export default function AIInsightsPage() {
   const [error,      setError]      = useState(null)
 
   const buildData = useCallback(async () => {
-    const dashboard = await fetchProjectDashboard(projectId).catch(err => { console.error('Dashboard error:', err); return null })
-    const memberProgressData = await fetchMemberProgress(projectId).catch(err => { console.error('Member progress error:', err); return { members: [] } })
-    const conflicts = await fetchConflicts(projectId).catch(err => { console.error('Conflicts error:', err); return [] })
-    const bottlenecks = await aiApi.getBottlenecks(projectId).catch(err => { console.error('Bottlenecks error:', err); return null })
-    const summary = await aiApi.getSummary(projectId, { summaryType: 'leader' }).catch(err => { console.error('Summary error:', err); return { summary: '' } })
-    const taskSummary = await aiApi.getSummary(projectId, { summaryType: 'member' }).catch(err => { console.error('Task summary error:', err); return { summary: '' } })
-    const timelineData = await aiApi.getDeadline(projectId).catch(err => { console.error('Timeline error:', err); return null })
+    const project = getProjectById(projectId)
+    const dashboard = {
+      tasksCompleted: dashboardStats?.tasksCompleted || 0,
+      totalTasks: dashboardStats?.totalTasks || 0,
+      activeBlockers: dashboardStats?.activeBlockers || 0,
+      overallProgress: dashboardStats?.overallProgress || 0,
+      expectedProgress: 100,
+      daysRemaining: getDaysRemaining(project?.deadline),
+      commitsThisWeek: dashboardStats?.commitsThisWeek || 0,
+      statusCounts: dashboardStats?.statusCounts || {},
+    }
+    const memberProgressData = memberProgress || { members: [] }
+    const conflicts = conflictList || []
+
+    const bottleneckCacheKey = `ai_bottlenecks_${projectId}`
+    const bottlenecks = getCache(bottleneckCacheKey) || await aiApi.getBottlenecks(projectId)
+      .then(result => { setCache(bottleneckCacheKey, result); return result })
+      .catch(err => { console.error('Bottlenecks error:', err); return null })
+
+    const summaryCacheKey = `ai_summary_leader_${projectId}`
+    const summary = getCache(summaryCacheKey) || await aiApi.getSummary(projectId, { summaryType: 'leader' })
+      .then(result => { setCache(summaryCacheKey, result); return result })
+      .catch(err => { console.error('Summary error:', err); return { summary: '' } })
+
+    const taskSummaryCacheKey = `ai_summary_member_${projectId}`
+    const taskSummary = getCache(taskSummaryCacheKey) || await aiApi.getSummary(projectId, { summaryType: 'member' })
+      .then(result => { setCache(taskSummaryCacheKey, result); return result })
+      .catch(err => { console.error('Task summary error:', err); return { summary: '' } })
+
+    const deadlineCacheKey = `ai_timeline_${projectId}`
+    const timelineData = getCache(deadlineCacheKey) || await aiApi.getDeadline(projectId)
+      .then(result => { setCache(deadlineCacheKey, result); return result })
+      .catch(err => { console.error('Timeline error:', err); return null })
 
     const healthStatus = getHealthStatus(
       dashboard?.overallProgress || 0,
@@ -669,12 +705,12 @@ export default function AIInsightsPage() {
       projectStart:   timelineData?.project?.created_at || null,
       generatedAt:    new Date().toISOString(),
     }
-  }, [projectId, fetchProjectDashboard, fetchMemberProgress, fetchConflicts])
+  }, [projectId, getProjectById, dashboardStats, conflictList, memberProgress])
 
   useEffect(() => {
     if (!projectId) return
     const cached = getCachedReport(projectId)
-    if (cached) { setReportData(cached); setLoading(false); return }
+    if (cached) { setReportData(cached); /* show cached while we refresh */ }
 
     buildData()
       .then(data => { setReportData(data); cacheReport(projectId, data); incrementRefreshCount(projectId); setError(null) })

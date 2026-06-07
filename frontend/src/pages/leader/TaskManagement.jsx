@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react'
+import { useState, useRef } from 'react'
 import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
@@ -270,13 +270,9 @@ function MemberTaskInspector({ memberProgress, members }) {
 }
 
 export default function TaskManagement() {
-  const { kanbanColumns: columns, moveTask, members, memberProgress, fetchMemberProgress } = useApp()
+  const { kanbanColumns: columns, moveTask, members, memberProgress } = useApp()
   const { projectId } = useParams()
   const { showToast } = useToast()
-  
-  useEffect(() => {
-    if (projectId) fetchMemberProgress(projectId)
-  }, [projectId])
   const [showCreateTask, setShowCreateTask] = useState(false)
   const [editingTask, setEditingTask] = useState(null)
   const [viewingTask, setViewingTask] = useState(null)

@@ -2,6 +2,7 @@
  * API Service Layer — Wires the frontend up to the real FastAPI backend.
  */
 import { supabase } from '../lib/supabase'
+import { getDailyRemaining, incrementDailyUsage, isAtDailyLimit } from '../lib/dailyLimit'
 
 const API_TIMEOUT_MS = 60000
 const AI_STREAM_TIMEOUT_MS = 45000
@@ -21,7 +22,7 @@ function getApiBaseUrl() {
   return API_BASE_URL
 }
 
-async function getToken() {
+export async function getToken() {
   const { data: { session } } = await supabase.auth.getSession()
   return session?.access_token || null
 }
@@ -302,7 +303,12 @@ export const githubApi = {
   },
 
   async refresh(projectId) {
-    return request(`/api/github/poll/${projectId}`, { method: 'POST', cooldownMs: REFRESH_COOLDOWN_MS, timeoutMs: 20000 })
+    if (isAtDailyLimit(projectId)) {
+      throw new Error('Daily call limit reached for today.')
+    }
+    const response = await request(`/api/github/poll/${projectId}`, { method: 'POST', cooldownMs: REFRESH_COOLDOWN_MS, timeoutMs: 20000 })
+    incrementDailyUsage(projectId)
+    return response
   },
 }
 
@@ -315,7 +321,12 @@ export const driveApi = {
   },
 
   async refresh(projectId) {
-    return request(`/api/drive/refresh/${projectId}`, { method: 'POST', cooldownMs: REFRESH_COOLDOWN_MS, timeoutMs: 60000 })
+    if (isAtDailyLimit(projectId)) {
+      throw new Error('Daily call limit reached for today.')
+    }
+    const response = await request(`/api/drive/refresh/${projectId}`, { method: 'POST', cooldownMs: REFRESH_COOLDOWN_MS, timeoutMs: 60000 })
+    incrementDailyUsage(projectId)
+    return response
   },
 
   async getStatus(projectId) {
@@ -328,14 +339,24 @@ export const driveApi = {
 // ─────────────────────────────────────────────
 export const aiApi = {
   async getBottlenecks(projectId) {
-    return request(`/api/agents/bottleneck/${projectId}`, { timeoutMs: 30000 })
+    if (isAtDailyLimit(projectId)) {
+      throw new Error('Daily call limit reached for today.')
+    }
+    const response = await request(`/api/agents/bottleneck/${projectId}`, { timeoutMs: 30000 })
+    incrementDailyUsage(projectId)
+    return response
   },
 
   async getSummary(projectId, options = {}) {
+    if (isAtDailyLimit(projectId)) {
+      throw new Error('Daily call limit reached for today.')
+    }
     const params = new URLSearchParams()
     if (options.summaryType) params.set('summary_type', options.summaryType)
     const query = params.toString() ? `?${params.toString()}` : ''
-    return request(`/api/agents/summary/${projectId}${query}`, { timeoutMs: 30000 })
+    const response = await request(`/api/agents/summary/${projectId}${query}`, { timeoutMs: 30000 })
+    incrementDailyUsage(projectId)
+    return response
   },
 
   async getMemberProgress(projectId) {
@@ -343,10 +364,18 @@ export const aiApi = {
   },
 
   async getDeadline(projectId) {
-    return request(`/api/agents/deadline/${projectId}`, { timeoutMs: 30000 })
+    if (isAtDailyLimit(projectId)) {
+      throw new Error('Daily call limit reached for today.')
+    }
+    const response = await request(`/api/agents/deadline/${projectId}`, { timeoutMs: 30000 })
+    incrementDailyUsage(projectId)
+    return response
   },
 
   async streamSteps(projectId, userId, options = {}) {
+    if (isAtDailyLimit(projectId)) {
+      throw new Error('Daily call limit reached for today.')
+    }
     const token = await getToken()
     const params = new URLSearchParams()
     const focus = (options.focus || '').trim()

@@ -4,6 +4,7 @@ import ConnectorChatSettings from './ConnectorChatSettings'
 export default function ConnectorChatPanel({ 
   messages = [], 
   onSendMessage = () => {}, 
+  onClose = () => {},
   isLoading = false,
   connectedConnectors = [],
   tokenUsage = { used: 0, limit: 1000000 }
@@ -42,8 +43,15 @@ export default function ConnectorChatPanel({
   return (
     <div className="h-full flex flex-col overflow-hidden border-l border-[#c7c4d8] shadow-2xl">
       {/* Header */}
-      <div className="h-12 border-b border-[#c7c4d8] flex items-center justify-between px-4 bg-[#ffffff]">
-        <div className="flex items-center gap-2">
+      <div className="relative h-12 border-b border-[#c7c4d8] flex items-center justify-between px-4 bg-[#ffffff]">
+        <button
+          onClick={onClose}
+          className="absolute left-4 top-1/2 -translate-y-1/2 text-[#515f74] hover:text-[#131b2e] rounded-full p-1.5 transition-colors"
+          aria-label="Close connector chat"
+        >
+          <span className="material-symbols-outlined text-base">close</span>
+        </button>
+        <div className="flex items-center gap-2 ml-8">
           <div className="w-2 h-2 rounded-full bg-[#3525cd] animate-pulse"></div>
           <span className="text-sm font-semibold text-[#131b2e]">Connector Intelligence</span>
         </div>

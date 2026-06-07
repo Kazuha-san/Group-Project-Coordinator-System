@@ -74,31 +74,7 @@ def _expected_progress_pct(start_value: str | None, deadline_value: str | None) 
 
 
 def _fallback_milestones(project: dict, tasks: List[dict]) -> list[dict]:
-    start = _parse_date(project.get("created_at")) or date.today()
-    deadline = _parse_date(project.get("deadline")) or (date.today() + timedelta(days=14))
-    if deadline < start:
-        deadline = start + timedelta(days=1)
-
-    total_tasks = len(tasks)
-    span_days = max(1, (deadline - start).days)
-    fractions = [0.25, 0.5, 0.75, 1]
-    titles = ["Foundation Complete", "Core Features Ready", "Integration Review", "Final Submission Ready"]
-
-    milestones = []
-    for index, fraction in enumerate(fractions, start=1):
-        target = start + timedelta(days=round(span_days * fraction))
-        if target > deadline:
-            target = deadline
-        expected_done = min(total_tasks, max(1 if total_tasks else 0, round(total_tasks * fraction)))
-        milestones.append({
-            "id": f"m{index}",
-            "title": titles[index - 1],
-            "target_date": target.isoformat(),
-            "description": f"{expected_done} of {total_tasks} tracked task(s) should be complete by this point.",
-            "tasks_expected_done": expected_done,
-            "completion_criteria": "Kanban progress and repository work should match this milestone.",
-        })
-    return milestones
+    return []
 
 
 async def generate_full_timeline(project: dict, tasks: List[dict], members: List[dict]) -> dict:

@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { aiApi, taskApi } from '@/services/api'
+import { getDailyRemaining } from '@/lib/dailyLimit'
 import TaskCompletionReportModal from '@/components/common/TaskCompletionReportModal'
 
 const TASK_TODOS_KEY = 'nexus_task_todos_v1'
@@ -69,6 +70,7 @@ export default function AssignedTasks() {
   const [stepMessages, setStepMessages] = useState([])
   const [stepLoading, setStepLoading] = useState(false)
   const [stepError, setStepError] = useState('')
+  const dailyRemaining = projectId ? getDailyRemaining(projectId) : 0
   const [todoDraft, setTodoDraft] = useState('')
   const [taskTodoMap, setTaskTodoMap] = useState(() => readLocalJson(TASK_TODOS_KEY, {}))
   const [taskNotesMap, setTaskNotesMap] = useState(() => readLocalJson(TASK_NOTES_KEY, {}))
@@ -223,6 +225,9 @@ export default function AssignedTasks() {
     setStepPrompt('')
 
     try {
+      if (dailyRemaining === 0) {
+        throw new Error('Daily AI call limit reached for today.')
+      }
       const response = await aiApi.streamSteps(projectId, user.id, {
         mode: 'task_chat',
         focus: question,
@@ -298,6 +303,33 @@ export default function AssignedTasks() {
       ],
     }))
   }, [latestAssistantMessage, selectedTask?.id, stepText])
+
+  const applyGeneratedTodosFromMessage = useCallback((messageContent) => {
+    if (!selectedTask?.id) return
+
+    const source = parseStepSuggestions(messageContent)
+    const nextTodos = source
+      .map((item, index) => {
+        const combined = [item.title, item.description].filter(Boolean).join(': ').trim()
+        if (!combined) return null
+        return {
+          id: `${Date.now()}-${index}`,
+          text: combined,
+          done: false,
+        }
+      })
+      .filter(Boolean)
+
+    if (!nextTodos.length) return
+
+    setTaskTodoMap(prev => ({
+      ...prev,
+      [selectedTask.id]: [
+        ...(prev[selectedTask.id] || []),
+        ...nextTodos,
+      ],
+    }))
+  }, [selectedTask?.id])
 
   const addManualTodo = useCallback(() => {
     const text = todoDraft.trim()
@@ -658,17 +690,37 @@ export default function AssignedTasks() {
                 ) : (
                   <div className="space-y-5">
                     <div className="max-h-[420px] overflow-y-auto space-y-3 pr-1">
-                      {stepMessages.map((message, index) => (
-                        <div key={`${message.role}-${index}`} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                          <div className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-6 whitespace-pre-wrap ${
-                            message.role === 'user'
-                              ? 'bg-[#3525cd] text-white'
-                              : 'bg-[#f2f3ff] text-[#131b2e] border border-[#dae2fd]'
-                          }`}>
-                            {message.content}
+                      {stepMessages.map((message, index) => {
+                        const hasTodoList = message.role === 'assistant' && /todo list/i.test(message.content) && parseStepSuggestions(message.content).length > 0
+                        return (
+                          <div
+                            key={`${message.role}-${index}`}
+                            className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                          >
+                            <div
+                              className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-6 whitespace-pre-wrap ${
+                                message.role === 'user'
+                                  ? 'bg-[#3525cd] text-white'
+                                  : 'bg-[#f2f3ff] text-[#131b2e] border border-[#dae2fd]'
+                              }`}
+                            >
+                              <div className="flex flex-col gap-3">
+                                <div>{message.content}</div>
+                                {hasTodoList && (
+                                  <button
+                                    type="button"
+                                    onClick={() => applyGeneratedTodosFromMessage(message.content)}
+                                    className="inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg bg-[#3525cd] text-white text-xs font-semibold hover:bg-[#4f46e5] transition-colors self-start"
+                                  >
+                                    <span className="material-symbols-outlined text-[14px]">playlist_add</span>
+                                    Add to list
+                                  </button>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        )
+                      })}
                       {stepLoading && stepText && (
                         <div className="flex justify-start">
                           <div className="max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-6 whitespace-pre-wrap bg-[#f2f3ff] text-[#131b2e] border border-[#dae2fd]">
@@ -677,19 +729,6 @@ export default function AssignedTasks() {
                         </div>
                       )}
                     </div>
-
-                    {canAddAiTodos && !stepLoading && (
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          onClick={applyGeneratedTodos}
-                          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-[#c7c4d8] bg-white text-sm font-semibold text-[#3525cd] hover:bg-[#f2f3ff] transition-colors"
-                        >
-                          <span className="material-symbols-outlined text-[18px]">playlist_add</span>
-                          Add AI todos to list
-                        </button>
-                      </div>
-                    )}
 
                     <div className="flex gap-2 border border-[#c7c4d8] rounded-2xl bg-white p-2">
                       <input
@@ -704,15 +743,17 @@ export default function AssignedTasks() {
                         placeholder="Ask for a plan, todo list, summary, blockers, or advice..."
                         className="flex-1 px-3 py-2 text-sm text-[#131b2e] focus:outline-none"
                       />
-                      <button
-                        type="button"
-                        disabled={!canAskForPlan || stepLoading || !stepPrompt.trim()}
-                        onClick={() => loadStepSuggestions(stepPrompt)}
-                        className="h-10 w-10 rounded-xl bg-[#3525cd] text-white flex items-center justify-center hover:bg-[#4f46e5] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
-                        aria-label="Send message"
-                      >
-                        <span className="material-symbols-outlined text-[20px]">send</span>
-                      </button>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          disabled={!canAskForPlan || stepLoading || !stepPrompt.trim() || dailyRemaining === 0}
+                          onClick={() => loadStepSuggestions(stepPrompt)}
+                          className="h-10 w-10 rounded-xl bg-[#3525cd] text-white flex items-center justify-center hover:bg-[#4f46e5] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                          aria-label="Send message"
+                        >
+                          <span className="material-symbols-outlined text-[20px]">send</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}

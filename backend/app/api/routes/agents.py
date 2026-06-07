@@ -83,6 +83,14 @@ async def trigger_github_poll(request: Request, x_trigger_secret: str = Header(N
 @limiter.limit("6/minute")
 async def get_bottlenecks(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
     try:
+        task_count_res = db.table("tasks").select("id", count="exact").eq("project_id", project_id).execute()
+        task_count = task_count_res.count or 0
+        if task_count == 0:
+            return JSONResponse(content={
+                "message": "No tasks found. Add tasks to the project before running AI analysis.",
+                "bottlenecks": [],
+            })
+
         result = await asyncio.wait_for(run_bottleneck_agent(project_id), timeout=AI_REQUEST_TIMEOUT_SECONDS)
         return JSONResponse(content={"bottlenecks": result})
     except asyncio.TimeoutError:
@@ -136,6 +144,16 @@ async def stream_steps(
 @limiter.limit("6/minute")
 async def get_deadline(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
     try:
+        task_count_res = db.table("tasks").select("id", count="exact").eq("project_id", project_id).execute()
+        task_count = task_count_res.count or 0
+        if task_count == 0:
+            return JSONResponse(content={
+                "message": "No tasks found. Add tasks to the project before running AI analysis.",
+                "milestones": [],
+                "warnings": [],
+                "recommendations": [],
+            })
+
         result = await asyncio.wait_for(run_deadline_agent(project_id), timeout=AI_REQUEST_TIMEOUT_SECONDS)
         return JSONResponse(content=result)
     except asyncio.TimeoutError:
@@ -155,6 +173,12 @@ async def get_summary(
     try:
         if summary_type not in {"leader", "member", "leader_tasks"}:
             raise HTTPException(status_code=400, detail="summary_type must be 'leader', 'member', or 'leader_tasks'")
+
+        task_count_res = db.table("tasks").select("id", count="exact").eq("project_id", project_id).execute()
+        task_count = task_count_res.count or 0
+        if task_count == 0:
+            return JSONResponse(content={"summary": "No tasks have been added to this project yet. Add tasks to generate a summary."})
+
         result = await asyncio.wait_for(
             run_summary_agent(
                 project_id,

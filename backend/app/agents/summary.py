@@ -524,6 +524,17 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
     all_tasks = total_tasks_res.data or []
     done_count = sum(1 for t in all_tasks if t.get("status") in ("done", "completed"))
     total_count = len(all_tasks)
+
+    # ── Minimum data guard ──────────────────────────────────────────────────
+    if total_count == 0:
+        logger.info("summary_agent: project %s has no tasks — skipping Gemini call", project_id)
+        return {"summary": "No tasks have been added to this project yet. Add tasks to generate a summary."}
+
+    if len(members) == 0:
+        logger.info("summary_agent: project %s has no members — skipping Gemini call", project_id)
+        return {"summary": "No team members found. Add members to the project to generate a summary."}
+    # ────────────────────────────────────────────────────────────────────────
+
     overall_progress_pct = f"{round((done_count / total_count) * 100)}%" if total_count > 0 else "0%"
     completed = [t for t in all_tasks if t.get("status") in ("done", "completed")]
     in_progress = [t for t in all_tasks if t.get("status") == "in_progress"]
@@ -637,6 +648,13 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
             raise ValueError("user_id is required for member summaries")
         member = next((m for m in members if m.get("id") == user_id), {"id": user_id})
         personal_tasks = [t for t in all_tasks if t.get("assigned_to") == user_id]
+        if len(personal_tasks) == 0:
+            logger.info(
+                "summary_agent: user %s in project %s has no assigned tasks — skipping Gemini call",
+                user_id,
+                project_id,
+            )
+            return {"summary": "You have no assigned tasks in this project yet."}
         try:
             response = await client.aio.models.generate_content(
                 model=FLASH_MODEL,

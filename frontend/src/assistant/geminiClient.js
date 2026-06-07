@@ -119,32 +119,46 @@ export const streamGeminiResponse = async (model, prompt, onChunk) => {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let fullResponse = '';
+    let buffer = '';
     
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
       
-      const chunk = decoder.decode(value, { stream: true });
-      
-      try {
-        // Gemini streams as JSON array chunks — parse each complete JSON object
-        const jsonMatches = chunk.match(/\{[^{}]*"text"[^{}]*\}/g) || [];
-        for (const match of jsonMatches) {
-          try {
-            const data = JSON.parse(match);
-            if (data.text) {
-              fullResponse += data.text;
-              onChunk(data.text);
-            }
-          } catch (e) {
-            // skip malformed chunks
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed === '[' || trimmed === ']' || trimmed === ',') continue;
+        try {
+          const cleaned = trimmed.replace(/^,/, '');
+          const parsed = JSON.parse(cleaned);
+          const text = parsed?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (text) {
+            fullResponse += text;
+            onChunk(text);
           }
+        } catch {
+          // skip malformed chunks
         }
-      } catch (e) {
-        // skip unparseable chunks
       }
     }
-    
+
+    if (buffer.trim()) {
+      try {
+        const cleaned = buffer.trim().replace(/^,/, '');
+        const parsed = JSON.parse(cleaned);
+        const text = parsed?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (text) {
+          fullResponse += text;
+          onChunk(text);
+        }
+      } catch {
+        // final incomplete or malformed chunk ignored
+      }
+    }
+
     return fullResponse;
   } catch (error) {
     console.error('Gemini streaming failed:', error);

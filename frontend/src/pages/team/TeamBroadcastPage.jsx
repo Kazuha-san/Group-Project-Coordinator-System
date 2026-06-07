@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import { commsApi } from '../../services/api';
 import { useToast } from '../../contexts/ToastContext';
+import { getCache, setCache, invalidateCache } from '../../lib/cache';
 
 export default function TeamBroadcastPage() {
   const { projectId } = useParams();
@@ -10,13 +11,31 @@ export default function TeamBroadcastPage() {
   const [loading, setLoading] = useState(true);
 
   const fetchBroadcasts = async () => {
+    const cacheKey = `nexus_broadcasts_${projectId}`
+    const cached = getCache(cacheKey)
+    if (cached) {
+      setBroadcasts(cached)
+      setLoading(false)
+
+      const unreadBroadcasts = cached.filter(b => !b.read_by_me)
+      unreadBroadcasts.forEach(async (b) => {
+        try {
+          await commsApi.markBroadcastRead(b.id)
+        } catch (e) {
+          console.error('Failed to mark read', e)
+        }
+      })
+      return
+    }
+
     try {
       setLoading(true);
       const data = await commsApi.getBroadcasts(projectId);
-      setBroadcasts(data || []);
+      const broadcastsData = data || []
+      setBroadcasts(broadcastsData);
+      setCache(cacheKey, broadcastsData, 5 * 60 * 1000)
       
-      // Mark unread broadcasts as read
-      const unreadBroadcasts = (data || []).filter(b => !b.read_by_me);
+      const unreadBroadcasts = broadcastsData.filter(b => !b.read_by_me);
       for (const b of unreadBroadcasts) {
         try {
           await commsApi.markBroadcastRead(b.id);

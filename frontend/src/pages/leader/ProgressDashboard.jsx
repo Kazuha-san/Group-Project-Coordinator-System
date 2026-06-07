@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useMemo } from 'react'
 import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 
@@ -126,12 +126,10 @@ export default function ProgressDashboard() {
     upcomingDeadlines: dashboardDeadlines,
     activeProjectId,
     getProjectById,
-    fetchProjectDashboard,
-    fetchMemberProgress,
     memberProgress,
   } = useApp()
 
-  const [loading, setLoading] = useState(true)
+  const loading = false
 
   const {
     tasksCompleted = 0,
@@ -144,15 +142,6 @@ export default function ProgressDashboard() {
   const todo       = statusCounts.todo        || 0
   const inProgress = statusCounts.in_progress || 0
   const done       = statusCounts.done        || 0
-
-  useEffect(() => {
-    if (!activeProjectId) return
-    setLoading(true)
-    Promise.all([
-      fetchProjectDashboard(activeProjectId),
-      fetchMemberProgress(activeProjectId),
-    ]).finally(() => setLoading(false))
-  }, [activeProjectId, fetchProjectDashboard, fetchMemberProgress])
 
   const project      = getProjectById(activeProjectId) || {}
   const daysLeft     = getDaysRemaining(project.deadline)

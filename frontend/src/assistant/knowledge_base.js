@@ -263,14 +263,14 @@ The built-in AI Assistant can:
 - Contact support if the issue persists
 
 ### Connectors not showing data?
-- Make sure you've connected GitHub/Drive in Settings → Connectors
-- Check that you've selected the correct repository/Drive folder for your project
+- Make sure you've connected GitHub/Drive during project setup
+- Check if you've selected the correct repository/Drive folder for your project
 - Some data may take a few minutes to sync initially
 - Try refreshing the connector data from the Monitor page
 
 ### GitHub data seems incomplete?
 - **Data Limits**: NexusConnect shows up to 50 recent commits, 30 contributors, 30 PRs, 30 issues, and 20 branches
-- **Rate Limiting**: GitHub API has rate limits - very active repositories may not show all activity
+- **Rate Limiting**: GitHub data is fetched through the app's authenticated backend token, so connected repos use higher token-based limits than the public unauthenticated API
 - **Private Repos**: Ensure your GitHub token has access to private repositories if applicable
 - **Cache Timing**: GitHub data refreshes every 15 minutes - click "Refresh Now" for immediate updates
 

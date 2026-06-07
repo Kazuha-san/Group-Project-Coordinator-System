@@ -1,10 +1,10 @@
 const COOLDOWNS = {
-  bottleneck: 1800000,
-  summary: 3600000,
-  deadline: 3600000,
-  steps: 300000,
-  github: 900000,
-  drive: 900000,
+  bottleneck: 20000,
+  summary: 20000,
+  deadline: 20000,
+  steps: 20000,
+  github: 20000,
+  drive: 20000,
 };
 
 export function isCoolingDown(agentType, projectId) {

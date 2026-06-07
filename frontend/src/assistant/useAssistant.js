@@ -1,5 +1,5 @@
 // React hook for managing AI Assistant state and logic
-import { useState, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   SECURITY_RULES,
   RAG_SYSTEM_PROMPT,
@@ -16,6 +16,8 @@ import {
   callGeminiPro, 
   streamFlashResponse 
 } from './geminiClient';
+import { getTokensUsed, addTokensUsed, isTokenBudgetExhausted, DAILY_TOKEN_LIMIT } from '@/lib/tokenBudget';
+import { getToken } from '@/services/api';
 
 // TODO: Import this when knowledge base is created
 import { KNOWLEDGE_BASE } from './knowledge_base';
@@ -35,6 +37,11 @@ Open conflicts: ${projectData.openConflicts || 0}
 `.trim();
 };
 
+const buildAuthHeaders = async () => {
+  const token = await getToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+};
+
 export const useAssistant = (userContext) => {
   // ==================== STATE ====================
   const [mode, setMode] = useState('rag'); // 'rag' or 'agentic'
@@ -52,6 +59,15 @@ export const useAssistant = (userContext) => {
 
   // ==================== CONTEXT ====================
   const { userId, projectId, userRole, username } = userContext || {};
+  const assistantScope = userId ? `assistant_${userId}` : 'assistant_unknown';
+  const [tokensUsed, setTokensUsed] = useState(getTokensUsed(assistantScope));
+  const tokenLimit = DAILY_TOKEN_LIMIT;
+  const tokenRemaining = Math.max(0, tokenLimit - tokensUsed);
+  const isBudgetExhausted = tokensUsed >= tokenLimit;
+
+  useEffect(() => {
+    setTokensUsed(getTokensUsed(assistantScope));
+  }, [assistantScope]);
 
   // ==================== CORE FUNCTIONS ====================
 
@@ -138,6 +154,9 @@ export const useAssistant = (userContext) => {
       if (onComplete) {
         onComplete(fullResponse);
       }
+      const estimatedTokens = Math.ceil(fullResponse.length / 4);
+      addTokensUsed(assistantScope, estimatedTokens);
+      setTokensUsed(getTokensUsed(assistantScope));
       
       conversationRef.current = [
         ...conversationRef.current.filter(m => m.role !== 'ai' || m.text !== ''),
@@ -156,7 +175,7 @@ export const useAssistant = (userContext) => {
       setIsLoading(false);
       abortControllerRef.current = null;
     }
-  }, [addMessage]);
+  }, [addMessage, assistantScope]);
 
   /**
    * Process a user message in RAG mode
@@ -168,19 +187,16 @@ export const useAssistant = (userContext) => {
     if (projectId) {
       try {
         // Fetch project data from backend
+        const authHeaders = await buildAuthHeaders();
         const projectResponse = await fetch(`/api/projects/${projectId}`, {
-          headers: {
-            'Authorization': `Bearer ${localStorage.getItem('token')}`
-          }
+          headers: authHeaders,
         });
         
         if (projectResponse.ok) {
           const projectData = await projectResponse.json();
           // Fetch additional project stats if needed
           const statsResponse = await fetch(`/api/projects/${projectId}/stats`, {
-            headers: {
-              'Authorization': `Bearer ${localStorage.getItem('token')}`
-            }
+            headers: authHeaders,
           });
           
           let projectStats = {};
@@ -229,6 +245,12 @@ export const useAssistant = (userContext) => {
    */
   const classifyAndHandleMessage = useCallback(async (userMessage) => {
     try {
+      if (isTokenBudgetExhausted(assistantScope, tokenLimit)) {
+        addMessage('user', userMessage);
+        addMessage('ai', 'Your daily assistant token budget has been exhausted. Please try again tomorrow.');
+        return;
+      }
+
       const isAgentic = await classifyMessage(userMessage, callGeminiFlash);
       
       if (isAgentic) {
@@ -251,11 +273,7 @@ export const useAssistant = (userContext) => {
       console.error('Classification failed:', error);
       addMessage('ai', `Sorry, I couldn't process your message. Please try again.`);
     }
-  }, [openAgenticModal, processRAGMessage, addMessage]);
-
-  /**
-   * Continue validation conversation in agentic mode
-   */
+  }, [openAgenticModal, processRAGMessage, addMessage, assistantScope, tokenLimit]);
   const continueValidation = useCallback(async (userReply) => {
     const newConversation = [
       ...validationConversation,
@@ -324,11 +342,12 @@ export const useAssistant = (userContext) => {
       });
       
       // Call backend: POST /api/projects/create
+      const authHeaders = await buildAuthHeaders();
       const projectResponse = await fetch('/api/projects/create', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('token')}`
+          ...authHeaders,
         },
         body: JSON.stringify({
           name: plan.project.name,
@@ -353,7 +372,7 @@ export const useAssistant = (userContext) => {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${localStorage.getItem('token')}`
+            ...authHeaders,
           },
           body: JSON.stringify({
             username: member.username,
@@ -378,7 +397,7 @@ export const useAssistant = (userContext) => {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${localStorage.getItem('token')}`
+            ...authHeaders,
           },
           body: JSON.stringify({
             project_id: projectId,
@@ -512,6 +531,12 @@ export const useAssistant = (userContext) => {
     enhanceConflictDescription,
     
     // Context
-    userContext: { userId, projectId, userRole, username }
+    userContext: { userId, projectId, userRole, username },
+
+    // Token budget
+    tokensUsed,
+    tokenLimit,
+    tokenRemaining,
+    isBudgetExhausted
   };
 };

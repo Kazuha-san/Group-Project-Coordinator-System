@@ -4,7 +4,7 @@ import { useAssistant } from '@/assistant/useAssistant';
 import AgenticModal from './AgenticModal';
 
 export default function AIAssistantPulse() {
-  const { user } = useApp();
+  const { user, activeProjectId, isConnectorChatOpen } = useApp();
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   const [inputMessage, setInputMessage] = useState('');
   const messagesEndRef = useRef(null);
@@ -14,7 +14,7 @@ export default function AIAssistantPulse() {
     userId: user?.id,
     username: user?.username,
     userRole: user?.role,
-    projectId: user?.activeProjectId
+    projectId: activeProjectId
   });
 
   // Scroll to bottom of messages
@@ -60,7 +60,7 @@ export default function AIAssistantPulse() {
   const FloatingButton = () => (
     <button
       onClick={handleOpenPanel}
-      className="fixed bottom-8 right-8 w-14 h-14 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 shadow-xl hover:shadow-2xl transition-all duration-300 flex items-center justify-center z-40 group animate-pulse-slow"
+      className={`fixed bottom-8 w-14 h-14 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 shadow-xl hover:shadow-2xl transition-all duration-300 flex items-center justify-center z-40 group animate-pulse-slow ${isConnectorChatOpen ? 'left-8' : 'right-8'}`}
       aria-label="Open AI Assistant"
     >
       <div className="relative">
@@ -69,9 +69,6 @@ export default function AIAssistantPulse() {
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
         </svg>
       </div>
-      <span className="absolute -top-2 -right-2 bg-red-500 text-white text-xs rounded-full w-5 h-5 flex items-center justify-center animate-bounce">
-        AI
-      </span>
     </button>
   );
 
@@ -90,11 +87,18 @@ export default function AIAssistantPulse() {
           </div>
           <div>
             <h2 className="font-semibold text-base text-gray-800">NexusConnect Assistant</h2>
-            <div className="flex items-center gap-1.5 mt-0.5">
-              <span className={`w-2 h-2 rounded-full ${assistant.isLoading ? 'bg-yellow-500 animate-pulse' : 'bg-green-500'}`} />
-              <span className="text-xs text-gray-600">
-                {assistant.isLoading ? 'Thinking...' : assistant.mode === 'agentic' ? 'Project Mode' : 'Ready to help'}
-              </span>
+            <div className="flex flex-col gap-1 mt-0.5">
+              <div className="flex items-center gap-1.5">
+                <span className={`w-2 h-2 rounded-full ${assistant.isLoading ? 'bg-yellow-500 animate-pulse' : 'bg-green-500'}`} />
+                <span className="text-xs text-gray-600">
+                  {assistant.isLoading ? 'Thinking...' : assistant.mode === 'agentic' ? 'Project Mode' : 'Ready to help'}
+                </span>
+              </div>
+              <p className="text-xs text-gray-500">
+                {assistant.isBudgetExhausted
+                  ? 'Daily assistant token budget exhausted'
+                  : `${assistant.tokenRemaining} tokens remaining today`}
+              </p>
             </div>
           </div>
         </div>

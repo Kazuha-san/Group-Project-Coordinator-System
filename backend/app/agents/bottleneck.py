@@ -186,6 +186,16 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
             "last_commit_hours": None
         })
 
+    # ── Minimum data guard ──────────────────────────────────────────────────
+    if total == 0:
+        logger.info("bottleneck_agent: project %s has no tasks — skipping Gemini call", project_id)
+        return []
+
+    if len(members) == 0:
+        logger.info("bottleneck_agent: project %s has no members — skipping Gemini call", project_id)
+        return []
+    # ────────────────────────────────────────────────────────────────────────
+
     # 5) Open conflicts
     conflicts_res = db.table("conflicts").select("type, raised_by, description").eq("project_id", project_id).neq("status", "resolved").execute()
     open_conflicts = conflicts_res.data or []
@@ -216,6 +226,10 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
                     external_data = {**content, "type": "drive"}
         except Exception as exc:
             logger.warning(f"Failed to fetch Drive snapshot: {exc}")
+
+    if done == total and total > 0 and not overdue_tasks and not open_conflicts:
+        logger.info("bottleneck_agent: project %s is 100%% complete with no issues — skipping Gemini call", project_id)
+        return []
 
     prompt = _build_prompt({"done": done, "total": total, "name": project.get("name"), "deadline": project.get("deadline")}, members, overdue_tasks, open_conflicts, external_data)
 

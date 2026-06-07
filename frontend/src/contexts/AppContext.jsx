@@ -13,6 +13,7 @@ import {
   aiApi,
   commsApi
 } from '../services/api'
+import { getCache, setCache, invalidateCache, invalidateCachePrefix, invalidateProjectCache } from '../lib/cache'
 
 const AppContext = createContext(null)
 
@@ -117,6 +118,7 @@ function AppProvider({ children }) {
   const [driveSnapshot, setDriveSnapshot] = useState(null)
   const [projectDashboard, setProjectDashboard] = useState(null)
   const [memberProgress, setMemberProgress] = useState(null)
+  const [isConnectorChatOpen, setIsConnectorChatOpen] = useState(false)
 
   // ─── Profile & GitHub Actions ────────────────────────────
   const linkGithub = useCallback(() => setIsGithubLinked(true), [])
@@ -161,6 +163,15 @@ function AppProvider({ children }) {
   // ─── Projects Logic ─────────────────────────────────────
   const fetchProjects = useCallback(async () => {
     if (!user?.id) return
+    const cacheKey = `nexus_projects_${user.id}`
+    const cached = getCache(cacheKey)
+    if (cached) {
+      const leader = cached.filter(p => p.leader_id === user.id)
+      const member = cached.filter(p => p.leader_id !== user.id)
+      setYourProjects(leader)
+      setAssignedProjects(member)
+      return
+    }
     if (isDevBypassSession()) {
       const projects = readLocalJson(DEV_PROJECTS_KEY, [])
       const normalizedProjects = projects.map(project => normalizeProject(project, user))
@@ -195,6 +206,7 @@ function AppProvider({ children }) {
       const member = normalizedProjects.filter(p => p.leader_id !== user.id)
       setYourProjects(leader)
       setAssignedProjects(member)
+      setCache(cacheKey, normalizedProjects, 5 * 60 * 1000)
     } catch (err) {
       console.error('Error fetching projects:', err)
     }
@@ -230,6 +242,7 @@ function AppProvider({ children }) {
 
         const projects = readLocalJson(DEV_PROJECTS_KEY, [])
         writeLocalJson(DEV_PROJECTS_KEY, [createdProject, ...projects])
+        invalidateCache(`nexus_projects_${user?.id}`)
         await fetchProjects()
         return createdProject
       }
@@ -243,6 +256,7 @@ function AppProvider({ children }) {
         leader_id: user.id
       })
       // Refresh from backend to ensure consistency (no optimistic UI update)
+      invalidateCache(`nexus_projects_${user?.id}`)
       await fetchProjects()
       return res
     } catch (err) {
@@ -259,6 +273,7 @@ function AppProvider({ children }) {
           DEV_PROJECTS_KEY,
           projects.map(project => project.id === projectId ? { ...project, ...updates } : project)
         )
+        invalidateCache(`nexus_projects_${user?.id}`)
         await fetchProjects()
         return
       }
@@ -268,6 +283,7 @@ function AppProvider({ children }) {
         .update(updates)
         .eq('id', projectId)
       if (error) throw error
+      invalidateCache(`nexus_projects_${user?.id}`)
       await fetchProjects()
     } catch (err) {
       console.error('Failed to update project:', err)
@@ -282,6 +298,7 @@ function AppProvider({ children }) {
         delete tasks[projectId]
         writeLocalJson(DEV_PROJECTS_KEY, projects.filter(project => project.id !== projectId))
         writeLocalJson(DEV_TASKS_KEY, tasks)
+        invalidateProjectCache(projectId, user?.id)
         await fetchProjects()
         return
       }
@@ -311,6 +328,7 @@ function AppProvider({ children }) {
         .delete()
         .eq('id', projectId)
       if (error) throw error
+      invalidateCache(`nexus_projects_${user?.id}`)
       await fetchProjects()
     } catch (err) {
       console.error('Failed to delete project:', err)
@@ -325,6 +343,16 @@ function AppProvider({ children }) {
 
   const fetchTasksForProject = useCallback(async (projectId) => {
     try {
+      const cacheKey = `nexus_tasks_${projectId}`
+      const cached = getCache(cacheKey)
+      if (cached) {
+        setKanbanColumns([
+          { id: 'todo', label: 'To Do', tasks: cached.filter(t => t.status === 'todo') },
+          { id: 'in_progress', label: 'In Progress', tasks: cached.filter(t => t.status === 'in_progress') },
+          { id: 'done', label: 'Done', tasks: cached.filter(t => t.status === 'done') },
+        ])
+        return
+      }
       if (isDevBypassSession()) {
         const tasksByProject = readLocalJson(DEV_TASKS_KEY, {})
         const mapped = tasksByProject[projectId] || []
@@ -333,6 +361,7 @@ function AppProvider({ children }) {
           { id: 'in_progress', label: 'In Progress', tasks: mapped.filter(t => t.status === 'in_progress') },
           { id: 'done', label: 'Done', tasks: mapped.filter(t => t.status === 'done') },
         ])
+        setCache(cacheKey, mapped, 2 * 60 * 1000)
         return
       }
 
@@ -359,6 +388,7 @@ function AppProvider({ children }) {
         { id: 'in_progress', label: 'In Progress', tasks: mapped.filter(t => t.status === 'in_progress') },
         { id: 'done', label: 'Done', tasks: mapped.filter(t => t.status === 'done') },
       ])
+      setCache(cacheKey, mapped, 2 * 60 * 1000)
     } catch (err) {
       console.error('Error fetching tasks:', err)
     }
@@ -386,6 +416,7 @@ function AppProvider({ children }) {
         }
         tasksByProject[activeProjectId] = [...projectTasks, createdTask]
         writeLocalJson(DEV_TASKS_KEY, tasksByProject)
+        invalidateCache(`nexus_tasks_${activeProjectId}`, `nexus_dashboard_${activeProjectId}`)
         await fetchTasksForProject(activeProjectId)
         return createdTask
       }
@@ -397,6 +428,7 @@ function AppProvider({ children }) {
         due_date: task.dueDate || task.due_date,
         priority: task.priority || 'medium',
       })
+      invalidateCache(`nexus_tasks_${activeProjectId}`, `nexus_dashboard_${activeProjectId}`)
       await fetchTasksForProject(activeProjectId)
       return res
     } catch (err) {
@@ -436,6 +468,7 @@ function AppProvider({ children }) {
           task.id === taskId ? applyTaskUpdates(task) : task
         )
         writeLocalJson(DEV_TASKS_KEY, tasksByProject)
+        invalidateCache(`nexus_tasks_${activeProjectId}`, `nexus_dashboard_${activeProjectId}`)
         await fetchTasksForProject(activeProjectId)
         return
       }
@@ -463,11 +496,15 @@ function AppProvider({ children }) {
         return applyTaskUpdates({ id: taskId })
       }
 
+      invalidateCache(`nexus_tasks_${activeProjectId}`, `nexus_dashboard_${activeProjectId}`)
       await fetchTasksForProject(activeProjectId)
       return data[0]
     } catch (err) {
       console.error('Failed to update task:', err)
-      if (activeProjectId) await fetchTasksForProject(activeProjectId)
+      if (activeProjectId) {
+        invalidateCache(`nexus_tasks_${activeProjectId}`)
+        await fetchTasksForProject(activeProjectId)
+      }
       throw err
     }
   }, [activeProjectId, fetchTasksForProject, members])
@@ -498,13 +535,16 @@ function AppProvider({ children }) {
             : task
         )
         writeLocalJson(DEV_TASKS_KEY, tasksByProject)
+        invalidateCache(`nexus_tasks_${activeProjectId}`, `nexus_dashboard_${activeProjectId}`)
       } else {
         await taskApi.updateStatus(taskId, toColumnId)
+        invalidateCache(`nexus_tasks_${activeProjectId}`, `nexus_dashboard_${activeProjectId}`)
       }
     } catch (err) {
       console.error('Failed to move task:', err)
       // Revert status
       if (activeProjectId) {
+        invalidateCache(`nexus_tasks_${activeProjectId}`)
         await fetchTasksForProject(activeProjectId)
       }
     }
@@ -520,12 +560,16 @@ function AppProvider({ children }) {
           task.id === taskId ? { ...task, status: computedStatus, done: computedStatus === 'done', progress: newProgress } : task
         )
         writeLocalJson(DEV_TASKS_KEY, tasksByProject)
-        if (activeProjectId) await fetchTasksForProject(activeProjectId)
+        if (activeProjectId) {
+          invalidateCache(`nexus_tasks_${activeProjectId}`, `nexus_dashboard_${activeProjectId}`)
+          await fetchTasksForProject(activeProjectId)
+        }
         return
       }
 
       await taskApi.updateStatus(taskId, computedStatus)
       if (activeProjectId) {
+        invalidateCache(`nexus_tasks_${activeProjectId}`, `nexus_dashboard_${activeProjectId}`)
         await fetchTasksForProject(activeProjectId)
       }
     } catch (err) {
@@ -535,6 +579,13 @@ function AppProvider({ children }) {
 
   // ─── Team Members ───────────────────────────────────────
   const fetchMembers = useCallback(async (projectId) => {
+    const cacheKey = `nexus_members_${projectId}`
+    const cached = getCache(cacheKey)
+    if (cached) {
+      setMembers(cached)
+      return cached
+    }
+
     try {
       if (isDevBypassSession()) {
         setMembers(user ? [{ ...user, role: 'leader', joined_at: new Date().toISOString() }] : [])
@@ -549,16 +600,18 @@ function AppProvider({ children }) {
         joined_at: member.joined_at,
       }))
       setMembers(membersData)
+      setCache(cacheKey, membersData, 10 * 60 * 1000)
       console.log('Members fetched:', membersData.length, 'members')
       return membersData
     } catch (err) {
       console.error('Error fetching members:', err)
     }
-  }, [user, activeProjectId, projectApi])
+  }, [user, activeProjectId])
 
   const addMember = useCallback(async (member) => {
     // Managed via TeamManagement.jsx lookup and call
     if (activeProjectId) {
+      invalidateCache(`nexus_members_${activeProjectId}`)
       await fetchMembers(activeProjectId)
     }
   }, [activeProjectId, fetchMembers])
@@ -567,6 +620,7 @@ function AppProvider({ children }) {
     if (!activeProjectId || !user?.id) return
     try {
       await teamApi.remove(activeProjectId, memberId, user.id)
+      invalidateCache(`nexus_members_${activeProjectId}`, `nexus_dashboard_${activeProjectId}`)
       await fetchMembers(activeProjectId)
     } catch (err) {
       console.error('Error removing member:', err)
@@ -580,6 +634,7 @@ function AppProvider({ children }) {
       if (activeProjectId === projectId) {
         setActiveProjectId(null)
       }
+      invalidateProjectCache(projectId, user?.id)
       await fetchProjects()
     } catch (err) {
       console.error('Error leaving project:', err)
@@ -590,6 +645,12 @@ function AppProvider({ children }) {
   // ─── Conflicts Logic ────────────────────────────────────
   const fetchConflicts = useCallback(async (projectId) => {
     if (!user?.id) return
+    const cacheKey = `nexus_conflicts_${projectId}`
+    const cached = getCache(cacheKey)
+    if (cached) {
+      setConflictList(cached)
+      return cached
+    }
     if (isDevBypassSession()) {
       setConflictList([])
       return
@@ -650,6 +711,7 @@ function AppProvider({ children }) {
         }
       })
       setConflictList(transformed)
+      setCache(cacheKey, transformed, 3 * 60 * 1000)
     } catch (err) {
       console.error('Failed to fetch conflicts:', err)
     }
@@ -658,6 +720,7 @@ function AppProvider({ children }) {
   const resolveConflict = useCallback(async (conflictId, resolution, notes) => {
     if (!user?.id || !activeProjectId) return
     try {
+      invalidateCache(`nexus_conflicts_${activeProjectId}`)
       await conflictApi.action(conflictId, {
         action_type: 'resolved',
         leader_id: user.id,
@@ -700,8 +763,15 @@ function AppProvider({ children }) {
     }
 
     try {
+      const cacheKey = `nexus_github_${projectId}`
+      const cached = getCache(cacheKey)
+      if (cached) {
+        setGithubSnapshot(cached)
+        return
+      }
       const data = await githubApi.getSnapshot(projectId)
       setGithubSnapshot(data)
+      setCache(cacheKey, data, 60 * 60 * 1000)
     } catch (err) {
       console.error('Failed to fetch GitHub snapshot:', err)
     }
@@ -715,8 +785,10 @@ function AppProvider({ children }) {
     }
 
     try {
+      invalidateCache(`nexus_github_${activeProjectId}`)
       const data = await githubApi.refresh(activeProjectId)
       setGithubSnapshot(data)
+      setCache(`nexus_github_${activeProjectId}`, data, 60 * 60 * 1000)
       return data
     } catch (err) {
       console.error('Failed to refresh GitHub snapshot:', err)
@@ -732,8 +804,15 @@ function AppProvider({ children }) {
     }
 
     try {
+      const cacheKey = `nexus_drive_${projectId}`
+      const cached = getCache(cacheKey)
+      if (cached) {
+        setDriveSnapshot(cached)
+        return
+      }
       const data = await driveApi.getSnapshot(projectId)
       setDriveSnapshot(data)
+      setCache(cacheKey, data, 60 * 60 * 1000)
     } catch (err) {
       console.error('Failed to fetch Drive snapshot:', err)
     }
@@ -747,8 +826,10 @@ function AppProvider({ children }) {
     }
 
     try {
+      invalidateCache(`nexus_drive_${activeProjectId}`)
       const data = await driveApi.refresh(activeProjectId)
       setDriveSnapshot(data)
+      setCache(`nexus_drive_${activeProjectId}`, data, 60 * 60 * 1000)
       return data
     } catch (err) {
       console.error('Failed to refresh Drive snapshot:', err)
@@ -762,9 +843,17 @@ function AppProvider({ children }) {
       return null
     }
 
+    const cacheKey = `nexus_dashboard_${projectId}`
+    const cached = getCache(cacheKey)
+    if (cached) {
+      setProjectDashboard(cached)
+      return cached
+    }
+
     try {
       const data = await projectApi.getDashboard(projectId)
       setProjectDashboard(data)
+      setCache(cacheKey, data, 5 * 60 * 1000)
       return data
     } catch (err) {
       console.error('Failed to fetch project dashboard:', err)
@@ -779,9 +868,17 @@ function AppProvider({ children }) {
       return null
     }
 
+    const cacheKey = `nexus_member_progress_${projectId}`
+    const cached = getCache(cacheKey)
+    if (cached) {
+      setMemberProgress(cached)
+      return cached
+    }
+
     try {
       const data = await aiApi.getMemberProgress(projectId)
       setMemberProgress(data)
+      setCache(cacheKey, data, 10 * 60 * 1000)
       return data
     } catch (err) {
       console.error('Failed to fetch member progress:', err)
@@ -802,11 +899,19 @@ function AppProvider({ children }) {
   }, [])
 
   const markAllNotificationsRead = useCallback(() => {
+    invalidateCache(`nexus_notifications_${user?.id}`)
     setNotificationList(prev => prev.map(n => ({ ...n, read: true })))
-  }, [])
+  }, [user?.id])
 
   const fetchNotifications = useCallback(async ({ limit = 20, projectId } = {}) => {
     if (!session?.access_token) return
+    const cacheKey = `nexus_notifications_${user?.id}`
+    const cached = getCache(cacheKey)
+    if (cached) {
+      setNotificationList(cached)
+      return
+    }
+
     try {
       const params = new URLSearchParams({ limit: String(limit) })
       if (projectId) params.set('project_id', projectId)
@@ -816,13 +921,15 @@ function AppProvider({ children }) {
       if (!res.ok) return
       const data = await res.json()
       setNotificationList(data || [])
+      setCache(cacheKey, data || [], 2 * 60 * 1000)
     } catch (err) {
       console.error('Failed to fetch notifications:', err)
     }
-  }, [session?.access_token])
+  }, [session?.access_token, user?.id])
 
   const markNotificationRead = useCallback(async (notificationId) => {
     if (!session?.access_token) return
+    invalidateCache(`nexus_notifications_${user?.id}`)
     setNotificationList(prev =>
       prev.map(n => n.id === notificationId ? { ...n, read: true } : n)
     )
@@ -834,7 +941,7 @@ function AppProvider({ children }) {
     } catch (err) {
       console.error('Failed to mark notification read:', err)
     }
-  }, [session?.access_token])
+  }, [session?.access_token, user?.id])
 
   const refreshUnreadWhispers = useCallback(async (projectId) => {
     if (!user?.id || isDevBypassSession() || !projectId) {
@@ -1058,13 +1165,6 @@ function AppProvider({ children }) {
     }
   }, [activeProjectId, fetchTasksForProject])
 
-  useEffect(() => {
-    if (activeProjectId) {
-      fetchProjectDashboard(activeProjectId)
-    } else {
-      setProjectDashboard(null)
-    }
-  }, [activeProjectId, fetchProjectDashboard])
 
   // ─── Computed Values ────────────────────────────────────
   const computedYourProjects = useMemo(() => {
@@ -1423,10 +1523,15 @@ function AppProvider({ children }) {
     heatmapData: computedHeatmapData,
     pullRequests: computedPullRequests,
     githubSnapshot,
+    fetchGithubSnapshot,
     refreshGithub,
     // Google Drive
     driveSnapshot,
+    fetchDriveSnapshot,
     refreshDrive,
+    // Connector chat state
+    isConnectorChatOpen,
+    setIsConnectorChatOpen,
     // Timeline
     timelineMembers, activityTimeline, upcomingDeadlines: dashboardDeadlines,
     // Personal Overview
