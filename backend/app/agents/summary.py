@@ -15,21 +15,14 @@ import uuid
 from datetime import date, datetime
 from typing import List
 
-from app.core.gemini import client, flash_config, FLASH_MODEL
+from app.core.ai_utils import safe_generate_json, safe_generate_text
+from app.core.gemini import flash_config, FLASH_MODEL
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 from app.core.notifications import send_notification_to_team
 
 logger = logging.getLogger(__name__)
-
-
-def _strip_fences(text: str) -> str:
-    cleaned = (text or "").strip()
-    if cleaned.startswith("```") and cleaned.endswith("```"):
-        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
-        cleaned = cleaned.rsplit("```", 1)[0].strip()
-    return cleaned
 
 
 def _parse_datetime(value: str | None):
@@ -655,18 +648,16 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
                 project_id,
             )
             return {"summary": "You have no assigned tasks in this project yet."}
-        try:
-            response = await client.aio.models.generate_content(
-                model=FLASH_MODEL,
-                contents=_build_member_summary_prompt(project, member, personal_tasks),
-                config=flash_config,
-            )
-            task_summaries = _parse_member_task_summaries(
-                getattr(response, "text", getattr(response, "content", "")),
-                personal_tasks,
-            )
-        except Exception as exc:
-            logger.warning("Gemini member summary call failed, using deterministic task summaries: %s", exc)
+        task_summaries = await safe_generate_json(
+            FLASH_MODEL,
+            _build_member_summary_prompt(project, member, personal_tasks),
+            flash_config,
+            fallback=_fallback_member_task_summaries(personal_tasks),
+        )
+        # safe_generate_json returns the fallback directly on error, but we need parsed list
+        if isinstance(task_summaries, dict) and "tasks" in task_summaries:
+            task_summaries = task_summaries["tasks"]
+        elif not isinstance(task_summaries, list):
             task_summaries = _fallback_member_task_summaries(personal_tasks)
 
         return {"summary_type": "member", "task_summaries": task_summaries}
@@ -728,16 +719,12 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
         reports_map = {}
 
     prompt = _build_summary_prompt(project, members, activity, reports_map)
-    try:
-        response = await client.aio.models.generate_content(
-            model=FLASH_MODEL,
-            contents=prompt,
-            config=flash_config,
-        )
-        summary = _strip_fences(getattr(response, "text", getattr(response, "content", "")))
-    except Exception as exc:
-        logger.warning("Gemini leader summary call failed, using deterministic summary: %s", exc)
-        summary = _build_fallback_overall_report(project, activity)
+    summary = await safe_generate_text(
+        FLASH_MODEL,
+        prompt,
+        flash_config,
+        fallback=_build_fallback_overall_report(project, activity),
+    )
 
     if (total_count > 0 and done_count == total_count) or len(summary.split()) < 120:
         summary = _build_fallback_overall_report(project, activity)

@@ -205,6 +205,10 @@ cython_debug/
 
 # Node dependencies (frontend)
 node_modules/
+
+# Local testing scripts
+scripts/
+
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
 

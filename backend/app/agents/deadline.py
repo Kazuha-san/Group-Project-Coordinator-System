@@ -14,28 +14,18 @@ import uuid
 from datetime import date, datetime, timedelta
 from typing import List
 
-from app.core.gemini import client, flash_config, FLASH_MODEL
+from app.core.ai_utils import async_generate
+from app.core.gemini import flash_config, FLASH_MODEL
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 
 logger = logging.getLogger(__name__)
 
-
-def _strip_fences(text: str) -> str:
-    cleaned = (text or "").strip()
-    if cleaned.startswith("```") and cleaned.endswith("```"):
-        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
-        cleaned = cleaned.rsplit("```", 1)[0].strip()
-    return cleaned
+logger = logging.getLogger(__name__)
 
 
 async def _ask(prompt: str) -> str:
-    response = await client.aio.models.generate_content(
-        model=FLASH_MODEL,
-        contents=prompt,
-        config=flash_config,
-    )
-    return _strip_fences(getattr(response, "text", getattr(response, "content", "")))
+    return await async_generate(FLASH_MODEL, prompt, flash_config)
 
 
 def _parse_date(value: str | None):

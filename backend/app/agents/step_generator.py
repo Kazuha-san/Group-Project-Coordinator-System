@@ -21,7 +21,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any, AsyncGenerator
 
-from app.core.gemini import client, pro_config, PRO_MODEL
+from app.core.gemini import client, pro_config, PRO_MODEL, get_fallback_model, is_quota_error
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
@@ -575,7 +575,27 @@ async def stream_steps_for_member(
                     yield text
     except Exception as exc:
         import logging
-        logging.getLogger(__name__).warning("Gemini step stream failed, streaming mode fallback: %s", exc)
+        log = logging.getLogger(__name__)
+        log.warning("Gemini step stream failed: %s", exc)
+
+        # If it was a quota error, try once with lite model before falling back to text
+        if is_quota_error(exc):
+            fallback_model = get_fallback_model(PRO_MODEL)
+            log.info(f"Retrying with {fallback_model} due to quota error")
+            try:
+                async with asyncio.timeout(AI_STREAM_TIMEOUT_SECONDS):
+                    resp = await client.aio.models.generate_content_stream(
+                        model=fallback_model,
+                        contents=prompt,
+                        config=pro_config
+                    )
+                    async for chunk in resp:
+                        text = getattr(chunk, "text", None) or getattr(chunk, "content", None) or ''
+                        if text:
+                            yield text
+                    return
+            except Exception as inner_exc:
+                log.warning(f"Fallback to {fallback_model} also failed: {inner_exc}")
 
         fallback_text = _build_fallback(selected_mode, context, focus)
 

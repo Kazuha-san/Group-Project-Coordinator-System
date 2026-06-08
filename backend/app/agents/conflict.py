@@ -8,29 +8,19 @@ The route layer stores the response in ai_outputs.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
-from app.core.gemini import client, flash_config, FLASH_MODEL
+from app.core.ai_utils import safe_generate_json
+from app.core.gemini import flash_config, FLASH_MODEL
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 from app.core.supabase import db
 
+logger = logging.getLogger(__name__)
 
-def _extract_json(text: str) -> Any:
-    cleaned = text.strip()
 
-    if cleaned.startswith("```"):
-        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE).strip()
-        if cleaned.endswith("```"):
-            cleaned = cleaned[:-3].strip()
 
-    try:
-        return json.loads(cleaned)
-    except json.JSONDecodeError:
-        match = re.search(r"\{.*\}", cleaned, re.DOTALL)
-        if match:
-            return json.loads(match.group(0))
-        raise
 
 def analyze_conflict_patterns(conflicts: list) -> dict:
     """Analyze a list of conflict dicts and return pattern metrics.
@@ -170,77 +160,15 @@ async def analyze_conflict(conflict: dict, project_context: dict, thread_context
     all_conflicts_data = all_conflicts.data or []
     patterns = analyze_conflict_patterns(all_conflicts_data)
     
-    try:
-        response = await client.aio.models.generate_content(
-            model=FLASH_MODEL,
-            contents=prompt,
-            config=flash_config
-        )
-        parsed = _extract_json(response.text)
+    parsed = await safe_generate_json(FLASH_MODEL, prompt, flash_config, fallback={})
 
-        if not isinstance(parsed, dict):
-            raise ValueError("Conflict agent response must be a JSON object")
+    if not isinstance(parsed, dict):
+        parsed = {}
 
-        result = {
-            "neutral_summary": parsed.get("neutral_summary", ""),
-            "suggestions": parsed.get("suggestions", []),
-        }
-    except Exception as exc:
-        import logging
-        logging.getLogger(__name__).warning("Gemini conflict analysis failed, using fallback suggestions: %s", exc)
-        
-        # Build dynamic high-quality fallback conflict analysis based on conflict details
-        raised_by = conflict.get('raised_by_name', 'Unknown')
-        against = conflict.get('against_name', 'N/A')
-        task_title = conflict.get('task_title', 'N/A')
-        description = conflict.get('description', '')
-        
-        neutral_summary = f"A structured concern has been raised regarding the team dynamic. {raised_by} has reported a difficulty regarding "
-        if conflict.get('type') == 'task_conflict':
-            neutral_summary += f"completing the task '{task_title}'. They are seeking support from leadership to realign deadlines or reallocate work."
-            
-            suggestions = [
-                {
-                    "action": "Reassign Task",
-                    "rationale": f"Reallocate '{task_title}' to another teammate with low workload to relieve bottleneck pressure.",
-                    "impact": "Low disruption. Keeps development velocity high while protecting student morale."
-                },
-                {
-                    "action": "Extend Deadline",
-                    "rationale": f"Grant an extension for the task '{task_title}' so {raised_by} has more runway to finish it high-quality.",
-                    "impact": "Medium disruption. Delays milestone, but ensures work is completed thoroughly."
-                },
-                {
-                    "action": "Flag for Review",
-                    "rationale": "Add a flag to review this task during our next group standup and debug blockers collectively.",
-                    "impact": "Low disruption. Fosters collaborative problem solving."
-                }
-            ]
-        else:
-            neutral_summary += f"collaboration friction involving teammate {against}. The core issue centers around project coordination expectations."
-            
-            suggestions = [
-                {
-                    "action": "Schedule 1-on-1",
-                    "rationale": f"Hold a brief alignment sync with {raised_by} and {against} to clarify collaboration standards.",
-                    "impact": "Low disruption. Resolves misunderstandings privately and constructive."
-                },
-                {
-                    "action": "Flag for Review",
-                    "rationale": "Initiate a regular team-wide check-in to realign everyone's roles and coordinate code reviews.",
-                    "impact": "Medium disruption. Strengthens group expectations."
-                },
-                {
-                    "action": "Escalate",
-                    "rationale": "If alignment cannot be reached, document the communication logs and request instructor mediation.",
-                    "impact": "High disruption. Involves external academic staff, but protects team grades."
-                }
-            ]
-            
-        result = {
-            "neutral_summary": neutral_summary,
-            "suggestions": suggestions,
-        }
+    result = {
+        "neutral_summary": parsed.get("neutral_summary", ""),
+        "suggestions": parsed.get("suggestions", []),
+    }
 
     # 2) Update periodic context with analysis outcomes
     try:

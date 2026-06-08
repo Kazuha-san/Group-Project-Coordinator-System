@@ -2,23 +2,14 @@
 gemini.py — Shared Gemini client
 Everyone imports from here. Models are configured once.
 
-Usage:
-    from app.core.gemini import client, flash_config, pro_config
+Available models (June 2026):
+  FLASH_MODEL      = gemini-2.5-flash       ← primary for JSON agents
+  PRO_MODEL        = gemini-3.5-flash       ← primary for streaming/reasoning
+  FLASH_LITE_MODEL = gemini-3.1-flash-lite  ← auto-fallback for flash
+  PRO_LITE_MODEL   = gemini-2.5-flash-lite  ← auto-fallback for pro
 
-    # Simple call
-    response = await client.aio.models.generate_content(
-        model='gemini-2.0-flash',
-        contents="Your prompt here",
-        config=flash_config
-    )
-
-    # Streaming (Step Generator uses this)
-    async for chunk in await client.aio.models.generate_content_stream(
-        model='gemini-2.0-flash',
-        contents="prompt",
-        config=pro_config
-    ):
-        print(chunk.text)
+Fallback is handled automatically by the wrapper in ai_utils.py.
+Do not add fallback logic inside individual agents.
 """
 
 import os
@@ -32,20 +23,34 @@ load_dotenv()
 client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
 # ─── GEMINI MODEL CONFIGURATION ───────────────────────────
-# To switch models (e.g. when quota resets or changes):
-# Change FLASH_MODEL and PRO_MODEL strings here only.
-#
-# Available free-tier models (as of June 2026):
-#   gemini-2.5-flash  ← preferred, highest quality (check quota first)
-#   gemini-2.0-flash  ← current fallback, nearly identical quality
-#   gemini-2.0-flash-lite ← use if 2.0-flash quota also runs low
-#   gemini-1.5-flash  ← last resort fallback
-#
-# Quota resets every 24 hours on the free tier.
-# Production should use a paid tier to avoid this entirely.
+# Primary models (confirmed working as of June 2026)
+FLASH_MODEL = "gemini-2.5-flash"       # Bottleneck, Summary, Conflict, Deadline
+PRO_MODEL = "gemini-3.5-flash"         # Step Generator, AI Assistant
+
+# Lite fallbacks — used automatically if primary quota is exhausted
+FLASH_LITE_MODEL = "gemini-3.1-flash-lite"
+PRO_LITE_MODEL = "gemini-2.5-flash-lite"
 # ───────────────────────────────────────────────────────────
-FLASH_MODEL = "gemini-2.0-flash"
-PRO_MODEL = "gemini-2.0-flash"  # temporary, swap to 2.5-pro when available
+
+
+def get_fallback_model(primary_model: str) -> str:
+    """Return the lite fallback for a given primary model.
+    Called by the wrapper in ai_utils.py when the primary model hits quota or rate limits.
+    """
+    fallbacks = {
+        FLASH_MODEL: FLASH_LITE_MODEL,
+        PRO_MODEL: PRO_LITE_MODEL,
+    }
+    return fallbacks.get(primary_model, FLASH_LITE_MODEL)
+
+
+def is_quota_error(exc: Exception) -> bool:
+    """Return True if the exception is a quota or rate limit error from Gemini."""
+    msg = str(exc).lower()
+    return any(kw in msg for kw in [
+        "quota", "rate limit", "resource_exhausted",
+        "429", "too many requests", "exceeded"
+    ])
 
 # Gemini 2.0 Flash — used by: Bottleneck, Conflict, Summary, Deadline, AI Assistant
 flash_config = types.GenerateContentConfig(

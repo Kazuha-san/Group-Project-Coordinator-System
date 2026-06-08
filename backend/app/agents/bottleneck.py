@@ -3,32 +3,25 @@ bottleneck.py — Bottleneck Detector Agent
 Collects project state from Supabase, asks Gemini (shared `flash` model)
 to identify top bottlenecks, then persists structured results to `ai_outputs`.
 
-This module integrates with `app.core.gemini` and `app.core.supabase`.
+This module integrates with `app.core.gemini`, `app.core.supabase`, and `app.core.agent_context`.
 """
 
 import asyncio
 import json
 import logging
-import re
 from datetime import date
 from typing import List
 import uuid
 
-from app.core.gemini import client, flash_config, FLASH_MODEL
+from app.core.ai_utils import safe_generate_json
+from app.core.gemini import flash_config, FLASH_MODEL
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 from app.core.notifications import send_notification_to_leader
+from app.core.agent_context import build_shared_context
 
 logger = logging.getLogger(__name__)
-
-
-def _strip_code_fences(text: str) -> str:
-    cleaned = text.strip()
-    if cleaned.startswith("```") and cleaned.endswith("```"):
-        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
-        cleaned = cleaned.rsplit("```", 1)[0].strip()
-    return cleaned
 
 
 def _build_prompt(project: dict, members: List[dict], overdue_tasks: List[dict], open_conflicts: List[dict], external_data: dict = None) -> str:
@@ -133,166 +126,36 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
     Returns:
         List of bottleneck dicts (may be empty on error).
     """
-    # 0) Fetch project memory first
-    memory = await get_project_memory(project_id)
-    memory_context = build_memory_context_string(memory.get('realtime', {}), memory.get('periodic', {}))
+    # Use shared context builder
+    ctx = await build_shared_context(project_id)
 
-    # 1) Fetch project with connectors
-    project_res = db.table("projects").select("id, name, deadline, project_type, github_repo_url, drive_folder_url").eq("id", project_id).maybe_single().execute()
-    project = project_res.data or {"id": project_id, "name": "Unknown", "deadline": None, "project_type": "software"}
-    project["connectors"] = normalize_project_connectors(project)
-    project["memory_context"] = memory_context
+    # Build project dict for prompt (only what _build_prompt needs)
+    project_for_prompt = {
+        "done": ctx.done_count,
+        "total": ctx.total_count,
+        "name": ctx.project.get("name"),
+        "deadline": ctx.project.get("deadline"),
+        "memory_context": ctx.memory_context,
+    }
 
-    # 2) Fetch tasks
-    tasks_res = db.table("tasks").select("id, title, assigned_to, status, due_date, created_at").eq("project_id", project_id).execute()
-    tasks = tasks_res.data or []
-
-    done = len([t for t in tasks if (t.get("status") or "") in ("done", "completed")])
-    total = len(tasks)
-
-    # 3) Overdue tasks
-    today = date.today()
-    overdue_tasks = []
-    for t in tasks:
-        due = t.get("due_date")
-        status = (t.get("status") or "")
-        if due:
-            try:
-                due_date = date.fromisoformat(due)
-                if due_date < today and status not in ("done", "completed"):
-                    days_overdue = (today - due_date).days
-                    overdue_tasks.append({"title": t.get("title"), "assignee": t.get("assigned_to"), "days_overdue": days_overdue})
-            except Exception:
-                continue
-
-    # 4) Members and simple stats
-    members_res = db.table("project_members").select("user_id, role, role_badge, skill_description, users(id, name)").eq("project_id", project_id).execute()
-    members_rows = members_res.data or []
-    members = []
-    for m in members_rows:
-        user = m.get("users") or {}
-        user_id = m.get("user_id")
-        user_tasks = [t for t in tasks if t.get("assigned_to") == user_id]
-        done_count = len([t for t in user_tasks if (t.get("status") or "") in ("done", "completed")])
-        total_count = len(user_tasks)
-        stuck = len([t for t in user_tasks if (t.get("status") or "") == "in_progress"])
-        members.append({
-            "name": user.get("name"), 
-            "role_badge": m.get("role_badge") or (user.get("role") == "leader" if m.get("role") == "leader" else "Member"),
-            "skill_description": m.get("skill_description") or "",
-            "done": done_count, 
-            "total": total_count, 
-            "stuck": stuck, 
-            "last_commit_hours": None
-        })
-
-    # ── Minimum data guard ──────────────────────────────────────────────────
-    if total == 0:
-        logger.info("bottleneck_agent: project %s has no tasks — skipping Gemini call", project_id)
-        return []
-
-    if len(members) == 0:
-        logger.info("bottleneck_agent: project %s has no members — skipping Gemini call", project_id)
-        return []
-    # ────────────────────────────────────────────────────────────────────────
-
-    # 5) Open conflicts
-    conflicts_res = db.table("conflicts").select("type, raised_by, description").eq("project_id", project_id).neq("status", "resolved").execute()
-    open_conflicts = conflicts_res.data or []
-
-    # 6) Fetch external data (GitHub or Drive based on selected connectors)
+    # Build external_data for prompt
     external_data = None
-    connectors = normalize_project_connectors(project)
-    
-    # Try to fetch data from the first available connector (prioritize GitHub)
-    if connectors.get("github"):
-        # Fetch GitHub snapshot
-        try:
-            github_res = db.table("ai_outputs").select("content").eq("project_id", project_id).eq("type", "github_snapshot").order("created_at", desc=True).limit(1).execute()
-            if github_res.data:
-                content = github_res.data[0].get("content")
-                if isinstance(content, dict):
-                    external_data = {**content, "type": "github"}
-        except Exception as exc:
-            logger.warning(f"Failed to fetch GitHub snapshot: {exc}")
-    
-    if not external_data and connectors.get("drive"):
-        # Fetch Drive snapshot
-        try:
-            drive_res = db.table("ai_outputs").select("content").eq("project_id", project_id).eq("type", "drive_snapshot").order("created_at", desc=True).limit(1).execute()
-            if drive_res.data:
-                content = drive_res.data[0].get("content")
-                if isinstance(content, dict):
-                    external_data = {**content, "type": "drive"}
-        except Exception as exc:
-            logger.warning(f"Failed to fetch Drive snapshot: {exc}")
+    if ctx.external_snapshot:
+        external_data = {
+            **ctx.external_snapshot,
+            "type": ctx.snapshot_type,
+        }
 
-    if done == total and total > 0 and not overdue_tasks and not open_conflicts:
-        logger.info("bottleneck_agent: project %s is 100%% complete with no issues — skipping Gemini call", project_id)
-        return []
+    prompt = _build_prompt(
+        project_for_prompt,
+        ctx.members,
+        ctx.overdue_tasks,
+        ctx.open_conflicts,
+        external_data,
+    )
 
-    prompt = _build_prompt({"done": done, "total": total, "name": project.get("name"), "deadline": project.get("deadline")}, members, overdue_tasks, open_conflicts, external_data)
-
-    # 6) Call Gemini
-    try:
-        response = await client.aio.models.generate_content(
-            model=FLASH_MODEL,
-            contents=prompt,
-            config=flash_config
-        )
-        raw = getattr(response, "text", getattr(response, "content", ""))
-        cleaned = _strip_code_fences(raw)
-
-        try:
-            bottlenecks: List[dict] = json.loads(cleaned)
-        except json.JSONDecodeError:
-            m = re.search(r"\[.*\]", cleaned, re.DOTALL)
-            if m:
-                try:
-                    bottlenecks = json.loads(m.group(0))
-                except Exception:
-                    logger.error("Unable to parse JSON array from model response")
-                    logger.debug("Model response: %s", cleaned)
-                    bottlenecks = []
-            else:
-                logger.error("No JSON array found in model response")
-                logger.debug("Model response: %s", cleaned)
-                bottlenecks = []
-    except Exception as exc:
-        logger.warning("Gemini call failed, using high-quality mock/placeholder bottlenecks: %s", exc)
-        # Dynamic premium fallback bottlenecks based on project state!
-        bottlenecks = []
-        if overdue_tasks:
-            bottlenecks.append({
-                "id": "bn_fallback_1",
-                "title": "Overdue Deliverables Accumulating",
-                "description": f"There are {len(overdue_tasks)} critical tasks currently past their due dates. This slows down downstream integrations.",
-                "severity": "high",
-                "category": "overdue_task",
-                "member": overdue_tasks[0].get("assignee"),
-                "action": "Schedule a brief sync with task assignees to adjust milestones or reassign blocked subtasks."
-            })
-        if open_conflicts:
-            bottlenecks.append({
-                "id": "bn_fallback_2",
-                "title": "Active Conflict Awaiting Resolution",
-                "description": "An open conflict has been flagged. Team morale and collaboration velocity are currently restricted.",
-                "severity": "medium",
-                "category": "conflict",
-                "member": None,
-                "action": "Open the Conflicts tab to review the AI suggested resolutions and take a resolving action."
-            })
-        # Default placeholder if nothing else
-        if not bottlenecks:
-            bottlenecks.append({
-                "id": "bn_fallback_default",
-                "title": "Workspace Commit Silence Alert",
-                "description": "No significant code changes or commits have been logged in the past 48 hours. Team rhythm is plateauing.",
-                "severity": "medium",
-                "category": "commit_silence",
-                "member": None,
-                "action": "Initiate a quick check-in on the Kanban board to identify any unlogged progression or blockers."
-            })
+    # Call Gemini using the centralized ai_utils wrapper
+    bottlenecks = await safe_generate_json(FLASH_MODEL, prompt, flash_config, fallback=[])
 
     logger.info("Detected %d bottleneck(s) for project %s", len(bottlenecks), project.get("name"))
 

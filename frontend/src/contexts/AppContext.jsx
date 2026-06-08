@@ -771,7 +771,7 @@ function AppProvider({ children }) {
       }
       const data = await githubApi.getSnapshot(projectId)
       setGithubSnapshot(data)
-      setCache(cacheKey, data, 60 * 60 * 1000)
+      setCache(cacheKey, data, 10 * 60 * 1000)
     } catch (err) {
       console.error('Failed to fetch GitHub snapshot:', err)
     }
@@ -788,7 +788,7 @@ function AppProvider({ children }) {
       invalidateCache(`nexus_github_${activeProjectId}`)
       const data = await githubApi.refresh(activeProjectId)
       setGithubSnapshot(data)
-      setCache(`nexus_github_${activeProjectId}`, data, 60 * 60 * 1000)
+      setCache(`nexus_github_${activeProjectId}`, data, 10 * 60 * 1000)
       return data
     } catch (err) {
       console.error('Failed to refresh GitHub snapshot:', err)
@@ -812,7 +812,7 @@ function AppProvider({ children }) {
       }
       const data = await driveApi.getSnapshot(projectId)
       setDriveSnapshot(data)
-      setCache(cacheKey, data, 60 * 60 * 1000)
+      setCache(cacheKey, data, 10 * 60 * 1000)
     } catch (err) {
       console.error('Failed to fetch Drive snapshot:', err)
     }
@@ -829,7 +829,7 @@ function AppProvider({ children }) {
       invalidateCache(`nexus_drive_${activeProjectId}`)
       const data = await driveApi.refresh(activeProjectId)
       setDriveSnapshot(data)
-      setCache(`nexus_drive_${activeProjectId}`, data, 60 * 60 * 1000)
+      setCache(`nexus_drive_${activeProjectId}`, data, 10 * 60 * 1000)
       return data
     } catch (err) {
       console.error('Failed to refresh Drive snapshot:', err)
