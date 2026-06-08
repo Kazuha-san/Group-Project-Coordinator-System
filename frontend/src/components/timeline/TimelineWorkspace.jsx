@@ -153,9 +153,6 @@ export default function TimelineWorkspace() {
           <span className={`material-symbols-outlined text-lg ${loading ? 'animate-spin' : ''}`}>{loading ? 'progress_activity' : 'sync'}</span>
           {loading ? 'Refreshing...' : (cooldownRemaining > 0 ? formatCooldown(cooldownRemaining) : 'Refresh Timeline')}
         </button>
-        <span className="text-xs text-[#515f74]">
-          {dailyRemaining > 0 ? `${dailyRemaining} AI calls left today` : 'Daily AI call limit reached'}
-        </span>
       </div>
 
       <section className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm p-6 overflow-hidden">

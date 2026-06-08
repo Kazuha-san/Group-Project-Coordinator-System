@@ -36,30 +36,30 @@ function getDaysRemaining(deadline) {
   return Math.ceil(diff / (1000 * 60 * 60 * 24))
 }
 
+const REPORT_REFRESH_LIMIT = 10
+
 function getRemainingRefreshes(projectId) {
   const key = `nexus_report_refreshes_${projectId}_${getTodayDateString()}`
   const stored = localStorage.getItem(key)
-  return Math.max(0, 2 - (stored ? parseInt(stored, 10) : 0))
+  return Math.max(0, REPORT_REFRESH_LIMIT - (stored ? parseInt(stored, 10) : 0))
 }
 
 function incrementRefreshCount(projectId) {
   const key = `nexus_report_refreshes_${projectId}_${getTodayDateString()}`
   const current = parseInt(localStorage.getItem(key) || '0', 10)
-  localStorage.setItem(key, String(Math.min(current + 1, 2)))
+  localStorage.setItem(key, String(Math.min(current + 1, REPORT_REFRESH_LIMIT)))
 }
 
 function getCachedReport(projectId) {
   try {
-    const cached = localStorage.getItem(`nexus_ai_report_${projectId}`)
-    if (!cached) return null
-    const parsed = JSON.parse(cached)
-    if (Date.now() - new Date(parsed.cachedAt).getTime() < 24 * 60 * 60 * 1000) return parsed.data
-    return null
-  } catch { return null }
+    const data = getCache(`nexus_ai_report_${projectId}`)
+    return data || null
+  } catch (e) { return null }
 }
 
 function cacheReport(projectId, data) {
-  localStorage.setItem(`nexus_ai_report_${projectId}`, JSON.stringify({ data, cachedAt: new Date().toISOString() }))
+  // Cache reports for 24 hours
+  setCache(`nexus_ai_report_${projectId}`, data, 24 * 60 * 60 * 1000)
 }
 
 function downloadTxt(content, filename) {
@@ -642,39 +642,40 @@ export default function AIInsightsPage() {
   const [loading,    setLoading]    = useState(true)
   const [error,      setError]      = useState(null)
 
-  const buildData = useCallback(async () => {
+  const buildData = useCallback(async (snapshot) => {
+    const { dashboardStats: snapshotDashboard, conflictList: snapshotConflicts, memberProgress: snapshotMemberProgress } = snapshot
     const project = getProjectById(projectId)
     const dashboard = {
-      tasksCompleted: dashboardStats?.tasksCompleted || 0,
-      totalTasks: dashboardStats?.totalTasks || 0,
-      activeBlockers: dashboardStats?.activeBlockers || 0,
-      overallProgress: dashboardStats?.overallProgress || 0,
+      tasksCompleted: snapshotDashboard?.tasksCompleted || 0,
+      totalTasks: snapshotDashboard?.totalTasks || 0,
+      activeBlockers: snapshotDashboard?.activeBlockers || 0,
+      overallProgress: snapshotDashboard?.overallProgress || 0,
       expectedProgress: 100,
       daysRemaining: getDaysRemaining(project?.deadline),
-      commitsThisWeek: dashboardStats?.commitsThisWeek || 0,
-      statusCounts: dashboardStats?.statusCounts || {},
+      commitsThisWeek: snapshotDashboard?.commitsThisWeek || 0,
+      statusCounts: snapshotDashboard?.statusCounts || {},
     }
-    const memberProgressData = memberProgress || { members: [] }
-    const conflicts = conflictList || []
+    const memberProgressData = snapshotMemberProgress || { members: [] }
+    const conflicts = snapshotConflicts || []
 
-    const bottleneckCacheKey = `ai_bottlenecks_${projectId}`
+    const bottleneckCacheKey = `nexus_bottlenecks_${projectId}`
     const bottlenecks = getCache(bottleneckCacheKey) || await aiApi.getBottlenecks(projectId)
-      .then(result => { setCache(bottleneckCacheKey, result); return result })
+      .then(result => { setCache(bottleneckCacheKey, result, 60 * 60 * 1000); return result })
       .catch(err => { console.error('Bottlenecks error:', err); return null })
 
-    const summaryCacheKey = `ai_summary_leader_${projectId}`
+    const summaryCacheKey = `nexus_summary_leader_${projectId}`
     const summary = getCache(summaryCacheKey) || await aiApi.getSummary(projectId, { summaryType: 'leader' })
-      .then(result => { setCache(summaryCacheKey, result); return result })
+      .then(result => { setCache(summaryCacheKey, result, 60 * 60 * 1000); return result })
       .catch(err => { console.error('Summary error:', err); return { summary: '' } })
 
-    const taskSummaryCacheKey = `ai_summary_member_${projectId}`
+    const taskSummaryCacheKey = `nexus_summary_member_${projectId}`
     const taskSummary = getCache(taskSummaryCacheKey) || await aiApi.getSummary(projectId, { summaryType: 'member' })
-      .then(result => { setCache(taskSummaryCacheKey, result); return result })
+      .then(result => { setCache(taskSummaryCacheKey, result, 60 * 60 * 1000); return result })
       .catch(err => { console.error('Task summary error:', err); return { summary: '' } })
 
-    const deadlineCacheKey = `ai_timeline_${projectId}`
+    const deadlineCacheKey = `nexus_deadline_${projectId}`
     const timelineData = getCache(deadlineCacheKey) || await aiApi.getDeadline(projectId)
-      .then(result => { setCache(deadlineCacheKey, result); return result })
+      .then(result => { setCache(deadlineCacheKey, result, 60 * 60 * 1000); return result })
       .catch(err => { console.error('Timeline error:', err); return null })
 
     const healthStatus = getHealthStatus(
@@ -705,28 +706,32 @@ export default function AIInsightsPage() {
       projectStart:   timelineData?.project?.created_at || null,
       generatedAt:    new Date().toISOString(),
     }
-  }, [projectId, getProjectById, dashboardStats, conflictList, memberProgress])
+  }, [projectId, getProjectById])
 
   useEffect(() => {
     if (!projectId) return
     const cached = getCachedReport(projectId)
-    if (cached) { setReportData(cached); /* show cached while we refresh */ }
+    if (cached) {
+      setReportData(cached)
+      setLoading(false)
+      return
+    }
 
-    buildData()
-      .then(data => { setReportData(data); cacheReport(projectId, data); incrementRefreshCount(projectId); setError(null) })
+    buildData({ dashboardStats, conflictList, memberProgress })
+      .then(data => { setReportData(data); cacheReport(projectId, data); setError(null) })
       .catch(err  => { 
         console.error('AI Insights error:', err)
         setError(err.message); 
         showToast(`Failed to load AI insights: ${err.message}`, 'error') 
       })
       .finally(()  => setLoading(false))
-  }, [projectId, buildData, showToast])
+  }, [projectId])
 
   const handleRefresh = async () => {
     if (!projectId || getRemainingRefreshes(projectId) === 0) return
     setLoading(true)
     try {
-      const data = await buildData()
+      const data = await buildData({ dashboardStats, conflictList, memberProgress })
       setReportData(data); cacheReport(projectId, data); incrementRefreshCount(projectId); setError(null)
       showToast('AI report refreshed!', 'success')
     } catch (err) {
@@ -763,7 +768,7 @@ export default function AIInsightsPage() {
             <h2 className="text-2xl font-bold text-[#131b2e]">AI Project Report</h2>
           </div>
           <div className="flex items-center gap-3 flex-wrap">
-            <span className="text-sm text-[#515f74]">Generated {relativeTime} · Auto-refreshes every 24hrs</span>
+            <span className="text-sm text-[#515f74]">Generated {relativeTime} · Cached until refreshed</span>
             <span className="px-3 py-1 rounded-full text-xs font-bold" style={{ backgroundColor: badge.bg, color: badge.text }}>
               {badge.label}
             </span>

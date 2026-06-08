@@ -12,7 +12,8 @@ import { useApp } from '@/contexts/AppContext'
 export default function ProtectedRoute({ children }) {
   const { isLoggedIn, authLoading } = useApp()
 
-  if (authLoading) {
+  // Only block rendering if we don't have a user yet
+  if (authLoading && !isLoggedIn) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#0B0F19]">
         <div className="flex flex-col items-center gap-3">

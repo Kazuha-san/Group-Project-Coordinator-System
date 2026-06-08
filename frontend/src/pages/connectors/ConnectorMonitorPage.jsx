@@ -59,8 +59,7 @@ export default function ConnectorMonitorPage() {
   // Fetch chat history on mount using cache
   useEffect(() => {
     if (!projectId) return
-
-    const cacheKey = `connector_chat_history_${projectId}`
+    const cacheKey = `nexus_chat_history_${projectId}`
     const cached = getCache(cacheKey)
     if (cached) {
       setMessages(cached)
@@ -102,7 +101,7 @@ export default function ConnectorMonitorPage() {
   const handleSendMessage = async (messageText) => {
     if (!projectId || !messageText.trim()) return
 
-    const cacheKey = `connector_chat_history_${projectId}`
+    const cacheKey = `nexus_chat_history_${projectId}`
 
     if (isTokenBudgetExhausted(connectorScope, DAILY_TOKEN_LIMIT)) {
       const errorMessage = { role: 'assistant', content: 'Connector chat token budget is exhausted for today. Please try again tomorrow.' }

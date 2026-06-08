@@ -479,9 +479,6 @@ export default function TeamOverview() {
               </span>
               {loadingSummary ? 'Generating…' : cooldownLeft > 0 ? formatCooldown(cooldownLeft) : 'Generate Summary'}
             </button>
-            <p className="text-[11px] text-[#515f74]">
-              {dailyRemaining > 0 ? `${dailyRemaining} AI calls left today` : 'Daily AI call limit reached'}
-            </p>
           </div>
         </div>
 

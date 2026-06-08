@@ -1099,10 +1099,17 @@ function AppProvider({ children }) {
 
     restoreSession()
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, newSession) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, newSession) => {
       setSession(newSession)
       setIsLoggedIn(!!newSession)
       setSessionResolved(true)
+      
+      // Don't re-sync profile on silent token refresh — that's what causes the blank flash
+      if (event === 'TOKEN_REFRESHED') {
+        setAuthLoading(false)  // ensure it's cleared
+        return
+      }
+      
       if (newSession?.user) {
         syncUserProfile(newSession).finally(() => setAuthLoading(false))
       } else {

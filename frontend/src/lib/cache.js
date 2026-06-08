@@ -5,12 +5,17 @@ export function getCache(key) {
     const raw = localStorage.getItem(key)
     if (!raw) return null
     const { data, ts, ttl } = JSON.parse(raw)
-    if (Date.now() - ts > (ttl ?? DEFAULT_TTL)) {
+    if (ttl !== null && Date.now() - ts > (ttl ?? DEFAULT_TTL)) {
       localStorage.removeItem(key)
       return null
     }
     return data
   } catch {
+    try {
+      // provide a small hint for debugging parse errors or access issues
+      const err = new Error('getCache parse/localStorage error')
+      console.warn('[cache] getCache failed for key:', key, err)
+    } catch (e) {}
     return null
   }
 }
@@ -18,7 +23,46 @@ export function getCache(key) {
 export function setCache(key, data, ttl = DEFAULT_TTL) {
   try {
     localStorage.setItem(key, JSON.stringify({ data, ts: Date.now(), ttl }))
-  } catch {}
+  } catch (err) {
+    try {
+      if (err?.name === 'QuotaExceededError' || err?.code === 22) {
+        console.warn('[cache] localStorage quota exceeded, attempting eviction:', key)
+        // Evict some of the oldest `nexus_` keys to free space and retry
+        try {
+          const keys = Object.keys(localStorage)
+            .filter(k => k && k.startsWith('nexus_'))
+            .map(k => {
+              try {
+                const parsed = JSON.parse(localStorage.getItem(k))
+                return { k, ts: parsed?.ts || 0 }
+              } catch (e) {
+                return { k, ts: 0 }
+              }
+            })
+            .sort((a, b) => a.ts - b.ts)
+
+          const evictCount = Math.min(10, keys.length)
+          for (let i = 0; i < evictCount; i++) {
+            try { localStorage.removeItem(keys[i].k) } catch (e) {}
+          }
+        } catch (e) {
+          /* ignore eviction errors */
+        }
+
+        // Try once more
+        try {
+          localStorage.setItem(key, JSON.stringify({ data, ts: Date.now(), ttl }))
+          return
+        } catch (e) {
+          console.warn('[cache] write still failing after eviction for key:', key)
+        }
+      } else {
+        console.warn('[cache] setCache failed for key:', key, err)
+      }
+    } catch (e) {
+      // swallow finally — we don't want cache failures to break the app
+    }
+  }
 }
 
 export function invalidateCache(...keys) {
