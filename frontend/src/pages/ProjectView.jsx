@@ -5,6 +5,7 @@ import { useToast } from '@/contexts/ToastContext'
 import CreateProjectWizard from '@/components/common/CreateProjectWizard'
 import UserDropdown from '@/components/common/UserDropdown'
 import Notifications from '@/components/common/Notifications'
+import AIAssistantPulse from '@/components/common/AIAssistantPulse'
 import useClickOutside from '@/hooks/useClickOutside'
 
 function ProjectCard({ project, onClick, onDelete, onLeave }) {
@@ -184,6 +185,8 @@ export default function ProjectView() {
           </div>
         </div>
       </div>
+
+      <AIAssistantPulse />
 
       {showCreate && <CreateProjectWizard onClose={() => setShowCreate(false)} />}
 

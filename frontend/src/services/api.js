@@ -470,3 +470,30 @@ export const connectorChatApi = {
     })
   },
 }
+
+// ─────────────────────────────────────────────
+// UNIFIED ASSISTANT
+// ─────────────────────────────────────────────
+export const assistantApi = {
+  async chat(projectId, message, history, userId, mode = 'chat', planComments = null) {
+    return request(`/api/assistant/${projectId}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        message,
+        history,
+        user_id: userId,
+        mode,
+        plan_comments: planComments,
+      }),
+      timeoutMs: 30000,
+    })
+  },
+
+  async classify(message, projectType = 'software', userRole = 'member') {
+    return request('/api/assistant/classify', {
+      method: 'POST',
+      body: JSON.stringify({ message, project_type: projectType, user_role: userRole }),
+      timeoutMs: 10000,
+    })
+  },
+}

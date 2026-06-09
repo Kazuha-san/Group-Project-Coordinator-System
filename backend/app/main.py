@@ -130,6 +130,7 @@ from app.api.routes import communications, conflicts, github, projects, tasks, d
 from app.api.routes import agents as agents_router
 from app.api.routes.users import router as user_router
 from app.api.routes import connector_chat
+from app.api.routes import assistant
 
 # Register routers after middleware so CORS is applied to all routes
 app.include_router(notifications.router, prefix="/api/notifications", tags=["Notifications"])
@@ -142,6 +143,7 @@ app.include_router(drive_routes.router, prefix="/api/drive", tags=["Drive"])
 app.include_router(user_router, prefix="/api/users", tags=["Users"])
 app.include_router(agents_router.router, prefix="/api/agents", tags=["Agents"])
 app.include_router(connector_chat.router, prefix="/api/connector-chat", tags=["Connector Chat"])
+app.include_router(assistant.router, prefix="/api/assistant", tags=["Assistant"])
 
 @app.get("/")
 def health_check():

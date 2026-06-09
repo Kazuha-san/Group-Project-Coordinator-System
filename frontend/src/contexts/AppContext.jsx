@@ -1152,6 +1152,13 @@ function AppProvider({ children }) {
     }
   }, [user?.id, fetchProjects])
 
+  // Fetch notifications on login so badge count shows immediately
+  useEffect(() => {
+    if (user?.id && session?.access_token) {
+      fetchNotifications({ limit: 50 })
+    }
+  }, [user?.id, session?.access_token])
+
   // Realtime subscription for live tasks updates
   useEffect(() => {
     if (!activeProjectId) return

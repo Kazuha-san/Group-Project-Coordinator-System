@@ -2,31 +2,12 @@ import { useState, useMemo, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { CONNECTOR_REGISTRY, CONNECTOR_LABELS } from './ConnectorRegistry'
-import ConnectorChatPanel from './ConnectorChatPanel'
-import { connectorChatApi } from '@/services/api'
 import { getDailyRemaining } from '@/lib/dailyLimit'
-import { getTokensUsed, addTokensUsed, isTokenBudgetExhausted, DAILY_TOKEN_LIMIT } from '@/lib/tokenBudget'
-import { getCache, setCache } from '@/lib/cache'
 
 export default function ConnectorMonitorPage() {
   const { projectId } = useParams()
-  const { getProjectById, githubSnapshot, driveSnapshot, fetchGithubSnapshot, fetchDriveSnapshot, refreshGithub, refreshDrive, setIsConnectorChatOpen } = useApp()
+  const { getProjectById, githubSnapshot, driveSnapshot, fetchGithubSnapshot, fetchDriveSnapshot, refreshGithub, refreshDrive } = useApp()
   const [selectedConnector, setSelectedConnector] = useState('github')
-  const [isChatOpen, setIsChatOpen] = useState(false)
-  const [messages, setMessages] = useState([])
-  const [isLoading, setIsLoading] = useState(false)
-
-  useEffect(() => {
-    setIsConnectorChatOpen(isChatOpen)
-  }, [isChatOpen, setIsConnectorChatOpen])
-
-  const connectorScope = projectId ? `connector_${projectId}` : 'connector_unknown'
-  const [connectorTokensUsed, setConnectorTokensUsed] = useState(getTokensUsed(connectorScope))
-  const tokenUsage = { used: connectorTokensUsed, limit: DAILY_TOKEN_LIMIT }
-
-  useEffect(() => {
-    setConnectorTokensUsed(getTokensUsed(connectorScope))
-  }, [connectorScope])
 
   const project = getProjectById(projectId)
   const projectName = project?.name || 'Project'
@@ -56,35 +37,6 @@ export default function ConnectorMonitorPage() {
     return connectedConnectors[0] || null
   }, [connectedConnectors, selectedConnector])
 
-  // Fetch chat history on mount using cache
-  useEffect(() => {
-    if (!projectId) return
-    const cacheKey = `nexus_chat_history_${projectId}`
-    const cached = getCache(cacheKey)
-    if (cached) {
-      setMessages(cached)
-      return
-    }
-
-    const fetchChatHistory = async () => {
-      try {
-        const result = await connectorChatApi.getHistory(projectId)
-        if (result?.messages) {
-          const formattedMessages = result.messages.map(msg => ({
-            role: msg.role,
-            content: msg.message
-          }))
-          setMessages(formattedMessages)
-          setCache(cacheKey, formattedMessages, 10 * 60 * 1000)
-        }
-      } catch (error) {
-        console.error('Failed to fetch chat history:', error)
-      }
-    }
-
-    fetchChatHistory()
-  }, [projectId])
-
   // Fetch cached snapshot data on mount and when projectId changes
   useEffect(() => {
     if (!projectId) return
@@ -96,67 +48,6 @@ export default function ConnectorMonitorPage() {
       fetchDriveSnapshot(projectId)
     }
   }, [projectId, connectedConnectors, fetchGithubSnapshot, fetchDriveSnapshot])
-
-  // Chat message handler
-  const handleSendMessage = async (messageText) => {
-    if (!projectId || !messageText.trim()) return
-
-    const cacheKey = `nexus_chat_history_${projectId}`
-
-    if (isTokenBudgetExhausted(connectorScope, DAILY_TOKEN_LIMIT)) {
-      const errorMessage = { role: 'assistant', content: 'Connector chat token budget is exhausted for today. Please try again tomorrow.' }
-      setMessages(prev => {
-        const nextMessages = [...prev, errorMessage]
-        setCache(cacheKey, nextMessages, 10 * 60 * 1000)
-        return nextMessages
-      })
-      return
-    }
-    
-    setIsLoading(true)
-    
-    // Add user message optimistically
-    const userMessage = { role: 'user', content: messageText }
-    setMessages(prev => {
-      const nextMessages = [...prev, userMessage]
-      setCache(cacheKey, nextMessages, 10 * 60 * 1000)
-      return nextMessages
-    })
-    
-    try {
-      // Prepare history (last 10 messages before adding user message)
-      const historyForApi = messages.slice(-10).map(msg => ({
-        role: msg.role,
-        message: msg.content
-      }))
-      
-      // Send to backend
-      const result = await connectorChatApi.sendMessage(projectId, messageText, historyForApi)
-      
-      // Add assistant response
-      const responseText = result?.response || ''
-      const assistantMessage = { role: 'assistant', content: responseText }
-      setMessages(prev => {
-        const nextMessages = [...prev, assistantMessage]
-        setCache(cacheKey, nextMessages, 10 * 60 * 1000)
-        return nextMessages
-      })
-      const estimatedTokens = Math.ceil(responseText.length / 4)
-      addTokensUsed(connectorScope, estimatedTokens)
-      setConnectorTokensUsed(getTokensUsed(connectorScope))
-    } catch (error) {
-      console.error('Failed to send message:', error)
-      // Add error message
-      const errorMessage = { role: 'assistant', content: 'Sorry, I encountered an error. Please try again.' }
-      setMessages(prev => {
-        const nextMessages = [...prev, errorMessage]
-        setCache(cacheKey, nextMessages, 10 * 60 * 1000)
-        return nextMessages
-      })
-    } finally {
-      setIsLoading(false)
-    }
-  }
 
   // Refresh handler
   const handleRefresh = async () => {
@@ -231,22 +122,6 @@ export default function ConnectorMonitorPage() {
             </button>
           </div>
 
-          {/* Chat toggle button */}
-          <button
-            onClick={() => {
-              const nextOpen = !isChatOpen
-              setIsChatOpen(nextOpen)
-              setIsConnectorChatOpen(nextOpen)
-            }}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
-              isChatOpen 
-                ? 'bg-[#4f46e5] text-white hover:bg-[#4338ca]' 
-                : 'bg-white border border-[#c7c4d8] text-[#4f46e5] hover:bg-[#f2f3ff]'
-            }`}
-          >
-            <span className="material-symbols-outlined text-lg">chat</span>
-            {isChatOpen ? 'Close Chat' : 'Open Chat'}
-          </button>
         </div>
       </div>
 
@@ -266,29 +141,6 @@ export default function ConnectorMonitorPage() {
           </div>
         )}
       </div>
-
-      {/* Chat overlay - overlays entire page when open */}
-      {isChatOpen && (
-        <>
-          {/* Dim overlay on the left 1/4 */}
-          <div className="fixed inset-0 z-30 bg-black/30" onClick={() => {
-              setIsChatOpen(false)
-              setIsConnectorChatOpen(false)
-            }} />
-          
-          {/* Chat panel on the right 3/4 */}
-          <div className="fixed top-0 right-0 h-full w-3/4 z-40 shadow-2xl border-l border-[#c7c4d8] bg-[#ffffff]">
-            <ConnectorChatPanel 
-              messages={messages}
-              onSendMessage={handleSendMessage}
-              onClose={() => setIsChatOpen(false)}
-              isLoading={isLoading}
-              connectedConnectors={connectedConnectors}
-              tokenUsage={tokenUsage}
-            />
-          </div>
-        </>
-      )}
     </div>
   )
 }
