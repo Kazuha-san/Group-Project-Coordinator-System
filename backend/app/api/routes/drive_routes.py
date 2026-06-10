@@ -92,10 +92,24 @@ async def refresh_project_snapshot(project_id: str, force: bool = False) -> dict
 
     from app.agents.drive_agent import run_drive_snapshot_agent
 
-    snapshot = await asyncio.wait_for(
-        run_drive_snapshot_agent(project_id),
-        timeout=DRIVE_REFRESH_TIMEOUT_SECONDS,
-    )
+    try:
+        snapshot = await asyncio.wait_for(
+            run_drive_snapshot_agent(project_id),
+            timeout=DRIVE_REFRESH_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError:
+        raise
+    except Exception as exc:
+        logger.warning("Drive snapshot agent failed for %s: %s", project_id, exc)
+        if cached_snapshot and not force:
+            return {
+                **cached_snapshot,
+                "stale": True,
+                "refresh_error": "drive_agent_failed",
+                "refresh_error_detail": str(exc),
+            }
+        raise HTTPException(status_code=502, detail=f"Drive snapshot failed: {exc}") from exc
+
     if "error" in snapshot:
         if cached_snapshot and not force:
             return {

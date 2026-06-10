@@ -157,7 +157,7 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
     # Call Gemini using the centralized ai_utils wrapper
     bottlenecks = await safe_generate_json(FLASH_MODEL, prompt, flash_config, fallback=[])
 
-    logger.info("Detected %d bottleneck(s) for project %s", len(bottlenecks), project.get("name"))
+    logger.info("Detected %d bottleneck(s) for project %s", len(bottlenecks), ctx.project.get("name"))
 
     # Persist the result into ai_outputs table
     try:

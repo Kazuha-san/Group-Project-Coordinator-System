@@ -5,6 +5,7 @@ import { useToast } from '@/contexts/ToastContext'
 import { aiApi } from '@/services/api'
 import { isCoolingDown, setCooldown, timeRemaining, formatCooldown } from '@/lib/cooldown'
 import { getDailyRemaining } from '@/lib/dailyLimit'
+import { getCache, setCache } from '@/lib/cache'
 
 const REFRESH_INTERVAL_MS = 12 * 60 * 60 * 1000
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -59,19 +60,38 @@ export default function TimelineWorkspace() {
   const [cooldownRemaining, setCooldownRemaining] = useState(0)
   const dailyRemaining = projectId ? getDailyRemaining(projectId) : 0
 
-  const fetchTimeline = useCallback(async (silent = false) => {
+  const fetchTimeline = useCallback(async (silent = false, forceRefresh = false) => {
     if (!projectId) return
     if (!silent) setLoading(true)
+    const cacheKey = `nexus_deadline_${projectId}`
+
     try {
+      if (!forceRefresh) {
+        const cached = getCache(cacheKey)
+        if (cached) {
+          setTimelineData(cached)
+          return cached
+        }
+      }
+
       const res = await aiApi.getDeadline(projectId)
       setTimelineData(res)
+      setCache(cacheKey, res, REFRESH_INTERVAL_MS)
+      return res
     } catch {
-      setTimelineData(buildFallbackTimeline(project, upcomingDeadlines))
+      const fallback = buildFallbackTimeline(project, upcomingDeadlines)
+      setTimelineData(fallback)
       if (!silent) showToast('Failed to refresh timeline agent data.', 'error')
+      return fallback
     } finally {
       if (!silent) setLoading(false)
     }
   }, [projectId, project, upcomingDeadlines, showToast])
+
+  useEffect(() => {
+    if (!projectId) return
+    fetchTimeline(true)
+  }, [projectId, fetchTimeline])
 
   useEffect(() => {
     if (!projectId) return
@@ -85,7 +105,7 @@ export default function TimelineWorkspace() {
     if (!projectId) return
     setCooldown('deadline', projectId)
     setCooldownRemaining(timeRemaining('deadline', projectId))
-    await fetchTimeline(false)
+    await fetchTimeline(false, true)
   }
 
   const events = useMemo(() => {

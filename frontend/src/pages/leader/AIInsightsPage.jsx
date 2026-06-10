@@ -4,6 +4,7 @@ import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { aiApi } from '@/services/api'
 import { getCache, setCache } from '@/lib/cache'
+import { isTaskComplete } from '@/lib/taskStatus'
 
 // ─────────────────────────────────────────────
 // Helpers
@@ -366,13 +367,13 @@ function ProjectCalendar({ milestones = [], summary = '', deadline, projectStart
           <div className="text-xs font-semibold text-[#6b7280] uppercase tracking-wider mb-2">Milestones</div>
           {milestones.map((m, i) => {
             const mDate    = isoToDate(m.target_date || m.due_date)
-            const overdue  = mDate && mDate < today && m.status !== 'done'
+            const overdue  = mDate && mDate < today && !isTaskComplete(m)
             const daysLeft = mDate ? Math.ceil((mDate - today) / (1000 * 60 * 60 * 24)) : null
             return (
               <div key={i} className="flex items-center gap-3">
                 <div className={`w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0
-                  ${m.status === 'done' ? 'bg-[#059669]' : overdue ? 'bg-[#fef2f2] border border-[#fecaca]' : 'bg-[#f2f3ff] border border-[#c7c4d8]'}`}>
-                  {m.status === 'done'
+                  ${isTaskComplete(m) ? 'bg-[#059669]' : overdue ? 'bg-[#fef2f2] border border-[#fecaca]' : 'bg-[#f2f3ff] border border-[#c7c4d8]'}`}>
+                  {isTaskComplete(m)
                     ? <span className="material-symbols-outlined text-white text-[10px]">check</span>
                     : overdue
                       ? <span className="material-symbols-outlined text-[#ba1a1a] text-[10px]">warning</span>
@@ -382,8 +383,8 @@ function ProjectCalendar({ milestones = [], summary = '', deadline, projectStart
                 <div className="flex-1 min-w-0 flex items-center justify-between">
                   <span className="text-xs font-medium text-[#131b2e] truncate pr-2">{m.title}</span>
                   <span className={`text-[10px] flex-shrink-0 font-medium
-                    ${overdue ? 'text-[#ba1a1a]' : m.status === 'done' ? 'text-[#059669]' : 'text-[#6b7280]'}`}>
-                    {m.status === 'done'
+                    ${overdue ? 'text-[#ba1a1a]' : isTaskComplete(m) ? 'text-[#059669]' : 'text-[#6b7280]'}`}>
+                    {isTaskComplete(m)
                       ? 'Done'
                       : overdue
                         ? `${Math.abs(daysLeft)}d overdue`

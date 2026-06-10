@@ -305,9 +305,11 @@ async def run_drive_snapshot_agent(project_id: str) -> Dict[str, Any]:
     )
     files_meta = [
         {
+            "id": f.get("id"),
             "name": f.get("name"),
             "path": f.get("path"),
             "mimeType": f.get("mimeType"),
+            "parents": f.get("parents") or [],
             "icon": _get_file_icon(f.get("mimeType", "")),
             "modifiedTime": f.get("modifiedTime"),
             "lastModifiedBy": f.get("lastModifiedBy"),

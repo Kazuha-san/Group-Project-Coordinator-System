@@ -15,7 +15,9 @@
 # Imports 
 import os
 import logging
+import httpx
 from supabase import create_client, Client
+from supabase.lib.client_options import SyncClientOptions
 from dotenv import load_dotenv
 
 # Load .env file so we can read the secret keys
@@ -32,8 +34,16 @@ if not SUPABASE_URL:
 if not SUPABASE_SERVICE_ROLE_KEY:
     raise ValueError("SUPABASE_SERVICE_ROLE_KEY or SUPABASE_KEY is missing from your environment")
 
+# Use an HTTPX client with HTTP/2 disabled to avoid intermittent RemoteProtocolError disconnects.
+# Supabase Python uses httpx under the hood for PostgREST calls.
+http_client = httpx.Client(http2=False, timeout=httpx.Timeout(120.0, connect=5.0))
+client_options = SyncClientOptions(
+    httpx_client=http_client,
+    postgrest_client_timeout=120,
+)
+
 # Create the Supabase client
-supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, options=client_options)
 
 # Provide a compatibility alias used across the codebase
 # Some modules import `db` while others import `supabase`.

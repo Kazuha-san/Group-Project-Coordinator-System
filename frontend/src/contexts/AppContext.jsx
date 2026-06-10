@@ -14,6 +14,7 @@ import {
   commsApi
 } from '../services/api'
 import { getCache, setCache, invalidateCache, invalidateCachePrefix, invalidateProjectCache } from '../lib/cache'
+import { normalizeTaskStatus, isTaskComplete, isTaskOverdue } from '../lib/taskStatus'
 
 const AppContext = createContext(null)
 
@@ -346,20 +347,29 @@ function AppProvider({ children }) {
       const cacheKey = `nexus_tasks_${projectId}`
       const cached = getCache(cacheKey)
       if (cached) {
+        const normalized = cached.map(task => ({
+          ...task,
+          status: normalizeTaskStatus(task.status),
+          done: isTaskComplete(task),
+        }))
         setKanbanColumns([
-          { id: 'todo', label: 'To Do', tasks: cached.filter(t => t.status === 'todo') },
-          { id: 'in_progress', label: 'In Progress', tasks: cached.filter(t => t.status === 'in_progress') },
-          { id: 'done', label: 'Done', tasks: cached.filter(t => t.status === 'done') },
+          { id: 'todo', label: 'To Do', tasks: normalized.filter(t => t.status === 'todo') },
+          { id: 'in_progress', label: 'In Progress', tasks: normalized.filter(t => t.status === 'in_progress') },
+          { id: 'done', label: 'Done', tasks: normalized.filter(isTaskComplete) },
         ])
         return
       }
       if (isDevBypassSession()) {
         const tasksByProject = readLocalJson(DEV_TASKS_KEY, {})
-        const mapped = tasksByProject[projectId] || []
+        const mapped = (tasksByProject[projectId] || []).map(task => ({
+          ...task,
+          status: normalizeTaskStatus(task.status),
+          done: isTaskComplete(task),
+        }))
         setKanbanColumns([
           { id: 'todo', label: 'To Do', tasks: mapped.filter(t => t.status === 'todo') },
           { id: 'in_progress', label: 'In Progress', tasks: mapped.filter(t => t.status === 'in_progress') },
-          { id: 'done', label: 'Done', tasks: mapped.filter(t => t.status === 'done') },
+          { id: 'done', label: 'Done', tasks: mapped.filter(isTaskComplete) },
         ])
         setCache(cacheKey, mapped, 2 * 60 * 1000)
         return
@@ -374,19 +384,23 @@ function AppProvider({ children }) {
       if (error) throw error
       if (!data) return
 
-      const mapped = data.map(t => ({
-        ...t,
-        due: t.due_date,
-        assignee: t.users ? t.users.name.split(' ').map(n => n[0]).join('').toUpperCase() : '??',
-        done: t.status === 'done',
-        tag: 'Task',
-        tagColor: 'bg-[#dae2fd] text-[#464555]'
-      }))
+      const mapped = data.map(t => {
+        const status = normalizeTaskStatus(t.status)
+        return {
+          ...t,
+          status,
+          due: t.due_date,
+          assignee: t.users ? t.users.name.split(' ').map(n => n[0]).join('').toUpperCase() : '??',
+          done: isTaskComplete({ ...t, status }),
+          tag: 'Task',
+          tagColor: 'bg-[#dae2fd] text-[#464555]'
+        }
+      })
 
       setKanbanColumns([
         { id: 'todo', label: 'To Do', tasks: mapped.filter(t => t.status === 'todo') },
         { id: 'in_progress', label: 'In Progress', tasks: mapped.filter(t => t.status === 'in_progress') },
-        { id: 'done', label: 'Done', tasks: mapped.filter(t => t.status === 'done') },
+        { id: 'done', label: 'Done', tasks: mapped.filter(isTaskComplete) },
       ])
       setCache(cacheKey, mapped, 2 * 60 * 1000)
     } catch (err) {
@@ -1084,8 +1098,20 @@ function AppProvider({ children }) {
       }
 
       if (!currentSession) {
-        const { data: { session } } = await supabase.auth.getSession()
-        currentSession = session
+        try {
+          const { data: { session }, error } = await supabase.auth.getSession()
+          if (error) {
+            const message = String(error.message || '')
+            if (message.includes('Refresh Token Not Found') || message.includes('Invalid Refresh Token')) {
+              await supabase.auth.signOut({ scope: 'global' }).catch(() => {})
+            }
+          }
+          currentSession = session
+        } catch (err) {
+          console.error('Error restoring Supabase session:', err)
+          await supabase.auth.signOut({ scope: 'global' }).catch(() => {})
+          currentSession = null
+        }
       }
 
       setSession(currentSession)
@@ -1247,12 +1273,12 @@ function AppProvider({ children }) {
       .map(task => ({
         ...task,
         desc: task.description || task.desc || '',
-        priority: task.due_date && new Date(task.due_date) < new Date() && task.status !== 'done' ? 'Overdue' : 'Task',
-        priorityColor: task.due_date && new Date(task.due_date) < new Date() && task.status !== 'done'
+        priority: task.due_date && isTaskOverdue(task) ? 'Overdue' : 'Task',
+        priorityColor: task.due_date && isTaskOverdue(task)
           ? 'bg-[#ffdad6] text-[#93000a]'
           : 'bg-[#dae2fd] text-[#464555]',
-        status: task.done ? 'Done' : task.columnLabel,
-        statusDot: task.done ? 'bg-[#3525cd]' : 'bg-[#a44100]',
+        status: isTaskComplete(task) ? 'Done' : task.columnLabel,
+        statusDot: isTaskComplete(task) ? 'bg-[#3525cd]' : 'bg-[#a44100]',
       }))
   }, [kanbanColumns, user?.id])
 
@@ -1360,12 +1386,12 @@ function AppProvider({ children }) {
       .flatMap(col => col.tasks)
       .slice(-6)
       .map(task => ({
-        icon: task.status === 'done' ? 'task_alt' : 'assignment',
-        iconBg: task.status === 'done' ? 'bg-[#e6f8ee] text-[#0f7a4b]' : 'bg-[#eaedff] text-[#3525cd]',
+        icon: isTaskComplete(task) ? 'task_alt' : 'assignment',
+        iconBg: isTaskComplete(task) ? 'bg-[#e6f8ee] text-[#0f7a4b]' : 'bg-[#eaedff] text-[#3525cd]',
         title: task.title || 'Task update',
-        desc: `${task.status === 'done' ? 'Completed' : 'Current status'}: ${task.status || 'todo'}`,
+        desc: `${isTaskComplete(task) ? 'Completed' : 'Current status'}: ${task.status || 'todo'}`,
         time: task.due_date ? new Date(task.due_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'No due date',
-        urgent: task.due_date && new Date(task.due_date) < new Date() && task.status !== 'done',
+        urgent: task.due_date && isTaskOverdue(task),
       }))
 
     const conflictItems = conflictList

@@ -97,17 +97,22 @@ export default function ConnectorMonitorPage() {
         <div className="flex items-center gap-3">
           {/* Connector selector dropdown */}
           {connectedConnectors.length > 1 && (
-            <select
-              value={validSelectedConnector}
-              onChange={(e) => setSelectedConnector(e.target.value)}
-              className="px-4 py-2 bg-white border border-[#c7c4d8] rounded-lg text-sm font-semibold text-[#131b2e] focus:outline-none focus:ring-2 focus:ring-[#4f46e5] focus:border-transparent"
-            >
-              {connectedConnectors.map(connector => (
-                <option key={connector} value={connector}>
-                  {CONNECTOR_LABELS[connector]}
-                </option>
-              ))}
-            </select>
+            <div className="relative">
+              <select
+                value={validSelectedConnector}
+                onChange={(e) => setSelectedConnector(e.target.value)}
+                className="appearance-none pr-10 pl-4 py-2 bg-white border border-[#c7c4d8] rounded-lg text-sm font-semibold text-[#131b2e] focus:outline-none focus:ring-2 focus:ring-[#4f46e5] focus:border-transparent"
+              >
+                {connectedConnectors.map(connector => (
+                  <option key={connector} value={connector}>
+                    {CONNECTOR_LABELS[connector]}
+                  </option>
+                ))}
+              </select>
+              <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-[#4f46e5]">
+                <span className="material-symbols-outlined text-lg">expand_more</span>
+              </span>
+            </div>
           )}
           
           {/* Refresh button */}

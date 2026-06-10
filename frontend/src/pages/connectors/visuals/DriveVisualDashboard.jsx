@@ -139,32 +139,46 @@ export default function DriveVisualDashboard({ driveData }) {
 
   const childrenMap = useMemo(() => {
     const map = new Map()
-    allFiles.forEach(f => {
-      const parentId = f.parentId || f.parents?.[0]
-      if (parentId) {
+    const normalizedFiles = allFiles.map(f => ({
+      ...f,
+      parents: Array.isArray(f.parents) ? f.parents : f.parents ? [f.parents] : [],
+    }))
+
+    normalizedFiles.forEach(f => {
+      f.parents.forEach(parentId => {
+        if (!parentId) return
         if (!map.has(parentId)) {
           map.set(parentId, [])
         }
         map.get(parentId).push(f)
-      }
+      })
     })
+
     map.forEach(children => {
-      children.sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+      children.sort((a, b) => {
+        const aFolder = a.mimeType?.includes('folder') ? 0 : 1
+        const bFolder = b.mimeType?.includes('folder') ? 0 : 1
+        if (aFolder !== bFolder) return aFolder - bFolder
+        return (a.name || '').localeCompare(b.name || '')
+      })
     })
+
     return map
   }, [allFiles])
 
   const rootFiles = useMemo(() => {
     const fileIds = new Set(allFiles.map(f => f.id))
-    const roots = allFiles.filter(f => {
-      const parentId = f.parentId || f.parents?.[0]
-      return !parentId || !fileIds.has(parentId)
-    })
-    const folders = roots.filter(f => f.mimeType?.includes('folder'))
-      .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
-    const nonFolders = roots.filter(f => !f.mimeType?.includes('folder'))
-      .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
-    return [...folders, ...nonFolders]
+    return allFiles
+      .filter(f => {
+        const parents = Array.isArray(f.parents) ? f.parents : f.parents ? [f.parents] : []
+        return !parents.length || !parents.some(parentId => fileIds.has(parentId))
+      })
+      .sort((a, b) => {
+        const aFolder = a.mimeType?.includes('folder') ? 0 : 1
+        const bFolder = b.mimeType?.includes('folder') ? 0 : 1
+        if (aFolder !== bFolder) return aFolder - bFolder
+        return (a.name || '').localeCompare(b.name || '')
+      })
   }, [allFiles])
 
   const lastUpdatedLabel = formatRelativeTime(snapshot?.last_refreshed)
@@ -211,92 +225,94 @@ export default function DriveVisualDashboard({ driveData }) {
         </div>
       </div>
 
-      {/* Tree Explorer */}
-      <div className="bg-white rounded-xl overflow-hidden border border-[#c7c4d8] shadow-sm">
-        <div style={{ background: '#f2f3ff', borderBottom: '1px solid #c7c4d8' }} className="px-4 py-3 flex items-center justify-between">
-          <span style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.08em', color: '#515f74', textTransform: 'uppercase' }}>
-            Explorer
-          </span>
-          <span style={{ fontSize: '11px', color: '#3525cd' }}>
-            {allFiles.length} items
-          </span>
-        </div>
+      <div className="grid grid-cols-1 lg:grid-cols-[3fr_1fr] gap-6">
+        {/* Tree Explorer */}
+        <div className="bg-white rounded-xl overflow-hidden border border-[#c7c4d8] shadow-sm">
+          <div style={{ background: '#f2f3ff', borderBottom: '1px solid #c7c4d8' }} className="px-4 py-3 flex items-center justify-between">
+            <span style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.08em', color: '#515f74', textTransform: 'uppercase' }}>
+              Explorer
+            </span>
+            <span style={{ fontSize: '11px', color: '#3525cd' }}>
+              {allFiles.length} items
+            </span>
+          </div>
 
-        <div className="p-4">
-          {allFiles.length > 0 ? (
-            <div className="space-y-1">
-              {rootFiles.slice(0, 20).map((file, i) => (
-                <TreeNode key={file.id || i} file={file} depth={0} childrenMap={childrenMap} />
-              ))}
-            </div>
-          ) : (
-            <div className="text-center py-12 text-[#515f74] text-sm">
-              No files found in this folder.
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Recent Changes */}
-      {recentChanges.length > 0 && (
-        <div className="bg-white rounded-xl p-6 border border-[#c7c4d8] shadow-sm">
-          <h3 className="text-lg font-semibold text-[#131b2e] mb-4">Recent Changes (24h)</h3>
-          <div className="space-y-3">
-            {recentChanges.slice(0, 10).map((change, i) => (
-              <div 
-                key={change.id || i} 
-                className="p-3 bg-[#f2f3ff] rounded-lg border border-[#c7c4d8] hover:bg-[#f8f9ff] transition-colors"
-                onClick={() => setExpandedFile(expandedFile === change.id ? null : change.id)}
-              >
-                <div className="flex items-start gap-3">
-                  <FileIconBadge mimeType={change.mimeType} name={change.name} />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
-                      <p className="text-sm font-medium text-[#131b2e] truncate">{change.name}</p>
-                      <span className="text-xs text-[#515f74] whitespace-nowrap ml-3">
-                        {formatRelativeTime(change.modifiedTime || change.last_modified)}
-                      </span>
-                    </div>
-                    <p className="text-xs text-[#515f74] mt-1">
-                      {change.lastModifiedBy || 'Unknown'} modified
-                    </p>
-                  </div>
-                </div>
-                
-                {/* Expanded details */}
-                {expandedFile === change.id && change.ai_summary && (
-                  <div className="mt-3 pt-3 border-t border-[#c7c4d8] space-y-2">
-                    {change.ai_summary.blockers && (
-                      <div className="flex items-center gap-2 p-2 bg-[#ffdad6] rounded-lg border border-[#ffb4ab]">
-                        <span className="material-symbols-outlined text-[#93000a] text-xs">block</span>
-                        <span className="text-xs text-[#93000a]">{change.ai_summary.blockers}</span>
-                      </div>
-                    )}
-                    {change.ai_summary.tasks && (
-                      <div className="flex items-center gap-2 p-2 bg-[#f2f3ff] rounded-lg border border-[#c7c4d8]">
-                        <span className="material-symbols-outlined text-[#3525cd] text-xs">task</span>
-                        <span className="text-xs text-[#464555]">{change.ai_summary.tasks}</span>
-                      </div>
-                    )}
-                    {change.ai_summary.decisions && (
-                      <div className="flex items-center gap-2 p-2 bg-[#e6f8ee] rounded-lg border border-[#b7e2cc]">
-                        <span className="material-symbols-outlined text-[#0f7a4b] text-xs">check_circle</span>
-                        <span className="text-xs text-[#0f7a4b]">{change.ai_summary.decisions}</span>
-                      </div>
-                    )}
-                    {change.ai_summary.progress_notes && (
-                      <div className="flex items-center gap-2 p-2 bg-[#fff7ed] rounded-lg border border-[#ffd2be]">
-                        <span className="material-symbols-outlined text-[#a44100] text-xs">timeline</span>
-                        <span className="text-xs text-[#a44100]">{change.ai_summary.progress_notes}</span>
-                      </div>
-                    )}
-                  </div>
-                )}
+          <div className="p-4">
+            {allFiles.length > 0 ? (
+              <div className="space-y-1">
+                {rootFiles.slice(0, 20).map((file, i) => (
+                  <TreeNode key={file.id || i} file={file} depth={0} childrenMap={childrenMap} />
+                ))}
               </div>
-            ))}
+            ) : (
+              <div className="text-center py-12 text-[#515f74] text-sm">
+                No files found in this folder.
+              </div>
+            )}
           </div>
         </div>
-      )}
+
+        {/* Recent Changes */}
+        {recentChanges.length > 0 && (
+          <div className="bg-white rounded-xl p-6 border border-[#c7c4d8] shadow-sm">
+            <h3 className="text-lg font-semibold text-[#131b2e] mb-4">Recent Changes (24h)</h3>
+            <div className="space-y-3">
+              {recentChanges.slice(0, 10).map((change, i) => (
+                <div 
+                  key={change.id || i} 
+                  className="p-3 bg-[#f2f3ff] rounded-lg border border-[#c7c4d8] hover:bg-[#f8f9ff] transition-colors"
+                  onClick={() => setExpandedFile(expandedFile === change.id ? null : change.id)}
+                >
+                  <div className="flex items-start gap-3">
+                    <FileIconBadge mimeType={change.mimeType} name={change.name} />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between">
+                        <p className="text-sm font-medium text-[#131b2e] truncate">{change.name}</p>
+                        <span className="text-xs text-[#515f74] whitespace-nowrap ml-3">
+                          {formatRelativeTime(change.modifiedTime || change.last_modified)}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#515f74] mt-1">
+                        {change.lastModifiedBy || 'Unknown'} modified
+                      </p>
+                    </div>
+                  </div>
+                  
+                  {/* Expanded details */}
+                  {expandedFile === change.id && change.ai_summary && (
+                    <div className="mt-3 pt-3 border-t border-[#c7c4d8] space-y-2">
+                      {change.ai_summary.blockers && (
+                        <div className="flex items-center gap-2 p-2 bg-[#ffdad6] rounded-lg border border-[#ffb4ab]">
+                          <span className="material-symbols-outlined text-[#93000a] text-xs">block</span>
+                          <span className="text-xs text-[#93000a]">{change.ai_summary.blockers}</span>
+                        </div>
+                      )}
+                      {change.ai_summary.tasks && (
+                        <div className="flex items-center gap-2 p-2 bg-[#f2f3ff] rounded-lg border border-[#c7c4d8]">
+                          <span className="material-symbols-outlined text-[#3525cd] text-xs">task</span>
+                          <span className="text-xs text-[#464555]">{change.ai_summary.tasks}</span>
+                        </div>
+                      )}
+                      {change.ai_summary.decisions && (
+                        <div className="flex items-center gap-2 p-2 bg-[#e6f8ee] rounded-lg border border-[#b7e2cc]">
+                          <span className="material-symbols-outlined text-[#0f7a4b] text-xs">check_circle</span>
+                          <span className="text-xs text-[#0f7a4b]">{change.ai_summary.decisions}</span>
+                        </div>
+                      )}
+                      {change.ai_summary.progress_notes && (
+                        <div className="flex items-center gap-2 p-2 bg-[#fff7ed] rounded-lg border border-[#ffd2be]">
+                          <span className="material-symbols-outlined text-[#a44100] text-xs">timeline</span>
+                          <span className="text-xs text-[#a44100]">{change.ai_summary.progress_notes}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Contributors */}
       <div className="bg-white rounded-xl p-6 border border-[#c7c4d8] shadow-sm">

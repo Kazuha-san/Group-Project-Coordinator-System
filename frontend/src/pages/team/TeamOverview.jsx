@@ -5,6 +5,7 @@ import { useToast } from '@/contexts/ToastContext'
 import { aiApi } from '@/services/api'
 import { setCooldown, timeRemaining, formatCooldown } from '@/lib/cooldown'
 import { getDailyRemaining } from '@/lib/dailyLimit'
+import { isTaskComplete, isTaskOverdue } from '@/lib/taskStatus'
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -133,17 +134,14 @@ export default function TeamOverview() {
 
   // ── Derived task stats ───────────────────────────────────────────────────
   const tasks     = assignedTasksList || []
-  const done      = tasks.filter(t => (t.status || '').toLowerCase() === 'done' || t.done).length
+  const done      = tasks.filter(isTaskComplete).length
   const inProg    = tasks.filter(t => (t.status || '').toLowerCase().includes('progress')).length
   const todo      = tasks.filter(t => (t.status || '').toLowerCase() === 'todo' || t.status === 'To Do').length
   const total     = tasks.length
   const pct       = total > 0 ? Math.round((done / total) * 100) : 0
 
   // Overdue tasks
-  const overdue = tasks.filter(t => {
-    if (!t.due_date || (t.status || '').toLowerCase() === 'done') return false
-    return new Date(t.due_date) < new Date()
-  }).length
+  const overdue = tasks.filter(t => isTaskOverdue(t)).length
 
   // ── My conflicts ─────────────────────────────────────────────────────────
   const myConflicts = (conflictList || []).filter(c =>
@@ -161,7 +159,7 @@ export default function TeamOverview() {
   // ── Upcoming deadlines (my tasks) ────────────────────────────────────────
   const upcomingTasks = useMemo(() => {
     return tasks
-      .filter(t => t.due_date && (t.status || '').toLowerCase() !== 'done')
+      .filter(t => t.due_date && !isTaskComplete(t))
       .sort((a, b) => new Date(a.due_date) - new Date(b.due_date))
       .slice(0, 4)
   }, [tasks])

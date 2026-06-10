@@ -212,16 +212,21 @@ def _store_snapshot(project_id: str, snapshot: dict) -> dict:
 
 
 def _get_latest_snapshot_row(project_id: str) -> dict | None:
-    result = (
-        db.table("ai_outputs")
-        .select("id, content, created_at")
-        .eq("project_id", project_id)
-        .eq("type", "github_snapshot")
-        .order("created_at", desc=True)
-        .limit(1)
-        .execute()
-    )
-    return result.data[0] if result.data else None
+    try:
+        result = (
+            db.table("ai_outputs")
+            .select("id, content, created_at")
+            .eq("project_id", project_id)
+            .eq("type", "github_snapshot")
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        logger.warning("Failed to fetch latest GitHub snapshot row for %s: %s", project_id, exc)
+        return None
+
+    return result.data[0] if getattr(result, "data", None) else None
 
 
 def _extract_cached_snapshot(row: dict | None) -> dict | None:
@@ -264,9 +269,45 @@ def refresh_project_snapshot(project_id: str, force: bool = False) -> dict:
     try:
         repo = github_client.get_repo(f"{owner}/{repo_name}")
     except GithubException as exc:
+        if cached_snapshot and not force:
+            return {
+                **cached_snapshot,
+                "stale": True,
+                "refresh_error": "github_repository_access_failed",
+                "refresh_error_detail": exc.data.get('message') if getattr(exc, 'data', None) else str(exc),
+            }
         raise HTTPException(status_code=502, detail=f"Failed to access GitHub repository: {exc.data.get('message') if getattr(exc, 'data', None) else exc}") from exc
+    except Exception as exc:
+        if cached_snapshot and not force:
+            return {
+                **cached_snapshot,
+                "stale": True,
+                "refresh_error": "github_fetch_failed",
+                "refresh_error_detail": str(exc),
+            }
+        raise HTTPException(status_code=502, detail=f"GitHub snapshot failed: {exc}") from exc
 
-    snapshot = _serialize_snapshot(repo)
+    try:
+        snapshot = _serialize_snapshot(repo)
+    except GithubException as exc:
+        if cached_snapshot and not force:
+            return {
+                **cached_snapshot,
+                "stale": True,
+                "refresh_error": "github_snapshot_serialization_failed",
+                "refresh_error_detail": exc.data.get('message') if getattr(exc, 'data', None) else str(exc),
+            }
+        raise HTTPException(status_code=502, detail=f"Failed to serialize GitHub snapshot: {exc}") from exc
+    except Exception as exc:
+        if cached_snapshot and not force:
+            return {
+                **cached_snapshot,
+                "stale": True,
+                "refresh_error": "github_snapshot_failed",
+                "refresh_error_detail": str(exc),
+            }
+        raise HTTPException(status_code=502, detail=f"GitHub snapshot failed: {exc}") from exc
+
     return _store_snapshot(project_id, snapshot)
 
 
@@ -281,10 +322,22 @@ def _get_snapshot_response(project_id: str) -> dict:
 @router.get("/snapshot/{project_id}")
 @limiter.limit("30/minute")
 def get_snapshot(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
-    return _get_snapshot_response(project_id)
+    try:
+        return _get_snapshot_response(project_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Unexpected error fetching GitHub snapshot for %s", project_id)
+        raise HTTPException(status_code=502, detail=f"GitHub snapshot failed: {exc}") from exc
 
 
 @router.post("/poll/{project_id}")
 @limiter.limit("3/minute")
 def poll_snapshot(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
-    return refresh_project_snapshot(project_id, force=True)
+    try:
+        return refresh_project_snapshot(project_id, force=True)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Unexpected error polling GitHub snapshot for %s", project_id)
+        raise HTTPException(status_code=502, detail=f"GitHub refresh failed: {exc}") from exc

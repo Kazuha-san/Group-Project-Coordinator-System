@@ -319,8 +319,9 @@ export default function TaskManagement() {
     dragItem.current = null
   }
 
-  const formatDate = (dateStr) => {
+  const formatDate = (dateStr, completed = false) => {
     if (!dateStr) return ''
+    if (completed) return 'Completed'
     const d = new Date(dateStr)
     const now = new Date()
     if (d < now) return 'Overdue'
@@ -462,7 +463,7 @@ export default function TaskManagement() {
                     <div className="flex justify-between items-center">
                       <div className={`flex items-center gap-1.5 ${card.overdue ? 'text-[#ba1a1a]' : 'text-[#777587]'}`}>
                         <span className="material-symbols-outlined text-base">{card.done ? 'check_circle' : 'calendar_today'}</span>
-                        <span className="text-xs font-bold">{formatDate(card.due)}</span>
+                        <span className="text-xs font-bold">{formatDate(card.due, card.done)}</span>
                       </div>
                       <div className="h-6 w-6 rounded-full bg-[#3525cd] text-white flex items-center justify-center text-[10px] font-bold border border-white">
                         {getTaskAssigneeInitials(card)}
@@ -568,7 +569,7 @@ function TaskDetailsModal({ task, assigneeName, assigneeInitials, statusLabel, f
             </div>
             <div className="rounded-lg border border-[#c7c4d8] p-4">
               <p className="text-xs font-bold uppercase tracking-wide text-[#777587] mb-2">Due Date</p>
-              <p className="text-sm font-semibold text-[#131b2e]">{formatDate(task.due || task.due_date) || 'No due date'}</p>
+              <p className="text-sm font-semibold text-[#131b2e]">{formatDate(task.due || task.due_date, task.done) || 'No due date'}</p>
             </div>
           </div>
         </div>

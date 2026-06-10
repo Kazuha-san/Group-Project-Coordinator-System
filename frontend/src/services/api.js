@@ -23,8 +23,21 @@ function getApiBaseUrl() {
 }
 
 export async function getToken() {
-  const { data: { session } } = await supabase.auth.getSession()
-  return session?.access_token || null
+  try {
+    const { data: { session }, error } = await supabase.auth.getSession()
+    if (error) {
+      const message = String(error.message || '')
+      if (message.includes('Refresh Token Not Found') || message.includes('Invalid Refresh Token')) {
+        await supabase.auth.signOut({ scope: 'global' }).catch(() => {})
+      }
+      return null
+    }
+    return session?.access_token || null
+  } catch (err) {
+    console.error('Supabase session retrieval failed:', err)
+    await supabase.auth.signOut({ scope: 'global' }).catch(() => {})
+    return null
+  }
 }
 
 export async function apiFetch(url, options = {}) {
