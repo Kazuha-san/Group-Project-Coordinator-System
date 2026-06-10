@@ -628,118 +628,165 @@ function SummarySubCard({ title, content, borderColor }) {
 // Main
 // ─────────────────────────────────────────────
 
+// Polling intervals per section (ms)
+const POLL_BOTTLENECK = 10 * 60 * 1000   // 10 min
+const POLL_SUMMARY    = 20 * 60 * 1000   // 20 min
+const POLL_DEADLINE   = 30 * 60 * 1000   // 30 min
+
 export default function AIInsightsPage() {
   const { projectId } = useParams()
   const { showToast }  = useToast()
-  const {
-    getProjectById,
-    dashboardStats,
-    conflictList,
-    memberProgress,
-  } = useApp()
+  const { getProjectById, dashboardStats, conflictList } = useApp()
 
-  const [reportData, setReportData] = useState(null)
-  const [loading,    setLoading]    = useState(true)
-  const [error,      setError]      = useState(null)
+  // Per-section state
+  const [bottleneckData,  setBottleneckData]  = useState(null)
+  const [summaryData,     setSummaryData]     = useState(null)
+  const [taskSummaryData, setTaskSummaryData] = useState(null)
+  const [timelineData,    setTimelineData]    = useState(null)
 
-  const buildData = useCallback(async (snapshot) => {
-    const { dashboardStats: snapshotDashboard, conflictList: snapshotConflicts, memberProgress: snapshotMemberProgress } = snapshot
-    const project = getProjectById(projectId)
-    const dashboard = {
-      tasksCompleted: snapshotDashboard?.tasksCompleted || 0,
-      totalTasks: snapshotDashboard?.totalTasks || 0,
-      activeBlockers: snapshotDashboard?.activeBlockers || 0,
-      overallProgress: snapshotDashboard?.overallProgress || 0,
-      expectedProgress: 100,
-      daysRemaining: getDaysRemaining(project?.deadline),
-      commitsThisWeek: snapshotDashboard?.commitsThisWeek || 0,
-      statusCounts: snapshotDashboard?.statusCounts || {},
-    }
-    const memberProgressData = snapshotMemberProgress || { members: [] }
-    const conflicts = snapshotConflicts || []
+  const [loadingBottleneck,  setLoadingBottleneck]  = useState(true)
+  const [loadingSummary,     setLoadingSummary]     = useState(true)
+  const [loadingTaskSummary, setLoadingTaskSummary] = useState(true)
+  const [loadingTimeline,    setLoadingTimeline]    = useState(true)
+  const [error, setError] = useState(false)
 
-    const bottleneckCacheKey = `nexus_bottlenecks_${projectId}`
-    const bottlenecks = getCache(bottleneckCacheKey) || await aiApi.getBottlenecks(projectId)
-      .then(result => { setCache(bottleneckCacheKey, result, 60 * 60 * 1000); return result })
-      .catch(err => { console.error('Bottlenecks error:', err); return null })
+  const [lastUpdated, setLastUpdated] = useState({})
 
-    const summaryCacheKey = `nexus_summary_leader_${projectId}`
-    const summary = getCache(summaryCacheKey) || await aiApi.getSummary(projectId, { summaryType: 'leader' })
-      .then(result => { setCache(summaryCacheKey, result, 60 * 60 * 1000); return result })
-      .catch(err => { console.error('Summary error:', err); return { summary: '' } })
+  // Derived from context — always fresh
+  const project   = getProjectById(projectId)
+  const conflicts = conflictList || []
+  const dashboard = {
+    tasksCompleted:   dashboardStats?.tasksCompleted   || 0,
+    totalTasks:       dashboardStats?.totalTasks       || 0,
+    activeBlockers:   dashboardStats?.activeBlockers   || 0,
+    overallProgress:  dashboardStats?.overallProgress  || 0,
+    expectedProgress: 100,
+    daysRemaining:    getDaysRemaining(project?.deadline),
+    commitsThisWeek:  dashboardStats?.commitsThisWeek  || 0,
+    statusCounts:     dashboardStats?.statusCounts     || {},
+  }
 
-    const taskSummaryCacheKey = `nexus_summary_member_${projectId}`
-    const taskSummary = getCache(taskSummaryCacheKey) || await aiApi.getSummary(projectId, { summaryType: 'member' })
-      .then(result => { setCache(taskSummaryCacheKey, result, 60 * 60 * 1000); return result })
-      .catch(err => { console.error('Task summary error:', err); return { summary: '' } })
-
-    const deadlineCacheKey = `nexus_deadline_${projectId}`
-    const timelineData = getCache(deadlineCacheKey) || await aiApi.getDeadline(projectId)
-      .then(result => { setCache(deadlineCacheKey, result, 60 * 60 * 1000); return result })
-      .catch(err => { console.error('Timeline error:', err); return null })
-
-    const healthStatus = getHealthStatus(
-      dashboard?.overallProgress || 0,
-      dashboard?.expectedProgress || 100,
-      conflicts?.filter(c => c.status === 'open').length || 0
-    )
-
-    // Normalise milestone data from multiple possible shapes
-    const rawMilestones =
-      timelineData?.milestones ||
-      timelineData?.timeline_analysis?.milestones ||
-      timelineData?.timeline_events?.filter(e => e.type === 'milestone').map(e => ({
-        title: e.title, target_date: e.date, status: e.status,
-      })) || []
-
-    return {
-      healthStatus,
-      dashboard,
-      bottlenecks:    bottlenecks?.bottlenecks || [],
-      memberProgress: memberProgressData || [],
-      conflicts:      conflicts || [],
-      summary:        summary?.summary || '',
-      taskSummary:    taskSummary?.summary || '',
-      milestones:     rawMilestones,
-      projectName:    dashboard?.project_name || timelineData?.project?.name || 'Project',
-      deadline:       timelineData?.project?.deadline || dashboard?.deadline || null,
-      projectStart:   timelineData?.project?.created_at || null,
-      generatedAt:    new Date().toISOString(),
-    }
-  }, [projectId, getProjectById])
-
-  useEffect(() => {
+  const fetchBottleneck = useCallback(async (force = false) => {
     if (!projectId) return
-    const cached = getCachedReport(projectId)
-    if (cached) {
-      setReportData(cached)
-      setLoading(false)
-      return
-    }
-
-    buildData({ dashboardStats, conflictList, memberProgress })
-      .then(data => { setReportData(data); cacheReport(projectId, data); setError(null) })
-      .catch(err  => { 
-        console.error('AI Insights error:', err)
-        setError(err.message); 
-        showToast(`Failed to load AI insights: ${err.message}`, 'error') 
-      })
-      .finally(()  => setLoading(false))
+    setError(false)
+    const cacheKey = `nexus_bottlenecks_${projectId}`
+    const cached = !force && getCache(cacheKey)
+    if (cached) { setBottleneckData(cached); setLoadingBottleneck(false); return }
+    setLoadingBottleneck(true)
+    try {
+      const result = await aiApi.getBottlenecks(projectId)
+      setCache(cacheKey, result, POLL_BOTTLENECK)
+      setBottleneckData(result)
+      setLastUpdated(p => ({ ...p, bottleneck: new Date() }))
+    } catch (err) {
+      console.error('Bottlenecks error:', err)
+      setError(true)
+      setBottleneckData({ service_unavailable: true })
+    } finally { setLoadingBottleneck(false) }
   }, [projectId])
 
-  const handleRefresh = async () => {
-    if (!projectId || getRemainingRefreshes(projectId) === 0) return
-    setLoading(true)
+  const fetchSummary = useCallback(async (force = false) => {
+    if (!projectId) return
+    setError(false)
+    const cacheKey = `nexus_summary_leader_${projectId}`
+    const cached = !force && getCache(cacheKey)
+    if (cached) { setSummaryData(cached); setLoadingSummary(false); return }
+    setLoadingSummary(true)
     try {
-      const data = await buildData({ dashboardStats, conflictList, memberProgress })
-      setReportData(data); cacheReport(projectId, data); incrementRefreshCount(projectId); setError(null)
-      showToast('AI report refreshed!', 'success')
+      const result = await aiApi.getSummary(projectId, { summaryType: 'leader' })
+      setCache(cacheKey, result, POLL_SUMMARY)
+      setSummaryData(result)
+      setLastUpdated(p => ({ ...p, summary: new Date() }))
     } catch (err) {
-      console.error('Refresh error:', err)
-      showToast(`Failed to refresh: ${err.message}`, 'error')
-    } finally {
-      setLoading(false)
-    }
+      console.error('Summary error:', err)
+      setError(true)
+      setSummaryData({ summary: '' })
+    } finally { setLoadingSummary(false) }
+  }, [projectId])
+
+  const fetchTaskSummary = useCallback(async (force = false) => {
+    if (!projectId) return
+    setError(false)
+    const cacheKey = `nexus_summary_member_${projectId}`
+    const cached = !force && getCache(cacheKey)
+    if (cached) { setTaskSummaryData(cached); setLoadingTaskSummary(false); return }
+    setLoadingTaskSummary(true)
+    try {
+      const result = await aiApi.getSummary(projectId, { summaryType: 'member' })
+      setCache(cacheKey, result, POLL_SUMMARY)
+      setTaskSummaryData(result)
+      setLastUpdated(p => ({ ...p, taskSummary: new Date() }))
+    } catch (err) {
+      console.error('Task summary error:', err)
+      setError(true)
+      setTaskSummaryData({ summary: '' })
+    } finally { setLoadingTaskSummary(false) }
+  }, [projectId])
+
+  const fetchTimeline = useCallback(async (force = false) => {
+    if (!projectId) return
+    setError(false)
+    const cacheKey = `nexus_deadline_${projectId}`
+    const cached = !force && getCache(cacheKey)
+    if (cached) { setTimelineData(cached); setLoadingTimeline(false); return }
+    setLoadingTimeline(true)
+    try {
+      const result = await aiApi.getDeadline(projectId)
+      setCache(cacheKey, result, POLL_DEADLINE)
+      setTimelineData(result)
+      setLastUpdated(p => ({ ...p, timeline: new Date() }))
+    } catch (err) {
+      console.error('Timeline error:', err)
+      setError(true)
+      setTimelineData({ service_unavailable: true })
+    } finally { setLoadingTimeline(false) }
+  }, [projectId])
+
+  // Initial fetch + independent polling
+  useEffect(() => {
+    if (!projectId) return
+    fetchBottleneck(); fetchSummary(); fetchTaskSummary(); fetchTimeline()
+    const bnInt  = setInterval(() => fetchBottleneck(true),  POLL_BOTTLENECK)
+    const smInt  = setInterval(() => fetchSummary(true),     POLL_SUMMARY)
+    const tsmInt = setInterval(() => fetchTaskSummary(true), POLL_SUMMARY)
+    const dlInt  = setInterval(() => fetchTimeline(true),    POLL_DEADLINE)
+    return () => { clearInterval(bnInt); clearInterval(smInt); clearInterval(tsmInt); clearInterval(dlInt) }
+  }, [projectId, fetchBottleneck, fetchSummary, fetchTaskSummary, fetchTimeline])
+
+  // Assemble reportData shape for render (backward compat)
+  const rawMilestones =
+    timelineData?.milestones ||
+    timelineData?.timeline_analysis?.milestones ||
+    timelineData?.timeline_events?.filter(e => e.type === 'milestone').map(e => ({
+      title: e.title, target_date: e.date, status: e.status,
+    })) || []
+
+  const healthStatus = getHealthStatus(
+    dashboard.overallProgress, dashboard.expectedProgress,
+    conflicts.filter(c => c.status === 'open').length
+  )
+
+  const reportData = {
+    healthStatus,
+    dashboard,
+    bottlenecks:           bottleneckData?.bottlenecks        || [],
+    bottleneckUnavailable: bottleneckData?.service_unavailable || false,
+    timelineUnavailable:   timelineData?.service_unavailable   || false,
+    conflicts,
+    summary:     summaryData?.summary     || '',
+    taskSummary: taskSummaryData?.summary || '',
+    milestones:  rawMilestones,
+    projectName: project?.name || 'Project',
+    deadline:    timelineData?.project?.deadline    || project?.deadline    || null,
+    projectStart:timelineData?.project?.created_at  || project?.created_at  || null,
+  }
+
+  // Page is in initial loading state only if ALL sections are still loading
+  const loading = loadingBottleneck && loadingSummary && loadingTaskSummary && loadingTimeline
+
+  const handleRefresh = () => {
+    fetchBottleneck(true); fetchSummary(true); fetchTaskSummary(true); fetchTimeline(true)
+    showToast('Refreshing all sections...', 'success')
   }
 
   if (!projectId) return (
@@ -748,14 +795,13 @@ export default function AIInsightsPage() {
     </div>
   )
 
-  const remaining  = getRemainingRefreshes(projectId)
-  const canRefresh = remaining > 0 && !loading
   const badge      = getHealthBadge(reportData?.healthStatus || 'on_track')
-  const relativeTime = reportData?.generatedAt
-    ? new Date(reportData.generatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-    : 'Just now'
-
   const leaderNextStep = parseLeaderNextStep(reportData?.summary)
+  // Show last updated time from whichever section refreshed most recently
+  const lastAny = Object.values(lastUpdated).sort((a, b) => b - a)[0]
+  const relativeTime = lastAny
+    ? lastAny.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+    : 'Loading...'
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6">
@@ -768,7 +814,7 @@ export default function AIInsightsPage() {
             <h2 className="text-2xl font-bold text-[#131b2e]">AI Project Report</h2>
           </div>
           <div className="flex items-center gap-3 flex-wrap">
-            <span className="text-sm text-[#515f74]">Generated {relativeTime} · Cached until refreshed</span>
+            <span className="text-sm text-[#515f74]">Last updated {relativeTime} · Sections auto-refresh independently</span>
             <span className="px-3 py-1 rounded-full text-xs font-bold" style={{ backgroundColor: badge.bg, color: badge.text }}>
               {badge.label}
             </span>
@@ -776,20 +822,17 @@ export default function AIInsightsPage() {
         </div>
         <button
           onClick={handleRefresh}
-          disabled={!canRefresh}
+          disabled={loading}
           className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm transition-all
-            ${canRefresh ? 'bg-[#4f46e5] text-white hover:bg-[#4338ca] shadow-sm' : 'bg-[#c7c4d8] text-[#6b7280] cursor-not-allowed'}`}
+            ${!loading ? 'bg-[#4f46e5] text-white hover:bg-[#4338ca] shadow-sm' : 'bg-[#c7c4d8] text-[#6b7280] cursor-not-allowed'}`}
         >
           <span className="material-symbols-outlined text-[18px]">refresh</span>
-          Refresh Report
-          <span className={`text-xs ${canRefresh ? 'text-[#e0e7ff]' : 'text-[#6b7280]'}`}>
-            {remaining === 0 ? '(resets tomorrow)' : `(${remaining} left)`}
-          </span>
+          Refresh All
         </button>
       </div>
 
       {/* ── Loading skeleton ───────────────────── */}
-      {loading && !reportData ? (
+      {loading ? (
         <div className="space-y-6">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             {[1,2,3,4].map(i => <SkeletonCard key={i} height="h-28" />)}
@@ -835,12 +878,6 @@ export default function AIInsightsPage() {
           {/* ── Leader Next Step ────────────────── */}
           {leaderNextStep && <LeaderNextStepCard leaderNextStep={leaderNextStep} />}
 
-          {/* ── Team Performance ────────────────── */}
-          <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-            <h3 className="text-base font-semibold text-[#131b2e] mb-4">Team Performance</h3>
-            <TeamPerformance memberProgress={reportData?.memberProgress?.members || reportData?.memberProgress || []} />
-          </div>
-
           {/* ── Two-col: Calendar | Conflicts ───── */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2">
@@ -858,7 +895,14 @@ export default function AIInsightsPage() {
 
           {/* ── Bottleneck ──────────────────────── */}
           <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-            <BottleneckReport bottlenecks={reportData?.bottlenecks} />
+            <div className="flex items-center gap-2 mb-4">
+              <h3 className="text-base font-semibold text-[#131b2e]">Bottleneck Analysis</h3>
+              {loadingBottleneck && <span className="text-xs text-[#4f46e5] animate-pulse">Refreshing...</span>}
+              {!loadingBottleneck && lastUpdated.bottleneck && (
+                <span className="text-xs text-[#6b7280]">Updated {lastUpdated.bottleneck.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
+              )}
+            </div>
+            <BottleneckReport bottlenecks={reportData?.bottlenecks} serviceUnavailable={reportData?.bottleneckUnavailable} />
           </div>
 
           {/* ── Module 2: Project Summary ────────── */}

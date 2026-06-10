@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react'
 import { useApp } from '@/contexts/AppContext'
-import { useAssistant } from '@/assistant/useAssistant'
 import { ENHANCE_TASK_DESCRIPTION_PROMPT } from '@/assistant/assistantConfig'
 import { callGeminiFlash } from '@/assistant/geminiClient'
 

@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from 'react'
-import { assistantApi } from '@/services/api'
+import { assistantApi, projectApi, taskApi, teamApi, userApi } from '@/services/api'
 import { callGeminiFlash, callGeminiPro } from '@/assistant/geminiClient'
-import { validateProjectInfo, validateTaskInfo, generateProjectPlan, generateTaskSpec } from '@/assistant/assistantConfig'
+import { validateProjectInfo, validateTaskInfo, generateProjectPlan, generateTaskSpec, classifyMessage, RAG_SYSTEM_PROMPT } from '@/assistant/assistantConfig'
+import { KNOWLEDGE_BASE } from '@/assistant/knowledge_base'
 import ChatHistorySidebar from './ChatHistorySidebar'
 import PlanArtifactModal from './PlanArtifactModal'
 
@@ -163,16 +164,18 @@ export default function UnifiedChatOverlay({
     try {
       // Handle case when there's no active project (main screen)
       if (!projectId) {
-        const normalizedText = text.toLowerCase()
-        const projectCreationTriggers = ['create', 'new project', 'build', 'set up']
+        // Use the AI classifier to decide: project creation flow vs general RAG answer
+        const isAgentic = await classifyMessage(text, callGeminiFlash)
 
-        if (projectCreationTriggers.some(trigger => normalizedText.includes(trigger))) {
+        if (isAgentic) {
           await startAgenticFlow(text)
           return
         }
 
-        const noProjectPrompt = `You are Nexus, an AI project coordination assistant. The user does not have an active project open. Explain in a friendly, helpful way what Nexus can do, including creating new projects, generating plans, managing tasks, tracking deadlines, coordinating teams, and resolving conflicts. Reply naturally and encourage the user to start a project or ask about team coordination.`
-        const reply = await callGeminiFlash(noProjectPrompt)
+        // General question — answer using KNOWLEDGE_BASE so the assistant actually
+        // knows about NexusConnect features, not just a hardcoded blurb
+        const ragPrompt = RAG_SYSTEM_PROMPT(KNOWLEDGE_BASE, '', 'there', 'user')
+        const reply = await callGeminiFlash(ragPrompt + '\n\nUser: ' + text + '\n\nAssistant:')
 
         const aiMsg = {
           role: 'assistant',
@@ -292,22 +295,64 @@ export default function UnifiedChatOverlay({
           setAgenticConversation([])
           
         } else {
-          // Task creation flow
+          // Task creation flow — create all tasks in the DB
           generatedData = await generateTaskSpec(
             updatedConversation.map(msg => `${msg.role}: ${msg.content}`),
             callGeminiPro
           )
-          
-          // For task creation, we could either show a preview or create directly
-          // For now, just show the generated task
-          const taskMsg = {
+
+          const tasksToCreate = generatedData.tasks || []
+
+          setMessages(prev => [...prev, {
             role: 'assistant',
-            content: `I've prepared this task:\n\n**${generatedData.task.title}**\n${generatedData.task.description}\n\nAssigned to: ${generatedData.task.assigned_to}\nDue: ${generatedData.task.due_date}\nPriority: ${generatedData.task.priority}`,
+            content: `⏳ Creating ${tasksToCreate.length} task(s)...`,
             type: 'text'
+          }])
+
+          const results = []
+          for (const task of tasksToCreate) {
+            try {
+              // Resolve username to user ID if assigned
+              let assignedId = null
+              if (task.assigned_to && task.assigned_to !== 'unassigned') {
+                try {
+                  const found = await userApi.searchUsers(task.assigned_to)
+                  const match = found?.find(u =>
+                    u.username?.toLowerCase() === task.assigned_to.toLowerCase() ||
+                    u.name?.toLowerCase() === task.assigned_to.toLowerCase()
+                  )
+                  if (match) assignedId = match.id
+                } catch (_) {}
+              }
+
+              await taskApi.create(projectId, {
+                title: task.title,
+                description: task.description,
+                due_date: task.due_date,
+                priority: task.priority,
+                status: 'todo',
+                assigned_to: assignedId || null,
+              })
+              results.push({ title: task.title, ok: true })
+            } catch (err) {
+              results.push({ title: task.title, ok: false })
+            }
           }
-          setMessages(prev => [...prev, taskMsg])
-          saveMessageToHistory(taskMsg)
-          
+
+          const succeeded = results.filter(r => r.ok)
+          const failed = results.filter(r => !r.ok)
+
+          let summary = `✅ Created ${succeeded.length} task(s):\n${succeeded.map(r => `• ${r.title}`).join('\n')}`
+          if (failed.length > 0) {
+            summary += `\n\n⚠️ ${failed.length} task(s) failed: ${failed.map(r => r.title).join(', ')}`
+          }
+
+          setMessages(prev => {
+            const updated = [...prev]
+            updated[updated.length - 1] = { role: 'assistant', content: summary, type: 'text' }
+            return updated
+          })
+
           // Reset agentic mode
           setAgenticMode(null)
           setAgenticConversation([])
@@ -342,30 +387,119 @@ export default function UnifiedChatOverlay({
   const handleProceed = async (plan) => {
     try {
       setIsLoading(true)
-      
-      // TODO: Implement actual project creation using existing APIs
-      // This would involve:
-      // 1. Resolving member usernames to UUIDs via userApi.searchByUsername
-      // 2. Creating project via projectApi.create
-      // 3. Adding members via projectApi.addMember
-      // 4. Creating tasks via taskApi.create
-      
-      console.log('Proceeding with plan creation:', plan)
-      
-      // For now, show success message
+
       setMessages(prev => [...prev, {
         role: 'assistant',
-        content: `Project "${plan.project.name}" has been created successfully! You can now access it from your projects list.`,
+        content: '⏳ Creating your project...',
         type: 'text',
       }])
-      
+
+      // ── Step 1: Create the project ──────────────────────────────────────
+      const connectors = {}
+      if (plan.project.connectors?.github) connectors.github = plan.project.connectors.github
+      if (plan.project.connectors?.drive)  connectors.drive  = plan.project.connectors.drive
+
+      const projectData = await projectApi.create({
+        name:         plan.project.name,
+        description:  plan.project.description,
+        project_type: plan.project.project_type || 'software',
+        connectors,
+        deadline:     plan.project.deadline,
+        leader_id:    userId,
+      })
+
+      const newProjectId = projectData.id
+
+      setMessages(prev => {
+        const updated = [...prev]
+        updated[updated.length - 1].content = '⏳ Adding team members...'
+        return updated
+      })
+
+      // ── Step 2: Resolve usernames → user IDs, then invite ───────────────
+      const memberResults = []
+      for (const member of (plan.members || [])) {
+        try {
+          // searchUsers returns an array; find exact username match
+          const results = await userApi.searchUsers(member.username)
+          const found = results?.find(u =>
+            u.username?.toLowerCase() === member.username.toLowerCase() ||
+            u.name?.toLowerCase()     === member.username.toLowerCase()
+          )
+          if (found) {
+            await teamApi.invite(newProjectId, found.id)
+            memberResults.push({ username: member.username, id: found.id, ok: true })
+          } else {
+            memberResults.push({ username: member.username, ok: false, reason: 'user not found' })
+          }
+        } catch (err) {
+          memberResults.push({ username: member.username, ok: false, reason: err.message })
+        }
+      }
+
+      setMessages(prev => {
+        const updated = [...prev]
+        updated[updated.length - 1].content = '⏳ Creating tasks...'
+        return updated
+      })
+
+      // ── Step 3: Build username → user ID lookup for task assignment ──────
+      const usernameToId = {}
+      memberResults.forEach(m => { if (m.ok) usernameToId[m.username] = m.id })
+
+      // ── Step 4: Create tasks ─────────────────────────────────────────────
+      const taskResults = []
+      for (const task of (plan.tasks || [])) {
+        try {
+          // Find which member is assigned via assigned_task_indices
+          const memberWithTask = plan.members?.find(m =>
+            m.assigned_task_indices?.includes(plan.tasks.indexOf(task))
+          )
+          const assignedUsername = memberWithTask?.username
+          const assignedId = assignedUsername ? usernameToId[assignedUsername] : null
+
+          await taskApi.create(newProjectId, {
+            title:       task.title,
+            description: task.description,
+            due_date:    task.due_date,
+            priority:    task.priority,
+            status:      'todo',
+            assigned_to: assignedId || null,
+          })
+          taskResults.push({ title: task.title, ok: true })
+        } catch (err) {
+          taskResults.push({ title: task.title, ok: false, reason: err.message })
+        }
+      }
+
+      // ── Step 5: Build a detailed success/warning summary ─────────────────
+      const failedMembers = memberResults.filter(m => !m.ok)
+      const failedTasks   = taskResults.filter(t => !t.ok)
+
+      let summary = `✅ Project **"${plan.project.name}"** created with ${taskResults.filter(t => t.ok).length} task(s) and ${memberResults.filter(m => m.ok).length} member(s) added.`
+
+      if (failedMembers.length > 0) {
+        summary += `\n\n⚠️ These usernames weren't found and couldn't be added: ${failedMembers.map(m => `**${m.username}**`).join(', ')}. You can invite them manually from the project settings.`
+      }
+      if (failedTasks.length > 0) {
+        summary += `\n\n⚠️ ${failedTasks.length} task(s) failed to create. You can add them manually from the project board.`
+      }
+
+      summary += `\n\nHead to your projects list to open it.`
+
+      setMessages(prev => {
+        const updated = [...prev]
+        updated[updated.length - 1] = { role: 'assistant', content: summary, type: 'text' }
+        return updated
+      })
+
       setActivePlan(null)
-      
+
     } catch (error) {
       console.error('Error creating project:', error)
       setMessages(prev => [...prev, {
         role: 'assistant',
-        content: 'Failed to create project. Please try again.',
+        content: `❌ Failed to create project: ${error.message}. Please try again or create it manually.`,
         type: 'text',
       }])
     } finally {
@@ -747,17 +881,48 @@ export default function UnifiedChatOverlay({
                       display: 'flex',
                       justifyContent: msg.role === 'user' ? 'flex-end' : 'flex-start'
                     }}>
-                      <div style={{
-                        maxWidth: '80%',
-                        borderRadius: msg.role === 'user' ? '18px 18px 4px 18px' : '18px 18px 18px 4px',
-                        padding: '10px 14px',
-                        fontSize: '14px', lineHeight: 1.5,
-                        backgroundColor: msg.role === 'user' ? '#3525cd' : '#ffffff',
-                        color: msg.role === 'user' ? '#ffffff' : '#131b2e',
-                        border: msg.role === 'user' ? 'none' : '1px solid #c7c4d8',
-                      }}>
-                        {msg.content}
-                      </div>
+                      {msg.role === 'user' ? (
+                        <div style={{
+                          maxWidth: '80%',
+                          borderRadius: '18px 18px 4px 18px',
+                          padding: '10px 14px',
+                          fontSize: '14px',
+                          lineHeight: 1.5,
+                          backgroundColor: '#3525cd',
+                          color: '#ffffff',
+                          border: 'none',
+                        }}>
+                          {msg.content}
+                        </div>
+                      ) : (
+                        <div style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: '10px',
+                          maxWidth: '80%',
+                          width: '100%',
+                          padding: '4px 0',
+                          fontSize: '14px',
+                          color: '#131b2e',
+                          lineHeight: 1.7,
+                          backgroundColor: 'transparent',
+                          border: 'none',
+                          borderRadius: 0,
+                        }}>
+                          <span style={{
+                            width: '10px',
+                            height: '10px',
+                            borderRadius: '50%',
+                            backgroundColor: '#7c3aed',
+                            marginTop: '6px',
+                            flexShrink: 0,
+                          }} />
+                          <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }} dangerouslySetInnerHTML={{ __html: String(msg.content)
+                            .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+                            .replace(/\n/g, '<br/>')
+                          }} />
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -766,19 +931,19 @@ export default function UnifiedChatOverlay({
               {isLoading && (
                 <div style={{ display: 'flex', justifyContent: 'flex-start', marginTop: '12px' }}>
                   <div style={{
-                    backgroundColor: '#ffffff', borderRadius: '18px 18px 18px 4px',
-                    padding: '12px 16px', border: '1px solid #c7c4d8',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    padding: '4px 0',
                   }}>
-                    <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
-                      {[0, 150, 300].map(delay => (
-                        <div key={delay} style={{
-                          width: '6px', height: '6px', borderRadius: '50%',
-                          backgroundColor: '#3525cd',
-                          animation: 'nexusBounce 1s infinite',
-                          animationDelay: `${delay}ms`
-                        }} />
-                      ))}
-                    </div>
+                    {[0, 150, 300].map(delay => (
+                      <div key={delay} style={{
+                        width: '6px', height: '6px', borderRadius: '50%',
+                        backgroundColor: '#3525cd',
+                        animation: 'nexusBounce 1s infinite',
+                        animationDelay: `${delay}ms`
+                      }} />
+                    ))}
                   </div>
                 </div>
               )}

@@ -97,11 +97,12 @@ def extract_json(text: str) -> Any:
     Raises:
         ValueError: If JSON parsing fails
     """
-    # Strip markdown code fences
+    # Strip markdown code fences — handle cases where model wraps JSON in ```json ... ```
+    # even when there's trailing text after the closing fence
     cleaned = text.strip()
-    if cleaned.startswith("```") and cleaned.endswith("```"):
+    if "```" in cleaned:
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
-        cleaned = cleaned.rsplit("```", 1)[0].strip()
+        cleaned = cleaned.split("```")[0].strip()
     
     # Try direct JSON parsing
     try:

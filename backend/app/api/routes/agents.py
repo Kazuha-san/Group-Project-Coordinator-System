@@ -50,6 +50,12 @@ def _first_row(result):
     rows = getattr(result, "data", None) or []
     return rows[0] if rows else None
 
+
+def _is_gemini_overload(exc: Exception) -> bool:
+    """Returns True if the exception is a Gemini 503 / high-demand error."""
+    msg = str(exc).lower()
+    return '503' in msg or 'unavailable' in msg or 'high demand' in msg or 'overloaded' in msg
+
 @router.post("/trigger/bottleneck")
 @limiter.limit("3/minute")
 async def trigger_bottleneck(request: Request, x_trigger_secret: str = Header(None)):
@@ -96,6 +102,12 @@ async def get_bottlenecks(request: Request, project_id: str, current_user: dict 
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="Bottleneck analysis timed out. Please try again in a moment.")
     except Exception as exc:
+        if _is_gemini_overload(exc):
+            return JSONResponse(content={
+                "bottlenecks": [],
+                "service_unavailable": True,
+                "message": "Gemini AI is temporarily overloaded. This is a free-tier limitation — please try again in a moment.",
+            })
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -159,6 +171,11 @@ async def get_deadline(request: Request, project_id: str, current_user: dict = D
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="Timeline analysis timed out. Please try again in a moment.")
     except Exception as exc:
+        if _is_gemini_overload(exc):
+            return JSONResponse(content={
+                "service_unavailable": True,
+                "message": "Gemini AI is temporarily overloaded. This is a free-tier limitation — please try again in a moment.",
+            })
         raise HTTPException(status_code=500, detail=str(exc))
 
 
@@ -193,6 +210,11 @@ async def get_summary(
     except HTTPException:
         raise
     except Exception as exc:
+        if _is_gemini_overload(exc):
+            return JSONResponse(content={
+                "summary": "⚠️ Gemini AI is temporarily overloaded (free-tier limitation). Please try again in a moment.",
+                "service_unavailable": True,
+            })
         raise HTTPException(status_code=500, detail=str(exc))
 
 
