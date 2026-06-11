@@ -1,10 +1,63 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useCallback } from 'react'
 import { assistantApi, projectApi, taskApi, teamApi, userApi } from '@/services/api'
 import { callGeminiFlash, callGeminiPro } from '@/assistant/geminiClient'
-import { validateProjectInfo, validateTaskInfo, generateProjectPlan, generateTaskSpec, classifyMessage, RAG_SYSTEM_PROMPT } from '@/assistant/assistantConfig'
+import { validateProjectInfo, validateTaskInfo, generateProjectPlan, generateTaskSpec, RAG_SYSTEM_PROMPT } from '@/assistant/assistantConfig'
 import { KNOWLEDGE_BASE } from '@/assistant/knowledge_base'
 import ChatHistorySidebar from './ChatHistorySidebar'
 import PlanArtifactModal from './PlanArtifactModal'
+
+// ── Response cache (in-memory, session-scoped) ───────────────────────────────
+// Avoids re-calling Gemini for identical no-project questions within a session
+const _responseCache = new Map()
+const CACHE_TTL = 5 * 60 * 1000 // 5 minutes
+
+function _cacheKey(text, projectId) {
+  return `${projectId || 'noproject'}::${text.toLowerCase().trim().slice(0, 120)}`
+}
+function _getCached(text, projectId) {
+  const entry = _responseCache.get(_cacheKey(text, projectId))
+  if (!entry) return null
+  if (Date.now() - entry.ts > CACHE_TTL) { _responseCache.delete(_cacheKey(text, projectId)); return null }
+  return entry.reply
+}
+function _setCache(text, projectId, reply) {
+  if (_responseCache.size > 200) _responseCache.clear() // safety valve
+  _responseCache.set(_cacheKey(text, projectId), { reply, ts: Date.now() })
+}
+
+// ── Token-safe history trimmer ────────────────────────────────────────────────
+// Keeps last N exchanges, each message truncated to avoid blowing the context window
+const MAX_HISTORY_TURNS = 5      // last 5 user+assistant pairs = 10 messages
+const MAX_MSG_CHARS     = 800    // truncate individual messages beyond this
+
+function _trimHistory(messages) {
+  const pairs = []
+  // Walk backwards collecting user+assistant pairs
+  for (let i = messages.length - 1; i >= 0 && pairs.length < MAX_HISTORY_TURNS * 2; i--) {
+    pairs.unshift(messages[i])
+  }
+  return pairs.map(m => ({
+    role: m.role,
+    content: m.content.length > MAX_MSG_CHARS
+      ? m.content.slice(0, MAX_MSG_CHARS) + '…'
+      : m.content,
+  }))
+}
+
+// ── Past sessions context builder ─────────────────────────────────────────────
+// Injects a brief summary of the last 5 sessions so Nexus has cross-session memory
+function _buildSessionContext(sessions, activeSessionId) {
+  const pastSessions = sessions
+    .filter(s => s.id !== activeSessionId && s.messages?.length > 0)
+    .slice(0, 5)
+  if (!pastSessions.length) return ''
+  const lines = pastSessions.map(s => {
+    const firstUser = s.messages.find(m => m.role === 'user')
+    return firstUser ? `- "${firstUser.content.slice(0, 80)}"` : null
+  }).filter(Boolean)
+  if (!lines.length) return ''
+  return `\n\nRecent past conversations (for context only):\n${lines.join('\n')}`
+}
 
 export default function UnifiedChatOverlay({
   isOpen,
@@ -162,34 +215,87 @@ export default function UnifiedChatOverlay({
     setIsLoading(true)
 
     try {
-      // Handle case when there's no active project (main screen)
+      // ── NO-PROJECT PATH ─────────────────────────────────────────────────
+      // Architecture: classifier runs in background while chatbot answers naturally.
+      // Classifier result either hands off to agentic flow, asks for clarification
+      // through the chatbot voice, or lets the RAG answer stand.
       if (!projectId) {
-        // Use the AI classifier to decide: project creation flow vs general RAG answer
-        const isAgentic = await classifyMessage(text, callGeminiFlash)
 
-        if (isAgentic) {
+        // Run classifier in background — don't await yet
+        const classifyPromise = assistantApi.classify(text, 'software', userRole || 'member')
+          .catch(() => ({ intent: 'general_rag', confidence: 0.5, clarification_needed: null }))
+
+        // Check response cache first
+        const cached = _getCached(text, null)
+        if (cached) {
+          // Still await classifier in case it's agentic
+          const classification = await classifyPromise
+          const intent = classification?.intent || 'general_rag'
+          const confidence = classification?.confidence || 0
+          if (intent === 'create_project' && confidence >= 0.85) {
+            await startAgenticFlow(text)
+            return
+          }
+          const aiMsg = { role: 'assistant', content: cached, type: 'text' }
+          setMessages(prev => [...prev, aiMsg])
+          saveMessageToHistory(aiMsg)
+          return
+        }
+
+        // Build context: past session topics + recent conversation history
+        const sessionContext = _buildSessionContext(sessions, activeSessionId)
+        const recentHistory = _trimHistory(messages.slice(-10))
+          .map(m => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
+          .join('\n')
+
+        // Chatbot prompt — natural, conversational, knows the app, handles small talk
+        const chatbotPrompt = RAG_SYSTEM_PROMPT(
+          KNOWLEDGE_BASE + sessionContext,
+          '',
+          'there',
+          'user'
+        ) + (recentHistory ? `\n\nRecent conversation:\n${recentHistory}` : '')
+          + '\n\nUser: ' + text + '\n\nAssistant:'
+
+        // Run chatbot response and classifier in parallel
+        const [reply, classification] = await Promise.all([
+          callGeminiFlash(chatbotPrompt),
+          classifyPromise,
+        ])
+
+        const intent = classification?.intent || 'general_rag'
+        const confidence = classification?.confidence || 0
+        const clarification = classification?.clarification_needed || null
+
+        // High confidence agentic intent — hand off smoothly
+        if (intent === 'create_project' && confidence >= 0.85) {
           await startAgenticFlow(text)
           return
         }
 
-        // General question — answer using KNOWLEDGE_BASE so the assistant actually
-        // knows about NexusConnect features, not just a hardcoded blurb
-        const ragPrompt = RAG_SYSTEM_PROMPT(KNOWLEDGE_BASE, '', 'there', 'user')
-        const reply = await callGeminiFlash(ragPrompt + '\n\nUser: ' + text + '\n\nAssistant:')
-
-        const aiMsg = {
-          role: 'assistant',
-          content: reply,
-          type: 'text',
+        // Medium confidence agentic intent — chatbot asks for clarification naturally
+        // using the classifier's clarification question, not a hardcoded string
+        if (intent === 'create_project' && confidence >= 0.60 && clarification) {
+          const clarMsg = { role: 'assistant', content: clarification, type: 'text' }
+          setMessages(prev => [...prev, clarMsg])
+          saveMessageToHistory(clarMsg)
+          return
         }
+
+        // Everything else — show the chatbot's natural response
+        _setCache(text, null, reply)
+        const aiMsg = { role: 'assistant', content: reply, type: 'text' }
         setMessages(prev => [...prev, aiMsg])
         saveMessageToHistory(aiMsg)
         return
       }
 
+      // In-project: use token-safe trimmed history
+      const trimmedHistory = _trimHistory(messages.slice(-10))
+
       const data = await assistantApi.chat(
         projectId, text,
-        messages.slice(-5).map(m => ({ role: m.role, content: m.content })),
+        trimmedHistory,
         userId, 'chat', null
       )
 
@@ -412,28 +518,26 @@ export default function UnifiedChatOverlay({
 
       setMessages(prev => {
         const updated = [...prev]
-        updated[updated.length - 1].content = '⏳ Adding team members...'
+        updated[updated.length - 1].content = '⏳ Verifying member emails...'
         return updated
       })
 
-      // ── Step 2: Resolve usernames → user IDs, then invite ───────────────
+      // ── Step 2: Verify emails have NexusConnect accounts, then invite ────
       const memberResults = []
       for (const member of (plan.members || [])) {
+        const email = member.email
+        if (!email) continue
         try {
-          // searchUsers returns an array; find exact username match
-          const results = await userApi.searchUsers(member.username)
-          const found = results?.find(u =>
-            u.username?.toLowerCase() === member.username.toLowerCase() ||
-            u.name?.toLowerCase()     === member.username.toLowerCase()
-          )
-          if (found) {
-            await teamApi.invite(newProjectId, found.id)
-            memberResults.push({ username: member.username, id: found.id, ok: true })
+          // check-email endpoint returns { exists: bool, user_id? }
+          const checkRes = await userApi.checkEmail(email)
+          if (checkRes?.exists) {
+            await teamApi.inviteByEmail(newProjectId, email)
+            memberResults.push({ email, ok: true })
           } else {
-            memberResults.push({ username: member.username, ok: false, reason: 'user not found' })
+            memberResults.push({ email, ok: false, reason: 'no_account' })
           }
         } catch (err) {
-          memberResults.push({ username: member.username, ok: false, reason: err.message })
+          memberResults.push({ email, ok: false, reason: err.message })
         }
       }
 
@@ -443,20 +547,25 @@ export default function UnifiedChatOverlay({
         return updated
       })
 
-      // ── Step 3: Build username → user ID lookup for task assignment ──────
-      const usernameToId = {}
-      memberResults.forEach(m => { if (m.ok) usernameToId[m.username] = m.id })
+      // ── Step 3: Build email → user ID lookup for task assignment ─────────
+      // After invite, fetch member list to get IDs
+      let emailToId = {}
+      try {
+        const memberList = await teamApi.getMembers(newProjectId)
+        memberList?.forEach(m => {
+          if (m.users?.email) emailToId[m.users.email] = m.user_id
+        })
+      } catch (_) {}
 
       // ── Step 4: Create tasks ─────────────────────────────────────────────
       const taskResults = []
       for (const task of (plan.tasks || [])) {
         try {
-          // Find which member is assigned via assigned_task_indices
           const memberWithTask = plan.members?.find(m =>
             m.assigned_task_indices?.includes(plan.tasks.indexOf(task))
           )
-          const assignedUsername = memberWithTask?.username
-          const assignedId = assignedUsername ? usernameToId[assignedUsername] : null
+          const assignedEmail = memberWithTask?.email
+          const assignedId = assignedEmail ? emailToId[assignedEmail] : null
 
           await taskApi.create(newProjectId, {
             title:       task.title,
@@ -473,13 +582,18 @@ export default function UnifiedChatOverlay({
       }
 
       // ── Step 5: Build a detailed success/warning summary ─────────────────
-      const failedMembers = memberResults.filter(m => !m.ok)
-      const failedTasks   = taskResults.filter(t => !t.ok)
+      const invitedMembers  = memberResults.filter(m => m.ok)
+      const noAccountEmails = memberResults.filter(m => !m.ok && m.reason === 'no_account')
+      const failedOther     = memberResults.filter(m => !m.ok && m.reason !== 'no_account')
+      const failedTasks     = taskResults.filter(t => !t.ok)
 
-      let summary = `✅ Project **"${plan.project.name}"** created with ${taskResults.filter(t => t.ok).length} task(s) and ${memberResults.filter(m => m.ok).length} member(s) added.`
+      let summary = `✅ Project **"${plan.project.name}"** created with ${taskResults.filter(t => t.ok).length} task(s) and ${invitedMembers.length} member(s) invited.`
 
-      if (failedMembers.length > 0) {
-        summary += `\n\n⚠️ These usernames weren't found and couldn't be added: ${failedMembers.map(m => `**${m.username}**`).join(', ')}. You can invite them manually from the project settings.`
+      if (noAccountEmails.length > 0) {
+        summary += `\n\n⚠️ These emails don't have a NexusConnect account yet and couldn't be invited: ${noAccountEmails.map(m => `**${m.email}**`).join(', ')}. Ask them to sign up at NexusConnect, then invite them from project settings.`
+      }
+      if (failedOther.length > 0) {
+        summary += `\n\n⚠️ Failed to invite: ${failedOther.map(m => `**${m.email}**`).join(', ')}. You can retry from project settings.`
       }
       if (failedTasks.length > 0) {
         summary += `\n\n⚠️ ${failedTasks.length} task(s) failed to create. You can add them manually from the project board.`

@@ -213,7 +213,7 @@ export default function CreateProjectWizard({ onClose }) {
             <div className="flex flex-col gap-6">
               <div className="flex flex-col gap-2">
                 <label className="text-sm font-medium text-[#515f74]" htmlFor="projectName">Project Name</label>
-                <input className="w-full bg-[#faf8ff] border border-[#c7c4d8] rounded-lg px-4 py-3 text-base text-[#131b2e] placeholder:text-[#777587] focus:border-[#3525cd] focus:ring-2 focus:ring-[#e2dfff] focus:outline-none transition-all shadow-sm" id="projectName" placeholder="e.g. Fall Semester Thesis Platform" type="text" value={formData.name} onChange={e => update('name', e.target.value)} />
+                <input className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-3 text-base text-[#131b2e] placeholder:text-[#777587] focus:border-[#3525cd] focus:ring-2 focus:ring-[#e2dfff] focus:outline-none transition-all" id="projectName" placeholder="e.g. Fall Semester Thesis Platform" type="text" value={formData.name} onChange={e => update('name', e.target.value)} />
               </div>
 
               <div className="flex flex-col gap-2">
@@ -296,7 +296,7 @@ export default function CreateProjectWizard({ onClose }) {
                 <div className="flex flex-col gap-2">
                   <label className="text-sm font-medium text-[#515f74]" htmlFor="projectType">Project Type</label>
                   <div className="relative">
-                    <select className="w-full bg-[#faf8ff] border border-[#c7c4d8] rounded-lg px-4 py-3 pr-11 text-base text-[#131b2e] focus:border-[#3525cd] focus:ring-2 focus:ring-[#e2dfff] focus:outline-none transition-all shadow-sm appearance-none" id="projectType" value={formData.projectType} onChange={e => update('projectType', e.target.value)}>
+                    <select className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-3 pr-11 text-base text-[#131b2e] focus:border-[#3525cd] focus:ring-2 focus:ring-[#e2dfff] focus:outline-none transition-all appearance-none" id="projectType" value={formData.projectType} onChange={e => update('projectType', e.target.value)}>
                       <option value="">Select type</option>
                       {PROJECT_TYPES.map(type => (
                         <option key={type.value} value={type.value}>{type.label}</option>
@@ -308,14 +308,14 @@ export default function CreateProjectWizard({ onClose }) {
 
                 <div className="flex flex-col gap-2">
                   <label className="text-sm font-medium text-[#515f74]" htmlFor="deadline">Deadline</label>
-                  <input className="w-full bg-[#faf8ff] border border-[#c7c4d8] rounded-lg px-4 py-3 text-base text-[#131b2e] focus:border-[#3525cd] focus:ring-2 focus:ring-[#e2dfff] focus:outline-none transition-all shadow-sm" id="deadline" type="date" value={formData.deadline} onChange={e => update('deadline', e.target.value)} />
+                  <input className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-3 text-base text-[#131b2e] focus:border-[#3525cd] focus:ring-2 focus:ring-[#e2dfff] focus:outline-none transition-all" id="deadline" type="date" value={formData.deadline} onChange={e => update('deadline', e.target.value)} />
                 </div>
               </div>
 
               {formData.projectType === 'other' && (
                 <div className="flex flex-col gap-2">
                   <label className="text-sm font-medium text-[#515f74]" htmlFor="customProjectType">Write Project Type</label>
-                  <input className="w-full bg-[#faf8ff] border border-[#c7c4d8] rounded-lg px-4 py-3 text-base text-[#131b2e] placeholder:text-[#777587] focus:border-[#3525cd] focus:ring-2 focus:ring-[#e2dfff] focus:outline-none transition-all shadow-sm" id="customProjectType" placeholder="e.g. Documentary Production" type="text" value={formData.customProjectType} onChange={e => update('customProjectType', e.target.value)} />
+                  <input className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-3 text-base text-[#131b2e] placeholder:text-[#777587] focus:border-[#3525cd] focus:ring-2 focus:ring-[#e2dfff] focus:outline-none transition-all" id="customProjectType" placeholder="e.g. Documentary Production" type="text" value={formData.customProjectType} onChange={e => update('customProjectType', e.target.value)} />
                 </div>
               )}
             </div>

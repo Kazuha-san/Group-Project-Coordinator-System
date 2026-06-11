@@ -145,6 +145,12 @@ export const userApi = {
     })
   },
 
+  async checkEmail(email) {
+    return apiFetch(`${getApiBaseUrl()}/api/users/check-email`, {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    })
+  },
   async searchUsers(query) {
     const encoded = encodeURIComponent(query)
     return request(`/api/users/search?query=${encoded}`)
@@ -236,6 +242,9 @@ export const teamApi = {
     })
   },
 
+  async getMembers(projectId) {
+    return apiFetch(`${getApiBaseUrl()}/api/projects/${projectId}/members`)
+  },
   async inviteByEmail(projectId, email) {
     return request(`/api/projects/${projectId}/members/add`, {
       method: 'POST',

@@ -1,13 +1,20 @@
 import { useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useApp } from '@/contexts/AppContext';
 import UnifiedChatOverlay from '@/components/ai/UnifiedChatOverlay';
 
 export default function AIAssistantPulse() {
   const [isOpen, setIsOpen] = useState(false);
   const { user, activeProjectId, session } = useApp();
-  
+  const location = useLocation();
+
+  // Only treat as "inside a project" if the URL actually contains a project route.
+  // activeProjectId persists in context after navigating away, so we can't rely on it alone.
+  const isOnProjectRoute = location.pathname.includes('/projects/') || location.pathname.includes('/project/')
+  const effectiveProjectId = isOnProjectRoute ? activeProjectId : null
+
   // Get project info from context
-  const project = useApp().getProjectById(activeProjectId);
+  const project = useApp().getProjectById(effectiveProjectId);
 
   return (
     <>
@@ -37,7 +44,7 @@ export default function AIAssistantPulse() {
         <UnifiedChatOverlay
           isOpen={isOpen}
           onClose={() => setIsOpen(false)}
-          projectId={activeProjectId}
+          projectId={effectiveProjectId}
           userId={user?.id}
           userRole={user?.role || 'member'}
           projectType={project?.project_type || 'software'}

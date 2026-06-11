@@ -61,7 +61,8 @@ REQUIRED information checklist:
 [ ] What the project is about (1-2 sentences)
 [ ] Project type: software, research, business, or other
 [ ] At least one deadline date
-[ ] Team member usernames if known (optional — can be added later from project settings)
+[ ] Team member emails if known (optional — can be added later from project settings)
+   NOTE: NexusConnect invites by email. Members must already have a NexusConnect account.
 [ ] Key deliverables - what specifically needs to be built/achieved (be specific)
 [ ] Initial task list - ask for at least 3-5 concrete tasks needed to complete the project
    Examples: "Setup database schema", "Design user interface mockups", "Implement authentication system"
@@ -148,7 +149,7 @@ Output ONLY valid JSON. No explanation. No markdown. No code fences.
   },
   "members": [
     {
-      "username": "string — NexusConnect username",
+      "email": "string — team member email address (must be a valid NexusConnect account email)",
       "role": "leader | member",
       "expertise": "string — what this person is good at or their role",
       "assigned_task_indices": [0, 2]
@@ -180,7 +181,8 @@ Rules:
 - Task descriptions must be rich and specific — AI agents read these to generate insights
 - Dates must be realistic between today and the deadline
 - assigned_task_indices are zero-based indices into the tasks array
-- Never invent member usernames — only use what the user provided
+- Never invent member emails — only use what the user explicitly provided
+- members array should only include people whose emails were explicitly mentioned by the user
 `;
 
 // ==================== TASK CREATION PROMPT ====================
@@ -200,7 +202,7 @@ REQUIRED information (per task):
 [ ] Priority (low, medium, high) — can be the same for all
 
 OPTIONAL per task:
-[ ] Who to assign it to (team member username or "unassigned")
+[ ] Who to assign it to (team member email or "unassigned")
 [ ] Acceptance criteria / what done looks like
 
 If the user gives you a list of tasks upfront, DO NOT ask for each one individually.
@@ -233,7 +235,7 @@ Output ONLY valid JSON. No explanation. No markdown. No code fences.
     {
       "title": "string",
       "description": "string — detailed description of work, expected outcome, and any technical details",
-      "assigned_to": "string — team member username or 'unassigned'",
+      "assigned_to": "string — team member email or 'unassigned'",
       "due_date": "YYYY-MM-DD",
       "priority": "low | medium | high",
       "status": "todo"
@@ -243,11 +245,11 @@ Output ONLY valid JSON. No explanation. No markdown. No code fences.
 
 Rules:
 - Generate ONE entry in the tasks array for EVERY task mentioned in the conversation
-- assigned_to must be a valid team member username mentioned in conversation or "unassigned"
+- assigned_to must be a team member email mentioned in conversation, or "unassigned" if not specified
 - due_date must be realistic (not in the past)
 - priority should match urgency described in conversation; default to "medium" if not specified
 - status is always "todo" for new tasks
-- Never invent team member usernames — only use what the user provided
+- Never invent team member emails — only use what the user explicitly provided
 - If the user gave a shared due date for all tasks, apply it to each one
 `;
 
