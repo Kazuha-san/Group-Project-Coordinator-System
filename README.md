@@ -7,7 +7,7 @@
 ## 🚀 Live Deployment
 
 The application has been successfully deployed to production:
-- **Frontend:** Hosted on [Vercel](https://group-project-coordinator-system-sagar-s-projects9.vercel.app)
+- **Frontend:** Hosted on [Vercel](https://nexusconnect-project-management.vercel.app)
 - **Backend:** Hosted on [Render](https://nexusconnect-i36k.onrender.com)
 
 Production deploys are separate from local development. You can run and test changes locally without affecting the live app as long as you do not push to `main`.

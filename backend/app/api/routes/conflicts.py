@@ -20,7 +20,8 @@ from app.core.notifications import send_notification, send_notification_to_leade
 from app.core.supabase import db
 
 router = APIRouter()
-DEFAULT_FRONTEND_URL = "https://group-project-coordinator-system-sagar-s-projects9.vercel.app"
+# Read frontend URL from env so deployments using a different Vercel account can set it without code changes
+DEFAULT_FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://nexusconnect-project-management.vercel.app")
 
 
 class RaiseConflictRequest(BaseModel):

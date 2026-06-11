@@ -77,7 +77,7 @@ app = FastAPI(title=os.environ.get("APP_NAME", "Project API"), version=os.enviro
 # CORS — allows the React frontend to talk to this backend
 # Note: GitHub Actions agent trigger endpoints do NOT require CORS headers
 # because they are server-to-server calls via curl, not browser calls.
-PRODUCTION_FRONTEND_URL = "https://group-project-coordinator-system-sagar-s-projects9.vercel.app"
+PRODUCTION_FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://nexusconnect-project-management.vercel.app")
 frontend_origins = os.environ.get("FRONTEND_URL", PRODUCTION_FRONTEND_URL)
 
 if frontend_origins.strip() == "*":
