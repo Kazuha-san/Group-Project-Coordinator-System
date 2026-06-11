@@ -182,7 +182,7 @@ export default function LoginPage() {
     }
 
     function draw() {
-      if (document.hidden) {
+      if (document.hidden || panelVisible) {
         animationFrameId = requestAnimationFrame(draw)
         return
       }
@@ -240,7 +240,7 @@ export default function LoginPage() {
       window.removeEventListener('resize', resize)
       document.removeEventListener('mousemove', handleMouseMove)
     }
-  }, [])
+  }, [panelVisible])
 
   useEffect(() => {
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
