@@ -34,6 +34,7 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false)
   const [panelVisible, setPanelVisible] = useState(false)
   const [typedSubtitle, setTypedSubtitle] = useState('')
+  const panelVisibleRef = useRef(false)
   const apiBase = API_BASE_URL
   const subtitle = 'Coordinate the project before it coordinates you.'
 
@@ -43,6 +44,23 @@ export default function LoginPage() {
       navigate('/projects', { replace: true })
     }
   }, [authLoading, isLoggedIn, needsAccountSetup, navigate])
+
+  useEffect(() => {
+    panelVisibleRef.current = panelVisible
+  }, [panelVisible])
+
+  useEffect(() => {
+    let index = 0
+    const interval = setInterval(() => {
+      index += 1
+      setTypedSubtitle(subtitle.slice(0, index))
+      if (index >= subtitle.length) {
+        clearInterval(interval)
+      }
+    }, 45)
+
+    return () => clearInterval(interval)
+  }, [subtitle])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -182,7 +200,7 @@ export default function LoginPage() {
     }
 
     function draw() {
-      if (document.hidden || panelVisible) {
+      if (document.hidden || panelVisibleRef.current) {
         animationFrameId = requestAnimationFrame(draw)
         return
       }
@@ -241,28 +259,6 @@ export default function LoginPage() {
       document.removeEventListener('mousemove', handleMouseMove)
     }
   }, [panelVisible])
-
-  useEffect(() => {
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (reducedMotion) {
-      setTypedSubtitle(subtitle)
-      return undefined
-    }
-
-    let typingIndex = 0
-    let timeoutId
-
-    function typeSubtitle() {
-      setTypedSubtitle(subtitle.slice(0, typingIndex))
-      if (typingIndex < subtitle.length) {
-        typingIndex += 1
-        timeoutId = window.setTimeout(typeSubtitle, 52)
-      }
-    }
-
-    timeoutId = window.setTimeout(typeSubtitle, 650)
-    return () => window.clearTimeout(timeoutId)
-  }, [])
 
   const handlePasswordSubmit = async (event) => {
     event.preventDefault()
@@ -359,7 +355,7 @@ export default function LoginPage() {
             </h1>
 
             <p className="mx-auto mb-7 mt-4 min-h-[76px] max-w-[360px] text-[16px] font-normal leading-[1.6] text-[#26364f] animate-fade-up sm:min-h-[55px] sm:text-[17px]" style={{ fontFamily: 'DM Sans, sans-serif' }} aria-label={subtitle}>
-              <span>{typedSubtitle}</span>
+              {typedSubtitle}
               <span className="typing-caret" aria-hidden="true" />
             </p>
 
