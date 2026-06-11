@@ -9,7 +9,7 @@ This module integrates with `app.core.gemini`, `app.core.supabase`, and `app.cor
 import asyncio
 import json
 import logging
-from datetime import date
+from datetime import date, datetime
 from typing import List
 import uuid
 
@@ -28,6 +28,17 @@ def _build_prompt(project: dict, members: List[dict], overdue_tasks: List[dict],
     total = project.get("total", 0) or 0
     done = project.get("done", 0) or 0
     pct = round((done / total) * 100) if total else 0
+    
+    # Calculate days remaining
+    days_remaining = None
+    deadline_str = project.get("deadline")
+    if deadline_str:
+        try:
+            deadline_date = datetime.fromisoformat(deadline_str.replace('Z', '+00:00')).date()
+            today = date.today()
+            days_remaining = (deadline_date - today).days
+        except Exception:
+            days_remaining = None
 
     members_text = "\n".join(
         f'- {m.get("name")}: {m.get("role_badge", "Member")} | {m.get("skill_description", "No specific skills listed")}, '
@@ -38,11 +49,11 @@ def _build_prompt(project: dict, members: List[dict], overdue_tasks: List[dict],
     tasks_text = "\n".join(
         f'- "{t.get("title")}" assigned to {t.get("assignee")}, {t.get("days_overdue")} days overdue'
         for t in overdue_tasks
-    )
+    ) if overdue_tasks else "- No overdue tasks"
     conflicts_text = "\n".join(
         f'- [{c.get("type")} ] raised by {c.get("raised_by")}: "{c.get("description")}"'
         for c in open_conflicts
-    )
+    ) if open_conflicts else "- No open conflicts"
 
     external_context = ""
     if external_data:
@@ -93,7 +104,7 @@ PROJECT MEMORY (What has happened so far):
 
 Given this project state, identify the top bottlenecks and explain why each is a risk.
 
-PROJECT: {project.get('name')} | Deadline: {project.get('deadline')} | Progress: {done}/{total} tasks ({pct}%)
+PROJECT: {project.get('name')} | Deadline: {project.get('deadline')} ({f"{days_remaining} days remaining" if days_remaining is not None else "deadline not set"}) | Progress: {done}/{total} tasks ({pct}%)
 
 TEAM:
 {members_text}
@@ -104,16 +115,30 @@ OVERDUE TASKS:
 OPEN CONFLICTS:
 {conflicts_text}{external_context}
 
-Return a JSON array of the top 3 to 5 bottlenecks only. Each item must have:
+CRITICAL ANALYSIS NEEDED:
+- Project is only {pct}% complete with {total - done} tasks remaining{f" and ONLY {days_remaining} days until deadline" if days_remaining else ""}
+- {len(open_conflicts)} open conflict(s) need resolution
+- {len(overdue_tasks)} overdue task(s) blocking progress
+
+YOU MUST IDENTIFY BOTTLENECKS. A project at {pct}% progress is BEHIND SCHEDULE. With {total - done} tasks remaining{f" and only {days_remaining} days left" if days_remaining else ""}, this is a SERIOUS deadline risk.
+
+Return a JSON array of the top 3 to 5 bottlenecks. Each item must have:
 - id: "bn_1", "bn_2", etc.
 - title: under 8 words, specific to this project (not generic)
 - description: exactly 2 sentences — first sentence states the specific problem with names/numbers, second sentence explains why it puts the deadline at risk
-- severity: "high" if deadline impact is immediate, "medium" if developing, "low" if minor
+- severity: "high" if deadline impact is immediate (e.g., <10 days left and <50% progress, critical conflicts), "medium" if developing risk (e.g., <50% progress with approaching deadline), "low" if minor
 - category: "commit_silence" | "overdue_task" | "low_velocity" | "conflict" | "deadline_risk" | "blocked_dependency"
 - member: the specific member name this affects, or null if team-wide
 - action: one concrete action the leader should take TODAY — name the specific task or person, not generic advice
 
-Do not return generic bottlenecks. Every bottleneck must reference specific data from the project above. If there are no real bottlenecks, return an empty array. Do not invent problems.
+MANDATORY BOTTLENECKS TO IDENTIFY:
+1. If progress < 50% AND days_remaining < 14: This is a "deadline_risk" bottleneck
+2. If open_conflicts > 0: Each conflict is a "conflict" bottleneck  
+3. If overdue_tasks > 0: Each is an "overdue_task" bottleneck
+4. If any member has 0 tasks done: This is "low_velocity" bottleneck
+5. If progress is significantly behind schedule: This is "deadline_risk"
+
+Do not return an empty array unless the project is 100% complete with no conflicts or overdue tasks. This project at {pct}% progress HAS BOTTLENECKS.
 """
 
 
@@ -136,6 +161,7 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
         "name": ctx.project.get("name"),
         "deadline": ctx.project.get("deadline"),
         "memory_context": ctx.memory_context,
+        "project": ctx.project,  # Pass full project for any additional fields
     }
 
     # Build external_data for prompt
@@ -154,10 +180,25 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
         external_data,
     )
 
-    # Call Gemini using the centralized ai_utils wrapper
-    bottlenecks = await safe_generate_json(FLASH_MODEL, prompt, flash_config, fallback=[])
+    logger.info(
+        "Bottleneck agent data for %s: members=%d, overdue_tasks=%d, open_conflicts=%d, progress=%d/%d",
+        project_id,
+        len(ctx.members),
+        len(ctx.overdue_tasks),
+        len(ctx.open_conflicts),
+        ctx.done_count,
+        ctx.total_count,
+    )
 
-    logger.info("Detected %d bottleneck(s) for project %s", len(bottlenecks), ctx.project.get("name"))
+    # Call Gemini using the centralized ai_utils wrapper
+    logger.info("Sending prompt to Gemini for bottleneck analysis")
+    bottlenecks = await safe_generate_json(FLASH_MODEL, prompt, flash_config, fallback=[])
+    
+    logger.info("Bottleneck analysis result type: %s, length: %d", type(bottlenecks).__name__, len(bottlenecks) if isinstance(bottlenecks, list) else 0)
+    if bottlenecks and isinstance(bottlenecks, list):
+        logger.info("Sample bottleneck: %s", str(bottlenecks[0])[:200] if bottlenecks[0] else "Empty")
+    
+    logger.info("Detected %d bottleneck(s) for project %s", len(bottlenecks) if isinstance(bottlenecks, list) else 0, ctx.project.get("name"))
 
     # Persist the result into ai_outputs table
     try:

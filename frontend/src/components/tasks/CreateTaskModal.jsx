@@ -1,7 +1,34 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useApp } from '@/contexts/AppContext'
-import { ENHANCE_TASK_DESCRIPTION_PROMPT } from '@/assistant/assistantConfig'
-import { callGeminiFlash } from '@/assistant/geminiClient'
+
+// Pure string formatting — zero AI, zero Gemini calls
+// Returns the display paragraph shown in task cards / detail views
+function formatTaskForDisplay({ title, description, expectedOutput, dependencies, technologies }) {
+  const parts = []
+  if (description) parts.push(description.trim())
+  if (expectedOutput) parts.push(`**Expected output:** ${expectedOutput.trim()}`)
+  if (dependencies) parts.push(`**Dependencies:** ${dependencies.trim()}`)
+  if (technologies) parts.push(`**Tech / Tools:** ${technologies.trim()}`)
+  return parts.join('\n\n')
+}
+
+// Returns the structured JSON object passed to AI agents as context
+function formatTaskForAI({ title, description, expectedOutput, dependencies, technologies }) {
+  const depList = dependencies
+    ? dependencies.split(/[,;\n]+/).map(s => s.trim()).filter(Boolean)
+    : []
+  const techList = technologies
+    ? technologies.split(/[,;]+/).map(s => s.trim()).filter(Boolean)
+    : []
+
+  return {
+    title: title || '',
+    description: description || '',
+    expectedOutput: expectedOutput || '',
+    dependencies: depList,
+    technologies: techList,
+  }
+}
 
 export default function CreateTaskModal({ onClose, onSubmit, task }) {
   const { members: teamMembers, addTask, updateTask, activeProjectId } = useApp()
@@ -15,55 +42,13 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [showAssigneeDropdown, setShowAssigneeDropdown] = useState(false)
-  
-  // Guided fields for enhancement - now always visible as input fields
+
+  // Context fields for AI formatting (not shown to user after submission)
   const [expectedOutput, setExpectedOutput] = useState('')
   const [dependencies, setDependencies] = useState('')
   const [technologies, setTechnologies] = useState('')
-  const [isEnhancing, setIsEnhancing] = useState(false)
-  const [originalDesc, setOriginalDesc] = useState('')
-  const [canRevert, setCanRevert] = useState(false)
 
   const selectedMember = teamMembers.find(m => m.id === assignee)
-
-  // Enhance description using Gemini Flash
-  const handleEnhanceDescription = async () => {
-    if (isEnhancing) return;
-    
-    // Save original description for revert
-    if (!canRevert) {
-      setOriginalDesc(desc);
-      setCanRevert(true);
-    }
-    
-    setIsEnhancing(true);
-    setError('');
-    
-    try {
-      const prompt = ENHANCE_TASK_DESCRIPTION_PROMPT(
-        desc || '',
-        expectedOutput || '',
-        dependencies || '',
-        technologies || ''
-      );
-      
-      const enhancedDesc = await callGeminiFlash(prompt);
-      setDesc(enhancedDesc.trim());
-    } catch (err) {
-      console.error('Failed to enhance description:', err);
-      setError(`Enhancement failed: ${err.message}. Please try again.`);
-    } finally {
-      setIsEnhancing(false);
-    }
-  };
-  
-  // Revert to original description
-  const handleRevertDescription = () => {
-    if (originalDesc !== '') {
-      setDesc(originalDesc);
-      setCanRevert(false);
-    }
-  };
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -80,6 +65,15 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
     setSaving(true)
     setError('')
     try {
+      // Format fields into display paragraph and AI context on submit (no Gemini)
+      const displayDescription = isEditing
+        ? desc  // when editing, keep description as-is
+        : formatTaskForDisplay({ title: trimmedTitle, description: desc, expectedOutput, dependencies, technologies })
+
+      const aiContext = isEditing
+        ? undefined
+        : formatTaskForAI({ title: trimmedTitle, description: desc, expectedOutput, dependencies, technologies })
+
       const payload = isEditing
         ? {
             title: trimmedTitle,
@@ -90,11 +84,13 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
           }
         : {
             title: trimmedTitle,
-            description: desc,
+            description: displayDescription,
+            ai_context: aiContext,
             assigned_to: assignee,
             due_date: dueDate,
             priority,
           }
+
       if (isEditing) {
         await updateTask(task.id, payload)
       } else {
@@ -124,81 +120,62 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
             <label className="text-sm font-medium text-[#464555]" htmlFor="task-title">Task Title</label>
             <input className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors" id="task-title" placeholder="e.g., Review Literature Drafts" type="text" value={title} onChange={e => setTitle(e.target.value)} required />
           </div>
+
           <div className="flex flex-col gap-2">
             <label className="text-sm font-medium text-[#464555]" htmlFor="task-desc">Description</label>
-            <textarea 
-              className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors resize-none" 
-              id="task-desc" 
-              placeholder="What needs to be done?" 
-              rows={2} 
-              value={desc} 
-              onChange={e => setDesc(e.target.value)} 
+            <textarea
+              className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors resize-none"
+              id="task-desc"
+              placeholder="What needs to be done?"
+              rows={2}
+              value={desc}
+              onChange={e => setDesc(e.target.value)}
             />
-            
-            {/* New fields for enhancement */}
-            <div className="space-y-2">
-              <div className="flex flex-col gap-1">
-                <label className="text-xs font-medium text-[#515f74]">Expected Output</label>
-                <input
-                  type="text"
-                  value={expectedOutput}
-                  onChange={(e) => setExpectedOutput(e.target.value)}
-                  placeholder="What does 'done' look like?"
-                  className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors"
-                />
-              </div>
-              
-              <div className="space-y-2">
-                <label className="text-xs font-medium text-[#515f74]">Dependencies</label>
-                <input
-                  type="text"
-                  value={dependencies}
-                  onChange={(e) => setDependencies(e.target.value)}
-                  placeholder="What does this need before it can start?"
-                  className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors"
-                />
-              </div>
-              
-              <div className="space-y-2">
-                <label className="text-xs font-medium text-[#515f74]">Tech / Tools</label>
-                <input
-                  type="text"
-                  value={technologies}
-                  onChange={(e) => setTechnologies(e.target.value)}
-                  placeholder="Languages, libraries, or services?"
-                  className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors"
-                />
-              </div>
-            </div>
 
-            <button
-              type="button"
-              onClick={handleEnhanceDescription}
-              disabled={isEnhancing}
-              className="flex items-center justify-center gap-2 px-4 py-2 bg-gradient-to-r from-indigo-500 to-purple-600 text-white rounded-lg hover:shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed w-full"
-            >
-              {isEnhancing ? (
-                <>
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                  <span className="text-sm font-semibold">Enhancing...</span>
-                </>
-              ) : (
-                <>
+            {/* Context fields — only shown when creating, hidden when editing */}
+            {!isEditing && (
+              <div className="flex flex-col gap-2 pt-1">
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-[#515f74]">Expected Output <span className="font-normal text-[#777587]">(optional)</span></label>
+                  <input
+                    type="text"
+                    value={expectedOutput}
+                    onChange={(e) => setExpectedOutput(e.target.value)}
+                    placeholder="What does 'done' look like?"
+                    className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-[#515f74]">Dependencies <span className="font-normal text-[#777587]">(optional)</span></label>
+                  <input
+                    type="text"
+                    value={dependencies}
+                    onChange={(e) => setDependencies(e.target.value)}
+                    placeholder="What does this need before it can start?"
+                    className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-[#515f74]">Tech / Tools <span className="font-normal text-[#777587]">(optional)</span></label>
+                  <input
+                    type="text"
+                    value={technologies}
+                    onChange={(e) => setTechnologies(e.target.value)}
+                    placeholder="Languages, libraries, or services?"
+                    className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors"
+                  />
+                </div>
+
+                <p className="text-xs text-[#777587] flex items-center gap-1">
                   <span className="material-symbols-outlined text-sm">auto_awesome</span>
-                  <span className="text-sm font-semibold">Enhance Task Details</span>
-                </>
-              )}
-            </button>
-            {canRevert && (
-              <button
-                type="button"
-                onClick={handleRevertDescription}
-                className="text-xs text-[#515f74] hover:text-[#131b2e] underline transition-colors text-center w-full"
-              >
-                Revert to original
-              </button>
+                  These details are auto-formatted for AI context when you create the task.
+                </p>
+              </div>
             )}
           </div>
+
           <div className="flex flex-col gap-2">
             <label className="text-sm font-medium text-[#464555]">Assign To</label>
             <div className="relative">
@@ -225,6 +202,7 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
               )}
             </div>
           </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div className="flex flex-col gap-2">
               <label className="text-sm font-medium text-[#464555]" htmlFor="task-due">Due Date</label>
@@ -239,6 +217,7 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
               </select>
             </div>
           </div>
+
           <div className="flex flex-col gap-3 mt-2">
             {error && (
               <p className="rounded-lg border border-[#ffdad6] bg-[#fff4f2] px-3 py-2 text-sm font-medium text-[#93000a]">{error}</p>

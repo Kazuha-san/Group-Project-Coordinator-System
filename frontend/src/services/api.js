@@ -394,6 +394,15 @@ export const aiApi = {
     return response
   },
 
+  async getLeaderNextStep(projectId) {
+    if (isAtDailyLimit(projectId)) {
+      throw new Error('Daily call limit reached for today.')
+    }
+    const response = await request(`/api/agents/leader-next-step/${projectId}`, { timeoutMs: 30000 })
+    incrementDailyUsage(projectId)
+    return response
+  },
+
   async streamSteps(projectId, userId, options = {}) {
     if (isAtDailyLimit(projectId)) {
       throw new Error('Daily call limit reached for today.')

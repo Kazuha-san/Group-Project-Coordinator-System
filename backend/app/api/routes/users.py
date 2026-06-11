@@ -175,6 +175,13 @@ class UpdateProfileRequest(BaseModel):
     name: Optional[str] = None
     avatar_url: Optional[str] = None
     github_username: Optional[str] = None
+    nickname: Optional[str] = None
+    skills: Optional[str] = None          # replaces bio; used as AI agent context fallback
+    email_digest: Optional[bool] = None
+    task_alerts: Optional[bool] = None
+    conflict_alerts: Optional[bool] = None
+    deadline_warnings: Optional[bool] = None
+    two_factor: Optional[bool] = None
 
 
 class UserSearchResult(BaseModel):
@@ -300,6 +307,20 @@ def update_my_profile(
         update_data["avatar_url"] = body.avatar_url.strip()
     if body.github_username is not None:
         update_data["github_username"] = body.github_username.strip()
+    if body.nickname is not None:
+        update_data["nickname"] = body.nickname.strip()
+    if body.skills is not None:
+        update_data["skills"] = body.skills.strip()
+    if body.email_digest is not None:
+        update_data["email_digest"] = body.email_digest
+    if body.task_alerts is not None:
+        update_data["task_alerts"] = body.task_alerts
+    if body.conflict_alerts is not None:
+        update_data["conflict_alerts"] = body.conflict_alerts
+    if body.deadline_warnings is not None:
+        update_data["deadline_warnings"] = body.deadline_warnings
+    if body.two_factor is not None:
+        update_data["two_factor"] = body.two_factor
 
     if not update_data:
         raise HTTPException(

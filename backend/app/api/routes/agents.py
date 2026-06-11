@@ -10,6 +10,7 @@ from app.agents.bottleneck import run_bottleneck_agent
 from app.agents.step_generator import stream_steps_for_member, generate_steps_for_member
 from app.agents.deadline import run_deadline_agent
 from app.agents.summary import run_summary_agent
+from app.agents.leader_next_step import run_leader_next_step_agent
 from app.core.scheduler import (
     poll_project_bottlenecks,
     poll_project_summaries,
@@ -111,6 +112,33 @@ async def get_bottlenecks(request: Request, project_id: str, current_user: dict 
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.get("/leader-next-step/{project_id}")
+@limiter.limit("6/minute")
+async def get_leader_next_step(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
+    """Generate AI-powered next step recommendation for the project leader."""
+    try:
+        task_count_res = db.table("tasks").select("id", count="exact").eq("project_id", project_id).execute()
+        task_count = task_count_res.count or 0
+        if task_count == 0:
+            return JSONResponse(content={
+                "message": "No tasks found. Add tasks to the project before generating leader guidance.",
+                "next_step": None,
+            })
+
+        result = await asyncio.wait_for(run_leader_next_step_agent(project_id), timeout=AI_REQUEST_TIMEOUT_SECONDS)
+        return JSONResponse(content={"next_step": result})
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="Leader guidance generation timed out. Please try again in a moment.")
+    except Exception as exc:
+        if _is_gemini_overload(exc):
+            return JSONResponse(content={
+                "next_step": None,
+                "service_unavailable": True,
+                "message": "Gemini AI is temporarily overloaded. This is a free-tier limitation — please try again in a moment.",
+            })
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/steps/{project_id}/{user_id}")
 @limiter.limit("6/minute")
 async def stream_steps(
@@ -182,6 +210,48 @@ async def generate_steps(
                 task_description,
                 task_status,
                 task_due_date,
+            ),
+            timeout=AI_REQUEST_TIMEOUT_SECONDS,
+        )
+        return JSONResponse(content={"text": result})
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="AI generation timed out. Please try again in a moment.")
+    except Exception as exc:
+        if _is_gemini_overload(exc):
+            return JSONResponse(content={
+                "text": "",
+                "service_unavailable": True,
+                "message": "Gemini AI is temporarily overloaded. This is a free-tier limitation — please try again in a moment.",
+            })
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.post("/steps/generate/context-to-todos/{project_id}/{user_id}")
+@limiter.limit("6/minute")
+async def generate_context_to_todos(
+    request: Request,
+    project_id: str,
+    user_id: str,
+    task_title: str | None = Query(None),
+    task_description: str | None = Query(None),
+    current_user: dict = Depends(get_current_user),
+):
+    """Generate cleaned todo list from pasted context for a specific task."""
+    if user_id != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="You can only generate steps for yourself")
+
+    try:
+        body = await request.json()
+        raw_input = body.get("raw_input", "")
+        
+        result = await asyncio.wait_for(
+            generate_steps_for_member(
+                project_id,
+                user_id,
+                focus=raw_input,
+                mode="context_to_todos",
+                task_title=task_title,
+                task_description=task_description,
             ),
             timeout=AI_REQUEST_TIMEOUT_SECONDS,
         )

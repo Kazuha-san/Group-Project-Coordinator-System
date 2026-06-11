@@ -156,20 +156,33 @@ function HealthVisual({ overallProgress, expectedProgress, daysRemaining }) {
 // LeaderNextStepCard
 // ─────────────────────────────────────────────
 
-function LeaderNextStepCard({ leaderNextStep }) {
-  if (!leaderNextStep) return null
+function LeaderNextStepCard({ leaderNextStep, loading }) {
+  if (!leaderNextStep && !loading) return null
   return (
-    <div className="bg-white border border-[#c7c4d8] border-l-4 border-l-[#4f46e5] rounded-xl shadow-sm p-5">
-      <div className="flex items-center justify-between mb-2">
-        <div className="flex items-center gap-2">
-          <span className="material-symbols-outlined text-[#4f46e5]">arrow_forward</span>
-          <h4 className="text-base font-semibold text-[#131b2e]">Leader Next Step</h4>
+    <div className="bg-gradient-to-br from-[#f2f3ff] to-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
+      <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center gap-3">
+          <span className="material-symbols-outlined text-[#4f46e5] text-[24px]">lightbulb</span>
+          <div>
+            <h3 className="text-lg font-semibold text-[#131b2e]">Your Next Priority</h3>
+            <p className="text-xs text-[#6b7280] mt-0.5">AI-powered guidance for moving forward</p>
+          </div>
         </div>
-        <span className="bg-[#f2f3ff] text-[#4f46e5] text-[10px] px-2 py-0.5 rounded-full font-medium">
+        <span className="bg-[#4f46e5] text-white text-[10px] px-3 py-1 rounded-full font-medium">
           auto-generated
         </span>
       </div>
-      <p className="text-sm leading-relaxed text-[#131b2e]">{leaderNextStep}</p>
+      {loading ? (
+        <div className="space-y-3">
+          <div className="h-4 bg-[#e0e7ff] rounded animate-pulse w-3/4" />
+          <div className="h-4 bg-[#e0e7ff] rounded animate-pulse w-full" />
+          <div className="h-4 bg-[#e0e7ff] rounded animate-pulse w-5/6" />
+        </div>
+      ) : (
+        <p className="text-base leading-relaxed text-[#131b2e] text-justify">
+          {leaderNextStep}
+        </p>
+      )}
     </div>
   )
 }
@@ -191,219 +204,6 @@ function isoToDate(str) {
   if (!str) return null
   const d = new Date(str)
   return isNaN(d) ? null : d
-}
-
-function ProjectCalendar({ milestones = [], summary = '', deadline, projectStartDate }) {
-  const today     = new Date()
-  const [current, setCurrent] = useState(new Date(today.getFullYear(), today.getMonth(), 1))
-
-  const startLimit    = isoToDate(projectStartDate)
-  const deadlineLimit = isoToDate(deadline)
-
-  const prevMonthStart = new Date(current.getFullYear(), current.getMonth() - 1, 1)
-  const nextMonthStart = new Date(current.getFullYear(), current.getMonth() + 1, 1)
-
-  const canGoPrev = !startLimit    || prevMonthStart >= new Date(startLimit.getFullYear(), startLimit.getMonth(), 1)
-  const canGoNext = !deadlineLimit || nextMonthStart <= new Date(deadlineLimit.getFullYear(), deadlineLimit.getMonth(), 1)
-
-  const memory       = parseProjectMemory(summary)
-  const daysInMonth  = new Date(current.getFullYear(), current.getMonth() + 1, 0).getDate()
-  const firstWeekday = new Date(current.getFullYear(), current.getMonth(), 1).getDay()
-
-  // Build lookup: YYYY-MM-DD → { milestones: [], completed: [] }
-  const dayMap = {}
-  milestones.forEach(m => {
-    const raw = m.target_date || m.due_date
-    if (!raw) return
-    const key = raw.split('T')[0]
-    if (!dayMap[key]) dayMap[key] = { milestones: [], completed: [] }
-    dayMap[key].milestones.push(m)
-  })
-  memory.recentlyCompleted?.forEach(t => {
-    const key = getTodayDateString() // approximation — use today's date since we don't have exact completion date
-    if (!dayMap[key]) dayMap[key] = { milestones: [], completed: [] }
-    dayMap[key].completed.push(t)
-  })
-
-  const deadlineKey = deadline ? deadline.split('T')[0] : null
-
-  const cells = []
-  // Empty prefix cells
-  for (let i = 0; i < firstWeekday; i++) {
-    cells.push(<div key={`e${i}`} className="h-14" />)
-  }
-  // Day cells
-  for (let d = 1; d <= daysInMonth; d++) {
-    const dateStr  = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
-    const dayInfo  = dayMap[dateStr] || { milestones: [], completed: [] }
-    const isToday  = sameDay(new Date(current.getFullYear(), current.getMonth(), d), today)
-    const isDeadline = dateStr === deadlineKey
-    const hasMilestone = dayInfo.milestones.length > 0
-    const hasCompleted = dayInfo.completed.length > 0
-
-    const tooltipParts = [
-      ...dayInfo.milestones.map(m => `📍 ${m.title}`),
-      ...dayInfo.completed.map(t => `✅ ${t.task}`),
-      isDeadline ? '🏁 Project Deadline' : null,
-    ].filter(Boolean).join('\n')
-
-      cells.push(
-      <div
-        key={d}
-        title={tooltipParts || undefined}
-        className={`relative h-14 rounded-lg flex flex-col items-center justify-start pt-1.5 cursor-default transition-colors ${
-          isToday ? 'bg-[#4f46e5] text-white' : isDeadline ? 'bg-[#fef2f2] border border-[#fecaca]' : 'hover:bg-[#f2f3ff]'
-        }`}
-      >
-        <span className={`text-xs font-medium leading-none
-          ${isToday ? 'text-white' : isDeadline ? 'text-[#ba1a1a]' : 'text-[#131b2e]'}`}>
-          {d}
-        </span>
-        {/* Dot indicators */}
-        <div className="flex gap-0.5 mt-1 flex-wrap justify-center px-1">
-          {hasMilestone && (
-            <span
-              className={`w-1.5 h-1.5 rounded-full flex-shrink-0
-                ${isToday ? 'bg-white' : 'bg-[#4f46e5]'}`}
-            />
-          )}
-          {hasCompleted && (
-            <span
-              className={`w-1.5 h-1.5 rounded-full flex-shrink-0
-                ${isToday ? 'bg-[#a5f3fc]' : 'bg-[#059669]'}`}
-            />
-          )}
-          {isDeadline && !hasMilestone && (
-            <span className="w-1.5 h-1.5 rounded-full flex-shrink-0 bg-[#ba1a1a]" />
-          )}
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-5">
-      {/* Header */}
-      <div className="flex items-center justify-between mb-4">
-        <h4 className="text-base font-semibold text-[#131b2e]">Project Timeline</h4>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => canGoPrev && setCurrent(prevMonthStart)}
-            disabled={!canGoPrev}
-            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors
-              ${canGoPrev ? 'bg-[#f2f3ff] text-[#4f46e5] hover:bg-[#e0e7ff]' : 'bg-[#f2f3ff] text-[#c7c4d8] cursor-not-allowed'}`}
-          >
-            <span className="material-symbols-outlined text-[16px]">chevron_left</span>
-          </button>
-          <span className="text-sm font-semibold text-[#131b2e] min-w-[110px] text-center">
-            {MONTHS[current.getMonth()]} {current.getFullYear()}
-          </span>
-          <button
-            onClick={() => canGoNext && setCurrent(nextMonthStart)}
-            disabled={!canGoNext}
-            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors
-              ${canGoNext ? 'bg-[#f2f3ff] text-[#4f46e5] hover:bg-[#e0e7ff]' : 'bg-[#f2f3ff] text-[#c7c4d8] cursor-not-allowed'}`}
-          >
-            <span className="material-symbols-outlined text-[16px]">chevron_right</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Weekday headers */}
-      <div className="grid grid-cols-7 mb-1">
-        {WEEKDAYS.map(w => (
-          <div key={w} className="text-center text-[10px] font-semibold text-[#6b7280] py-1 uppercase tracking-wide">
-            {w}
-          </div>
-        ))}
-      </div>
-
-      {/* Day grid */}
-      <div className="grid grid-cols-7 gap-1 mb-4">
-        {cells}
-      </div>
-
-      {/* Legend */}
-      <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-[#e9e9f0]">
-        <div className="flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-full bg-[#4f46e5] flex-shrink-0" />
-          <span className="text-xs text-[#515f74]">Milestone</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-full bg-[#059669] flex-shrink-0" />
-          <span className="text-xs text-[#515f74]">Completed</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-full bg-[#ba1a1a] flex-shrink-0" />
-          <span className="text-xs text-[#515f74]">Deadline</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <span className="w-5 h-5 rounded-md bg-[#4f46e5] flex-shrink-0" />
-          <span className="text-xs text-[#515f74]">Today</span>
-        </div>
-      </div>
-
-      {/* Last event / bottleneck chips */}
-      {(memory.lastEvent || memory.lastBottleneck) && (
-        <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-[#e9e9f0]">
-          {memory.lastEvent && (
-            <div className="flex items-center gap-1.5 bg-[#f2f3ff] border border-[#c7c4d8] px-2.5 py-1 rounded-lg max-w-xs">
-              <span className="material-symbols-outlined text-[#4f46e5] text-[13px] flex-shrink-0">event</span>
-              <span className="text-xs text-[#515f74] truncate">{memory.lastEvent}</span>
-            </div>
-          )}
-          {memory.lastBottleneck && (
-            <div className="flex items-center gap-1.5 bg-[#fffbeb] border border-[#fde68a] px-2.5 py-1 rounded-lg max-w-xs">
-              <span className="material-symbols-outlined text-[#92400e] text-[13px] flex-shrink-0">warning</span>
-              <span className="text-xs text-[#92400e] truncate">{memory.lastBottleneck}</span>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Milestone list below calendar */}
-      {milestones.length > 0 ? (
-        <div className="mt-4 pt-4 border-t border-[#e9e9f0] space-y-2">
-          <div className="text-xs font-semibold text-[#6b7280] uppercase tracking-wider mb-2">Milestones</div>
-          {milestones.map((m, i) => {
-            const mDate    = isoToDate(m.target_date || m.due_date)
-            const overdue  = mDate && mDate < today && !isTaskComplete(m)
-            const daysLeft = mDate ? Math.ceil((mDate - today) / (1000 * 60 * 60 * 24)) : null
-            return (
-              <div key={i} className="flex items-center gap-3">
-                <div className={`w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0
-                  ${isTaskComplete(m) ? 'bg-[#059669]' : overdue ? 'bg-[#fef2f2] border border-[#fecaca]' : 'bg-[#f2f3ff] border border-[#c7c4d8]'}`}>
-                  {isTaskComplete(m)
-                    ? <span className="material-symbols-outlined text-white text-[10px]">check</span>
-                    : overdue
-                      ? <span className="material-symbols-outlined text-[#ba1a1a] text-[10px]">warning</span>
-                      : <span className="material-symbols-outlined text-[#6b7280] text-[10px]">circle</span>
-                  }
-                </div>
-                <div className="flex-1 min-w-0 flex items-center justify-between">
-                  <span className="text-xs font-medium text-[#131b2e] truncate pr-2">{m.title}</span>
-                  <span className={`text-[10px] flex-shrink-0 font-medium
-                    ${overdue ? 'text-[#ba1a1a]' : isTaskComplete(m) ? 'text-[#059669]' : 'text-[#6b7280]'}`}>
-                    {isTaskComplete(m)
-                      ? 'Done'
-                      : overdue
-                        ? `${Math.abs(daysLeft)}d overdue`
-                        : daysLeft !== null
-                          ? `${daysLeft}d left`
-                          : ''}
-                  </span>
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      ) : (
-        <div className="mt-4 pt-4 border-t border-[#e9e9f0] text-sm text-[#515f74]">
-          No milestones generated yet. The AI will create these based on your tasks and deadline.
-        </div>
-      )}
-    </div>
-  )
 }
 
 // ─────────────────────────────────────────────
@@ -453,7 +253,22 @@ function TeamPerformance({ memberProgress }) {
 // BottleneckReport
 // ─────────────────────────────────────────────
 
-function BottleneckReport({ bottlenecks }) {
+function BottleneckReport({ bottlenecks, serviceUnavailable, message }) {
+  if (serviceUnavailable) {
+    return (
+      <div className="bg-[#fef2f2] border border-[#fecaca] rounded-xl p-6 flex items-center gap-4">
+        <div className="w-10 h-10 bg-[#ba1a1a] rounded-lg flex items-center justify-center flex-shrink-0">
+          <span className="material-symbols-outlined text-white">error</span>
+        </div>
+        <div>
+          <h4 className="text-base font-semibold text-[#ba1a1a]">Bottleneck Analysis Unavailable</h4>
+          <p className="text-sm text-[#92400e]">The AI bottleneck analysis could not be loaded right now.</p>
+          {message && <p className="text-xs text-[#6b7280] mt-1">{message}</p>}
+        </div>
+      </div>
+    )
+  }
+
   if (!bottlenecks?.length) {
     return (
       <div className="bg-[#f0fdf4] border border-[#bbf7d0] rounded-xl p-6 flex items-center gap-4">
@@ -632,7 +447,6 @@ function SummarySubCard({ title, content, borderColor }) {
 // Polling intervals per section (ms)
 const POLL_BOTTLENECK = 10 * 60 * 1000   // 10 min
 const POLL_SUMMARY    = 20 * 60 * 1000   // 20 min
-const POLL_DEADLINE   = 30 * 60 * 1000   // 30 min
 
 export default function AIInsightsPage() {
   const { projectId } = useParams()
@@ -643,12 +457,12 @@ export default function AIInsightsPage() {
   const [bottleneckData,  setBottleneckData]  = useState(null)
   const [summaryData,     setSummaryData]     = useState(null)
   const [taskSummaryData, setTaskSummaryData] = useState(null)
-  const [timelineData,    setTimelineData]    = useState(null)
+  const [leaderNextStepData, setLeaderNextStepData] = useState(null)
 
   const [loadingBottleneck,  setLoadingBottleneck]  = useState(true)
   const [loadingSummary,     setLoadingSummary]     = useState(true)
   const [loadingTaskSummary, setLoadingTaskSummary] = useState(true)
-  const [loadingTimeline,    setLoadingTimeline]    = useState(true)
+  const [loadingLeaderNextStep, setLoadingLeaderNextStep] = useState(true)
   const [error, setError] = useState(false)
 
   const [lastUpdated, setLastUpdated] = useState({})
@@ -724,43 +538,35 @@ export default function AIInsightsPage() {
     } finally { setLoadingTaskSummary(false) }
   }, [projectId])
 
-  const fetchTimeline = useCallback(async (force = false) => {
+  const fetchLeaderNextStep = useCallback(async (force = false) => {
     if (!projectId) return
     setError(false)
-    const cacheKey = `nexus_deadline_${projectId}`
+    const cacheKey = `nexus_leader_next_step_${projectId}`
     const cached = !force && getCache(cacheKey)
-    if (cached) { setTimelineData(cached); setLoadingTimeline(false); return }
-    setLoadingTimeline(true)
+    if (cached) { setLeaderNextStepData(cached); setLoadingLeaderNextStep(false); return }
+    setLoadingLeaderNextStep(true)
     try {
-      const result = await aiApi.getDeadline(projectId)
-      setCache(cacheKey, result, POLL_DEADLINE)
-      setTimelineData(result)
-      setLastUpdated(p => ({ ...p, timeline: new Date() }))
+      const result = await aiApi.getLeaderNextStep(projectId)
+      setCache(cacheKey, result, POLL_SUMMARY)
+      setLeaderNextStepData(result)
+      setLastUpdated(p => ({ ...p, leaderNextStep: new Date() }))
     } catch (err) {
-      console.error('Timeline error:', err)
+      console.error('Leader next step error:', err)
       setError(true)
-      setTimelineData({ service_unavailable: true })
-    } finally { setLoadingTimeline(false) }
+      setLeaderNextStepData({ next_step: null })
+    } finally { setLoadingLeaderNextStep(false) }
   }, [projectId])
 
   // Initial fetch + independent polling
   useEffect(() => {
     if (!projectId) return
-    fetchBottleneck(); fetchSummary(); fetchTaskSummary(); fetchTimeline()
+    fetchBottleneck(); fetchSummary(); fetchTaskSummary(); fetchLeaderNextStep()
     const bnInt  = setInterval(() => fetchBottleneck(true),  POLL_BOTTLENECK)
     const smInt  = setInterval(() => fetchSummary(true),     POLL_SUMMARY)
     const tsmInt = setInterval(() => fetchTaskSummary(true), POLL_SUMMARY)
-    const dlInt  = setInterval(() => fetchTimeline(true),    POLL_DEADLINE)
-    return () => { clearInterval(bnInt); clearInterval(smInt); clearInterval(tsmInt); clearInterval(dlInt) }
-  }, [projectId, fetchBottleneck, fetchSummary, fetchTaskSummary, fetchTimeline])
-
-  // Assemble reportData shape for render (backward compat)
-  const rawMilestones =
-    timelineData?.milestones ||
-    timelineData?.timeline_analysis?.milestones ||
-    timelineData?.timeline_events?.filter(e => e.type === 'milestone').map(e => ({
-      title: e.title, target_date: e.date, status: e.status,
-    })) || []
+    const lnsInt = setInterval(() => fetchLeaderNextStep(true), POLL_SUMMARY)
+    return () => { clearInterval(bnInt); clearInterval(smInt); clearInterval(tsmInt); clearInterval(lnsInt) }
+  }, [projectId, fetchBottleneck, fetchSummary, fetchTaskSummary, fetchLeaderNextStep])
 
   const healthStatus = getHealthStatus(
     dashboard.overallProgress, dashboard.expectedProgress,
@@ -772,21 +578,19 @@ export default function AIInsightsPage() {
     dashboard,
     bottlenecks:           bottleneckData?.bottlenecks        || [],
     bottleneckUnavailable: bottleneckData?.service_unavailable || false,
-    timelineUnavailable:   timelineData?.service_unavailable   || false,
     conflicts,
     summary:     summaryData?.summary     || '',
     taskSummary: taskSummaryData?.summary || '',
-    milestones:  rawMilestones,
     projectName: project?.name || 'Project',
-    deadline:    timelineData?.project?.deadline    || project?.deadline    || null,
-    projectStart:timelineData?.project?.created_at  || project?.created_at  || null,
+    deadline:    project?.deadline    || null,
+    projectStart: project?.created_at  || null,
   }
 
   // Page is in initial loading state only if ALL sections are still loading
-  const loading = loadingBottleneck && loadingSummary && loadingTaskSummary && loadingTimeline
+  const loading = loadingBottleneck && loadingSummary && loadingTaskSummary && loadingLeaderNextStep
 
   const handleRefresh = () => {
-    fetchBottleneck(true); fetchSummary(true); fetchTaskSummary(true); fetchTimeline(true)
+    fetchBottleneck(true); fetchSummary(true); fetchTaskSummary(true); fetchLeaderNextStep(true)
     showToast('Refreshing all sections...', 'success')
   }
 
@@ -797,7 +601,7 @@ export default function AIInsightsPage() {
   )
 
   const badge      = getHealthBadge(reportData?.healthStatus || 'on_track')
-  const leaderNextStep = parseLeaderNextStep(reportData?.summary)
+  const leaderNextStep = leaderNextStepData?.next_step
   // Show last updated time from whichever section refreshed most recently
   const lastAny = Object.values(lastUpdated).sort((a, b) => b - a)[0]
   const relativeTime = lastAny
@@ -839,10 +643,7 @@ export default function AIInsightsPage() {
             {[1,2,3,4].map(i => <SkeletonCard key={i} height="h-28" />)}
           </div>
           <SkeletonCard height="h-36" />
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 space-y-6"><SkeletonCard height="h-48" /><SkeletonCard height="h-64" /></div>
-            <div className="space-y-6"><SkeletonCard height="h-96" /><SkeletonCard height="h-48" /></div>
-          </div>
+          <SkeletonCard height="h-48" />
           <SkeletonCard height="h-48" />
           <SkeletonCard height="h-20" />
           <SkeletonCard height="h-20" />
@@ -876,35 +677,32 @@ export default function AIInsightsPage() {
             />
           </div>
 
-          {/* ── Leader Next Step ────────────────── */}
-          {leaderNextStep && <LeaderNextStepCard leaderNextStep={leaderNextStep} />}
-
-          {/* ── Two-col: Calendar | Conflicts ───── */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2">
-              <ProjectCalendar
-                milestones={reportData?.milestones || []}
-                summary={reportData?.summary || ''}
-                deadline={reportData?.deadline}
-                projectStartDate={reportData?.projectStart}
+          {/* ── Bottleneck & Conflicts (50/50 side by side) ────────────────── */}
+          <div className="grid grid-cols-2 gap-6">
+            {/* Bottleneck: 50% (left) */}
+            <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
+              <div className="flex items-center gap-2 mb-4">
+                <h3 className="text-base font-semibold text-[#131b2e]">Bottleneck Analysis</h3>
+                {loadingBottleneck && <span className="text-xs text-[#4f46e5] animate-pulse">Refreshing...</span>}
+                {!loadingBottleneck && lastUpdated.bottleneck && (
+                  <span className="text-xs text-[#6b7280]">Updated {lastUpdated.bottleneck.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
+                )}
+              </div>
+              <BottleneckReport
+                bottlenecks={reportData?.bottlenecks}
+                serviceUnavailable={reportData?.bottleneckUnavailable}
+                message={bottleneckData?.message}
               />
             </div>
+
+            {/* Conflicts: 50% (right) */}
             <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
               <ConflictPulse conflicts={reportData?.conflicts} />
             </div>
           </div>
 
-          {/* ── Bottleneck ──────────────────────── */}
-          <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-            <div className="flex items-center gap-2 mb-4">
-              <h3 className="text-base font-semibold text-[#131b2e]">Bottleneck Analysis</h3>
-              {loadingBottleneck && <span className="text-xs text-[#4f46e5] animate-pulse">Refreshing...</span>}
-              {!loadingBottleneck && lastUpdated.bottleneck && (
-                <span className="text-xs text-[#6b7280]">Updated {lastUpdated.bottleneck.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
-              )}
-            </div>
-            <BottleneckReport bottlenecks={reportData?.bottlenecks} serviceUnavailable={reportData?.bottleneckUnavailable} />
-          </div>
+          {/* ── Leader Next Step (below grid) ────────────────── */}
+          {leaderNextStep && <LeaderNextStepCard leaderNextStep={leaderNextStep} loading={loadingLeaderNextStep} />}
 
           {/* ── Module 2: Project Summary ────────── */}
           <CollapsibleSummaryCard

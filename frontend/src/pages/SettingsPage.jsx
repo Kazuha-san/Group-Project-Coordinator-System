@@ -40,7 +40,7 @@ export default function SettingsPage() {
   const { user, updateProfile, changePassword } = useApp();
   // Initialize editable fields with user data
   const [nickname, setNickname] = useState(user?.nickname || user?.name || '');
-  const [bio, setBio] = useState(user?.bio || '');
+  const [skills, setSkills] = useState(user?.skills || user?.bio || '');
   const [githubUsername, setGithubUsername] = useState(user?.github_username || '');
   const [username, setUsername] = useState(user?.name || '');
   // Sync with user changes
@@ -49,7 +49,7 @@ export default function SettingsPage() {
       setUsername(user?.name || '');
       handleNameChange(user?.name || '');
       setNickname(user?.nickname || user?.name || '');
-      setBio(user.bio || '');
+      setSkills(user.skills || user.bio || '');
       setGithubUsername(user.github_username || '');
       setAvatarUrl(user.avatar_url || '');
     }
@@ -65,7 +65,7 @@ export default function SettingsPage() {
       avatarUrl: user.avatar_url || '',
       username: user.name || '',
       nickname: user.nickname || user.name || '',
-      bio: user.bio || '',
+      bio: user.skills || user.bio || '',
       githubUsername: user.github_username || '',
     }
 
@@ -73,7 +73,7 @@ export default function SettingsPage() {
       avatarUrl: avatarUrl || '',
       username: username || '',
       nickname: nickname || username || '',
-      bio: bio || '',
+      bio: skills || '',
       githubUsername: githubUsername || '',
     }
 
@@ -84,7 +84,7 @@ export default function SettingsPage() {
       original.bio !== current.bio ||
       original.githubUsername !== current.githubUsername
     )
-  }, [avatarUrl, username, nickname, bio, githubUsername, user]);
+  }, [avatarUrl, username, nickname, skills, githubUsername, user]);
   
   const [showPw, setShowPw] = useState({ cur: false, new: false, conf: false })
 
@@ -101,7 +101,7 @@ export default function SettingsPage() {
             name: username,
             avatar_url: avatarUrl,
             nickname: nickname || username,
-            bio,
+            skills,
             github_username: githubUsername,
           })
       } else if (activeTab === 'privacy') {
@@ -294,8 +294,8 @@ export default function SettingsPage() {
                       <p className="hint">This is the name that is displayed to people.</p>
                     </div>
                     <div>
-                      <label className="label">Bio <span style={{ fontWeight: 400, color: '#777587', textTransform: 'none' }}>(optional)</span></label>
-                      <textarea placeholder="A short description about yourself…" value={bio} onChange={e => setBio(e.target.value)}></textarea>
+                      <label className="label">Skills &amp; Expertise <span style={{ fontWeight: 400, color: '#777587', textTransform: 'none' }}>(optional)</span></label>
+                      <textarea placeholder="e.g. React, Python, UI design, data analysis…" value={skills} onChange={e => setSkills(e.target.value)}></textarea>
                     </div>
                     <div>
                       <label className="label">GitHub username</label>

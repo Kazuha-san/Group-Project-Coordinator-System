@@ -8,7 +8,7 @@ that into one async call.
 """
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 import logging
 from typing import Any, Dict, List
 
@@ -98,11 +98,30 @@ async def build_shared_context(
     members = []
     member_names: Dict[str, str] = {}
     if fetch_members:
-        members_res = db.table("project_members").select(
-            "user_id, role, role_badge, skill_description, "
-            "users(id, name, email, github_username)"
-        ).eq("project_id", project_id).execute()
+        try:
+            members_res = db.table("project_members").select(
+                "user_id, role, role_badge, skill_description, "
+                "users(id, name, email, github_username, skills)"
+            ).eq("project_id", project_id).execute()
+        except Exception as exc:
+            logger.warning(
+                "users.skills not available for project_members join, retrying without it: %s",
+                exc,
+            )
+            members_res = db.table("project_members").select(
+                "user_id, role, role_badge, skill_description, "
+                "users(id, name, email, github_username)"
+            ).eq("project_id", project_id).execute()
+
         members_rows = members_res.data or []
+
+        # Apply fallback: if leader didn't set skill_description, use member's own profile skills when available
+        for m in members_rows:
+            if not m.get("skill_description"):
+                user_skills = (m.get("users") or {}).get("skills") or ""
+                if user_skills:
+                    m["skill_description"] = user_skills
+
         members = members_rows
         
         for m in members_rows:
@@ -174,20 +193,70 @@ async def build_shared_context(
                 try:
                     due_date = date.fromisoformat(due)
                     if due_date < today and status not in ("done", "completed"):
+                        # Get assignee name from member_names lookup
+                        assigned_to = t.get("assigned_to")
+                        assignee_name = member_names.get(assigned_to, "Unknown") if assigned_to else "Unassigned"
+                        days_overdue = (today - due_date).days
                         overdue_tasks.append({
                             "id": t.get("id"),
                             "title": t.get("title"),
                             "due_date": due,
-                            "assigned_to": t.get("assigned_to"),
+                            "assigned_to": assigned_to,
+                            "assignee": assignee_name,
+                            "days_overdue": days_overdue,
                         })
                 except Exception:
                     continue
+    
+    # Enrich members with task stats and commit info
+    enriched_members = []
+    for m in members:
+        user = m.get("users") or {}
+        user_id = m.get("user_id") or user.get("id")
+        
+        # Compute per-member task stats
+        member_tasks = [t for t in tasks if t.get("assigned_to") == user_id]
+        member_done = len([t for t in member_tasks if (t.get("status") or "") in ("done", "completed")])
+        member_total = len(member_tasks)
+        member_stuck = len([t for t in member_tasks if (t.get("status") or "") == "in_progress"])
+        
+        # Extract name from nested user object
+        member_name = user.get("name") or user.get("email") or "Unknown"
+        
+        # Compute last commit hours (if GitHub snapshot exists)
+        last_commit_hours = None
+        if external_snapshot and snapshot_type == "github":
+            commits = external_snapshot.get("commits", [])
+            github_username = (user.get("github_username") or "").lower()
+            member_commits = [
+                c for c in commits
+                if (github_username and github_username == str((c.get("author") or {}).get("login") or "").lower())
+                or (member_name.lower() in str((c.get("author") or {}).get("name") or "").lower())
+            ]
+            if member_commits:
+                try:
+                    latest_commit_time = member_commits[0].get("commit", {}).get("author", {}).get("date")
+                    if latest_commit_time:
+                        commit_dt = datetime.fromisoformat(latest_commit_time.replace("Z", "+00:00"))
+                        now = datetime.now(timezone.utc)
+                        last_commit_hours = round((now - commit_dt).total_seconds() / 3600)
+                except Exception:
+                    pass
+        
+        enriched_members.append({
+            **m,
+            "name": member_name,
+            "done": member_done,
+            "total": member_total,
+            "stuck": member_stuck,
+            "last_commit_hours": last_commit_hours,
+        })
     
     return SharedProjectContext(
         project_id=project_id,
         project=project,
         tasks=tasks,
-        members=members,
+        members=enriched_members,
         member_names=member_names,
         open_conflicts=open_conflicts,
         connectors=connectors,

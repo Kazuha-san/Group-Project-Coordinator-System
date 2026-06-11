@@ -20,13 +20,13 @@ from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 
-ALLOWED_MODES = {"task_chat", "task_steps", "timeline_plan", "status_summary", "todo_list"}
+ALLOWED_MODES = {"buddy_checkin", "context_to_todos"}
 AI_STREAM_TIMEOUT_SECONDS = float(os.environ.get("AI_STREAM_TIMEOUT_SECONDS", "45"))
 
 
 def _normalize_mode(mode: str | None) -> str:
     cleaned = (mode or "").strip().lower()
-    return cleaned if cleaned in ALLOWED_MODES else "task_chat"
+    return cleaned if cleaned in ALLOWED_MODES else "buddy_checkin"
 
 
 def _parse_iso(value: str | None) -> datetime | None:
@@ -50,96 +50,7 @@ def _safe_json(value: Any) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def _is_off_scope_request(message: str | None) -> bool:
-    text = (message or "").lower()
-    if not text.strip():
-        return False
 
-    blocked_patterns = [
-        "write code",
-        "code for me",
-        "implement it",
-        "build it for me",
-        "do the task",
-        "complete the task",
-        "make the project",
-        "write the essay",
-        "write my report",
-        "generate code",
-        "give me code",
-        "solve it for me",
-    ]
-    return any(pattern in text for pattern in blocked_patterns)
-
-
-def _extract_focus_topic(message: str | None, task: dict) -> str:
-    text = (message or "").strip()
-    lowered = text.lower()
-    markers = ["about ", "for ", "of ", "on "]
-    for marker in markers:
-        if marker in lowered:
-            start = lowered.rfind(marker) + len(marker)
-            topic = text[start:].strip(" .?!")
-            for stop in [" so ", " and i ", " i need ", " can you ", " please ", ","]:
-                stop_index = topic.lower().find(stop)
-                if stop_index > 0:
-                    topic = topic[:stop_index].strip(" .?!")
-            if topic:
-                return topic[:120]
-
-    task_description = (task.get("description") or "").strip()
-    task_title = (task.get("title") or "").strip()
-    return task_description[:120] or task_title or "the selected task"
-
-
-def _build_task_specific_todos(task: dict, focus: str | None = None) -> list[str]:
-    topic = _extract_focus_topic(focus, task)
-    display_topic = topic
-    for article in ("a ", "an ", "the "):
-        if display_topic.lower().startswith(article):
-            display_topic = display_topic[len(article):]
-            break
-    lower_topic = topic.lower()
-
-    if any(word in lower_topic for word in ["architecture", "design", "module", "gateway", "payment"]):
-        return [
-            f"Define the responsibility and boundaries of the {display_topic}.",
-            "List the main actors and data flow: user, frontend, backend, payment provider, database, and notification/error path.",
-            "Sketch the core components: payment request API, provider adapter, transaction record, callback/webhook handler, and status checker.",
-            "Decide the transaction states you need, such as pending, authorized, paid, failed, refunded, and cancelled.",
-            "Write the required database fields for a transaction record, including amount, currency, provider reference, status, timestamps, and user/project link.",
-            "Identify failure cases and security concerns: duplicate callbacks, invalid signatures, timeout, retry, idempotency, and sensitive data handling.",
-            "Turn the architecture into 2-3 deliverables you can show: diagram, API list, and database/entity outline.",
-        ]
-
-    if any(word in lower_topic for word in ["ui", "screen", "page", "frontend", "form"]):
-        return [
-            f"Identify the user flow for {topic} from entry point to completion.",
-            "List the fields, buttons, empty states, loading states, and error states needed on the screen.",
-            "Define what data each UI action sends to the backend and what response it expects.",
-            "Create the simplest layout first, then verify it works on desktop and mobile sizes.",
-            "Add validation rules and user-facing error messages for missing or invalid input.",
-            "Test the flow with success, failure, and retry scenarios.",
-        ]
-
-    if any(word in lower_topic for word in ["api", "backend", "database", "schema", "endpoint"]):
-        return [
-            f"Define the data model and ownership rules for {topic}.",
-            "List the API endpoints needed, including method, path, request body, and response shape.",
-            "Add validation rules for required fields, invalid values, and permission checks.",
-            "Plan database reads/writes and how failed operations should be reported.",
-            "Add tests or manual checks for success, not found, forbidden, and invalid input cases.",
-            "Document what the frontend needs to call and what errors it should display.",
-        ]
-
-    return [
-        f"Clarify the exact output expected for {topic}.",
-        "Break the task into research, design, implementation, validation, and handoff steps.",
-        "Identify the inputs you need before starting and any assumptions you must confirm.",
-        "Complete the smallest useful piece first so you have visible progress.",
-        "Check the result against the task description and note anything missing.",
-        "Update your task notes with progress, blockers, and the next action.",
-    ]
 
 
 def _collect_member_context(project_id: str, user_id: str) -> dict:
@@ -152,17 +63,31 @@ def _collect_member_context(project_id: str, user_id: str) -> dict:
     use_github = bool(connectors.get("github"))
     use_drive = bool(connectors.get("drive"))
     
-    user_res = db.table("users").select("id, name, github_username").eq("id", user_id).maybe_single().execute()
-    user = user_res.data or {"name": "Member", "github_username": ""}
+    try:
+        user_res = db.table("users").select("id, name, github_username, skills").eq("id", user_id).maybe_single().execute()
+    except Exception:
+        user_res = db.table("users").select("id, name, github_username").eq("id", user_id).maybe_single().execute()
+    user = user_res.data or {"name": "Member", "github_username": "", "skills": ""}
 
-    membership_res = (
-        db.table("project_members")
-        .select("role")
-        .eq("project_id", project_id)
-        .eq("user_id", user_id)
-        .maybe_single()
-        .execute()
-    )
+    try:
+        membership_res = (
+            db.table("project_members")
+            .select("role, skill_description")
+            .eq("project_id", project_id)
+            .eq("user_id", user_id)
+            .maybe_single()
+            .execute()
+        )
+    except Exception:
+        membership_res = (
+            db.table("project_members")
+            .select("role")
+            .eq("project_id", project_id)
+            .eq("user_id", user_id)
+            .maybe_single()
+            .execute()
+        )
+
     role = (membership_res.data or {}).get("role") or "member"
 
     task_rows = (
@@ -258,8 +183,10 @@ def _collect_member_context(project_id: str, user_id: str) -> dict:
             if member_name_lower in str((f.get("modifier") or "")).lower()
         ]
 
-    # Get skill description from project_members
+    # Get skill description from project_members, with fallback to user's own profile skills
     skill_description = (membership_res.data or {}).get("skill_description") or ""
+    if not skill_description:
+        skill_description = user.get("skills") or ""
     
     return {
         "user": user,
@@ -325,33 +252,42 @@ def _build_member_prompt(context: dict, mode: str, focus: str | None = None) -> 
     focus_text = (focus or "").strip() or "None"
 
     mode_instructions = {
-        "task_chat": (
-            "Goal: Act like a focused task assistant for the currently open task. "
-            "First state a concise understanding of the task, then give a task-specific todo list, then give helpful advice. "
-            "If the user asks for a plan, checklist, summary, advice, priorities, blockers, or clarification, answer fully. "
-            "If the user asks you to write code, write the report, complete the task, or produce final deliverables for them, politely refuse and offer a plan instead."
+        "buddy_checkin": (
+            "Goal: Act like a personal coach or buddy checking in on the user's progress. "
+            "Speak in a warm, conversational, encouraging voice — like a mentor who actually looked at their work. "
+            "Identify which task is most behind schedule, which is due soonest, cheer on any completed checklist items, and flag overdue tasks. "
+            "Tell the user concretely what to work on today and why, based on real data about their tasks. "
+            "Respond in plain conversational prose, 3-5 sentences MAX. No numbered lists, no markdown formatting. "
+            "Use the user's name when appropriate to make it personal. "
+            "Ground every observation in the data provided in the user custom focus note below: % complete, checklist done/total, days until due, commit count. "
         ),
-        "task_steps": (
-            "Goal: Give execution steps specifically for THIS user's selected task. "
-            "Output exactly 5 numbered steps. Each step must include an action and expected output."
-        ),
-        "timeline_plan": (
-            "Goal: Build a schedule for this user's selected task based on its due date and urgency. "
-            "Output exactly 5 numbered timeline entries in order (what to do first, second, etc.). "
-            "Include date guidance like 'today', 'tomorrow', or concrete date when possible."
-        ),
-        "status_summary": (
-            "Goal: Summarize GitHub health and conflict feed for this user and this project. "
-            "Output exactly 4 numbered bullets: 1) GitHub status, 2) Conflict status, 3) Main risk, 4) Next best action."
-        ),
-        "todo_list": (
-            "Goal: Generate a practical todo checklist for the selected task and context. "
-            "Output exactly 6 numbered todo items, each short and checkbox-ready. "
-            "Use the heading 'Todo list:' before the list and 'Reasoning:' before the paragraph. "
-            "Return only the list and the reasoning paragraph, with no extra commentary or formatting. "
-            "After the list, include one short reasoning paragraph explaining why these items help complete the task."
+        "context_to_todos": (
+            "Goal: Convert raw pasted text into a clean, actionable todo list tailored to the selected task. "
+            "Receive: raw pasted text + task title + task description. "
+            "Output: A clean numbered list of actionable todo items derived from the paste. "
+            "Each item must be concise (1 sentence), actionable, and relevant to the task. "
+            "Strip unnecessary preamble, just give the numbered list. "
+            "Do not invent items that weren't suggested by the paste. "
+            "If the paste contains broad ideas, break them into specific actionable steps. "
+            "Return ONLY the numbered list, nothing else. "
+            "Do not repeat the task title or description in your response. "
+            "Focus ONLY on extracting or deriving actionable items from the pasted content."
         ),
     }
+
+    # For context-to-todos mode, lead with the raw pasted content so the model treats it as primary input.
+    if mode == "context_to_todos":
+        return f"""You are converting pasted text into a todo list for a specific task.
+
+Task: {task_title or 'No title'}
+Task description: {task_description or 'No description'}
+
+Pasted content to convert:
+---
+{focus_text}
+---
+
+{mode_instructions['context_to_todos']}"""
 
     skill_desc = context.get("skill_description") or ""
     skill_text = f"- skills: {skill_desc}" if skill_desc else ""
@@ -414,77 +350,40 @@ def _build_fallback(mode: str, context: dict, focus: str | None = None) -> str:
     task_title = (task.get("title") or "").strip()
     task_description = (task.get("description") or "").strip()
     focus_text = (focus or "").strip()
-    todos = _build_task_specific_todos(task, focus_text)
-    numbered_todos = "\n".join(f"{idx}. {todo}" for idx, todo in enumerate(todos[:7], start=1))
+    # Fallback generator: provide simple safe outputs when the model call fails.
+    task = context.get("task") or {}
+    task_title = (task.get("title") or "").strip()
+    task_description = (task.get("description") or "").strip()
+    focus_text = (focus or "").strip()
 
-    if mode == "task_chat":
+    if mode == "context_to_todos":
         if not task_title:
-            return (
-                "Open a task first, then ask me for a plan, checklist, summary, or advice. "
-                "I can only help with the task currently in focus."
-            )
-        return (
-            f"Summary\n"
-            f"You are working on '{task_title}'. "
-            f"From your message, the useful focus is: {_extract_focus_topic(focus_text, task)}. "
-            f"The task brief says: {task_description or 'no detailed description was provided, so confirm the expected deliverable with the leader'}.\n\n"
-            "Todo list\n"
-            f"{numbered_todos}\n\n"
-            "Advice\n"
-            "Keep this as a design/planning task first. Produce a clear outline or diagram before implementation, then ask your leader to confirm the architecture direction."
-        )
+            return "Open a task first so I can extract todos from your pasted text."
+        # Prefer explicit lines in the pasted text
+        lines = [ln.strip('-•* \t ') for ln in focus_text.splitlines() if ln.strip()]
+        if lines:
+            return "\n".join(f"{i+1}. {l}" for i, l in enumerate(lines[:10]))
+        # Fallback: break task description into simple actions
+        if task_description:
+            sentences = [s.strip() for s in task_description.split('.') if s.strip()]
+            return "\n".join(f"{i+1}. {s}" for i, s in enumerate(sentences[:6]))
+        return "1. Review the pasted content and extract specific actionable steps.\n2. Turn each action into a single-sentence todo.\n3. Prioritize and assign owners/dates."
 
-    if mode == "timeline_plan":
+    if mode == "buddy_checkin":
+        open_tasks = context.get("open_tasks") or []
+        commits = context.get("member_commits") or []
+        conflicts = context.get("relevant_conflicts") or []
         if task_title:
             return (
-                f"1. Today: Review '{task_title}' and confirm the exact outcome you need to deliver.\n"
-                f"2. Today: Use the description to scope the work: {task_description or 'no description provided'}.\n"
-                "3. Tomorrow: Complete the first concrete subtask and check it against the requirements.\n"
-                "4. This week: Push progress in small increments and keep status updated.\n"
-                "5. End of week: Verify the task is ready to close or identify the final blocker."
+                f"You're working on '{task_title}' (status: {task.get('status') or 'unknown'}). "
+                f"You have {len(commits)} recent matching commit(s) and {len(conflicts)} open conflict(s) involving you. "
+                "Focus on the highest-priority overdue item and make one small commit today."
             )
         if not open_tasks:
-            return (
-                "1. Today: No assigned open tasks are in your queue.\n"
-                "2. Today: Sync with your leader and pick one next task from backlog.\n"
-                "3. Tomorrow: Confirm due dates and priorities before starting work.\n"
-                "4. This week: Push at least one meaningful commit tied to your selected task.\n"
-                "5. End of week: Review conflicts and update task status with evidence."
-            )
-        lines = []
-        for idx, task in enumerate(open_tasks[:5], start=1):
-            lines.append(f"{idx}. {_format_due(task.get('due_date'))}: Work on '{task.get('title') or 'Untitled task'}' and update status after progress.")
-        while len(lines) < 5:
-            lines.append(f"{len(lines)+1}. Today: Review remaining backlog and split large tasks into smaller deliverables.")
-        return "\n".join(lines)
+            return "No open tasks found. Ask your leader to assign one so I can give a focused check-in."
+        return "Check your top open task, pick one concrete next step, and commit progress today."
 
-    if mode == "status_summary":
-        return (
-            f"1. GitHub status: You have {len(commits)} recent matching commit(s); project has {open_issues_count} open issue(s) and {open_pr_count} open PR(s).\n"
-            f"2. Conflict status: {len(conflicts)} open conflict(s) currently involve you.\n"
-            "3. Main risk: Open conflicts and unfinished tasks can cause deadline drift if not handled in order.\n"
-            "4. Next best action: Resolve one blocker, then complete and update the highest-priority due task."
-        )
-
-    if mode == "todo_list":
-        return (
-            "Could not generate the todo list right now. "
-            "Please try again later or ask the assistant again with a shorter request."
-        )
-
-    if not open_tasks:
-        return (
-            "1. Review backlog with your leader and get one concrete task assigned today.\n"
-            "2. Align due dates and acceptance criteria before implementation starts.\n"
-            "3. Push at least one commit linked to the selected task and update progress status.\n"
-            "4. Check open conflicts and clear blockers that could delay execution.\n"
-            "5. Post an end-of-day update with what was done and what remains."
-        )
-
-    lines = [
-        f"{idx}. {todo}" for idx, todo in enumerate(todos[:6], start=1)
-    ]
-    return "\n".join(lines)
+    return "I couldn't generate a fallback response; please try again with a focused paste or open a task."
 
 
 async def stream_steps_for_member(
@@ -525,14 +424,6 @@ async def stream_steps_for_member(
             "due_date": task_due_date,
         }
 
-    if selected_mode == "task_chat" and _is_off_scope_request(focus):
-        refusal = (
-            "I can't do that for you. I can help you understand this task, break it into a todo list, "
-            "make a plan, identify blockers, or suggest how to approach it step by step."
-        )
-        yield refusal
-        return
-
     prompt = _build_member_prompt(context, selected_mode, focus)
 
     try:
@@ -552,27 +443,28 @@ async def stream_steps_for_member(
         log = logging.getLogger(__name__)
         log.warning("Gemini step stream failed: %s", exc)
 
-        # If it was a quota error, try once with lite model before failing.
-        if is_quota_error(exc):
-            fallback_model = get_fallback_model(PRO_MODEL)
-            log.info(f"Retrying with {fallback_model} due to quota error")
-            try:
-                async with asyncio.timeout(AI_STREAM_TIMEOUT_SECONDS):
-                    resp = await client.aio.models.generate_content_stream(
-                        model=fallback_model,
-                        contents=prompt,
-                        config=pro_config
-                    )
-                    async for chunk in resp:
-                        text = getattr(chunk, "text", None) or getattr(chunk, "content", None) or ''
-                        if text:
-                            yield text
-                    return
-            except Exception as inner_exc:
-                log.warning(f"Fallback to {fallback_model} also failed: {inner_exc}")
-
-        if selected_mode != "task_chat":
-            raise RuntimeError("Could not generate the steps right now. Please try again later.")
+            # If it was a quota error, try once with lite model before raising an explicit error.
+            if is_quota_error(exc):
+                fallback_model = get_fallback_model(PRO_MODEL)
+                log.info(f"Retrying with {fallback_model} due to quota error")
+                try:
+                    async with asyncio.timeout(AI_STREAM_TIMEOUT_SECONDS):
+                        resp = await client.aio.models.generate_content_stream(
+                            model=fallback_model,
+                            contents=prompt,
+                            config=pro_config
+                        )
+                        async for chunk in resp:
+                            text = getattr(chunk, "text", None) or getattr(chunk, "content", None) or ''
+                            if text:
+                                yield text
+                        return
+                except Exception as inner_exc:
+                    log.warning(f"Fallback to {fallback_model} also failed: {inner_exc}")
+                    if is_quota_error(inner_exc):
+                        raise inner_exc
+            yield fallback_text[i:i+chunk_size]
+            await asyncio.sleep(0.05)
 
 
 async def generate_steps_for_member(
