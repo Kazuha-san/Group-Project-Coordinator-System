@@ -77,13 +77,14 @@ app = FastAPI(title=os.environ.get("APP_NAME", "Project API"), version=os.enviro
 # CORS — allows the React frontend to talk to this backend
 # Note: GitHub Actions agent trigger endpoints do NOT require CORS headers
 # because they are server-to-server calls via curl, not browser calls.
-PRODUCTION_FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://nexusconnect-project-management.vercel.app")
-frontend_origins = os.environ.get("FRONTEND_URL", PRODUCTION_FRONTEND_URL)
+raw_frontend_url = os.environ.get("FRONTEND_URL", "").strip()
+PRODUCTION_FRONTEND_URL = raw_frontend_url.rstrip("/") if raw_frontend_url else "https://nexusconnect-project-management.vercel.app"
+frontend_origins = raw_frontend_url if raw_frontend_url else PRODUCTION_FRONTEND_URL
 
 if frontend_origins.strip() == "*":
     allow_origins = ["*"]
 else:
-    allow_origins = [u.strip() for u in frontend_origins.split(",") if u.strip()]
+    allow_origins = [u.strip().rstrip("/") for u in frontend_origins.split(",") if u.strip()]
 
 dev_origins = [
     PRODUCTION_FRONTEND_URL,
@@ -99,8 +100,9 @@ dev_origins = [
     "http://127.0.0.1:5174/",
 ]
 for origin in dev_origins:
-    if origin not in allow_origins:
-        allow_origins.append(origin)
+    normalized_origin = origin.rstrip("/")
+    if normalized_origin not in allow_origins:
+        allow_origins.append(normalized_origin)
 
 app.add_middleware(
     CORSMiddleware,
