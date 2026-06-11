@@ -22,8 +22,8 @@ import os
 from fastapi import Header
 
 router = APIRouter()
-AI_REQUEST_TIMEOUT_SECONDS = float(os.environ.get("AI_REQUEST_TIMEOUT_SECONDS", "25"))
-AI_STREAM_TIMEOUT_SECONDS = float(os.environ.get("AI_STREAM_TIMEOUT_SECONDS", "45"))
+AI_REQUEST_TIMEOUT_SECONDS = float(os.environ.get("AI_REQUEST_TIMEOUT_SECONDS", "60"))
+AI_STREAM_TIMEOUT_SECONDS = float(os.environ.get("AI_STREAM_TIMEOUT_SECONDS", "60"))
 
 def verify_trigger_secret(x_trigger_secret: str):
     expected = os.environ.get("TRIGGER_SECRET")
@@ -150,6 +150,52 @@ async def stream_steps(
             yield f"\n[ERROR] {str(exc)}"
 
     return StreamingResponse(streamer(), media_type="text/plain; charset=utf-8")
+
+
+@router.get("/steps/generate/{project_id}/{user_id}")
+@limiter.limit("6/minute")
+async def generate_steps(
+    request: Request,
+    project_id: str,
+    user_id: str,
+    focus: str | None = Query(None),
+    mode: str | None = Query(None),
+    task_id: str | None = Query(None),
+    task_title: str | None = Query(None),
+    task_description: str | None = Query(None),
+    task_status: str | None = Query(None),
+    task_due_date: str | None = Query(None),
+    current_user: dict = Depends(get_current_user),
+):
+    if user_id != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="You can only generate steps for yourself")
+
+    try:
+        result = await asyncio.wait_for(
+            generate_steps_for_member(
+                project_id,
+                user_id,
+                focus,
+                mode,
+                task_id,
+                task_title,
+                task_description,
+                task_status,
+                task_due_date,
+            ),
+            timeout=AI_REQUEST_TIMEOUT_SECONDS,
+        )
+        return JSONResponse(content={"text": result})
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="AI generation timed out. Please try again in a moment.")
+    except Exception as exc:
+        if _is_gemini_overload(exc):
+            return JSONResponse(content={
+                "text": "",
+                "service_unavailable": True,
+                "message": "Gemini AI is temporarily overloaded. This is a free-tier limitation — please try again in a moment.",
+            })
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @router.get("/deadline/{project_id}")

@@ -422,6 +422,37 @@ export const aiApi = {
       timeoutMs: AI_STREAM_TIMEOUT_MS,
     })
   },
+    async generateSteps(projectId, userId, options = {}) {
+      if (isAtDailyLimit(projectId)) {
+        throw new Error('Daily call limit reached for today.')
+      }
+      const token = await getToken()
+      const params = new URLSearchParams()
+      const focus = (options.focus || '').trim()
+      const mode = (options.mode || '').trim()
+      const taskTitle = (options.taskTitle || '').trim()
+      const taskDescription = (options.taskDescription || '').trim()
+      const taskStatus = (options.taskStatus || '').trim()
+      const taskDueDate = (options.taskDueDate || '').trim()
+      const taskId = (options.taskId || '').trim()
+      if (focus) params.set('focus', focus)
+      if (mode) params.set('mode', mode)
+      if (taskId) params.set('task_id', taskId)
+      if (taskTitle) params.set('task_title', taskTitle)
+      if (taskDescription) params.set('task_description', taskDescription)
+      if (taskStatus) params.set('task_status', taskStatus)
+      if (taskDueDate) params.set('task_due_date', taskDueDate)
+      const query = params.toString() ? `?${params.toString()}` : ''
+      const cooldownKey = `AI_GENERATE:${projectId}:${userId}`
+      ensureCooldown(cooldownKey, AI_COOLDOWN_MS)
+      const res = await request(`/api/agents/steps/generate/${projectId}/${userId}${query}`, {
+        headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+        timeoutMs: API_TIMEOUT_MS,
+      })
+      // increment daily usage only on success
+      incrementDailyUsage(projectId)
+      return res
+    },
 }
 
 // ─────────────────────────────────────────────

@@ -1,9 +1,3 @@
-# """
-# step_generator.py — AI Step Generator Agent
-# Uses Gemini 2.5 Pro (better reasoning) with streaming for live typing effect.
-# Triggered on dashboard load or manually by member.
-
-
 """step_generator.py — AI Step Generator Agent
 
 Provides streaming step suggestions for a project member using the shared
@@ -352,7 +346,10 @@ def _build_member_prompt(context: dict, mode: str, focus: str | None = None) -> 
         ),
         "todo_list": (
             "Goal: Generate a practical todo checklist for the selected task and context. "
-            "Output exactly 6 numbered todo items, each short and checkbox-ready."
+            "Output exactly 6 numbered todo items, each short and checkbox-ready. "
+            "Use the heading 'Todo list:' before the list and 'Reasoning:' before the paragraph. "
+            "Return only the list and the reasoning paragraph, with no extra commentary or formatting. "
+            "After the list, include one short reasoning paragraph explaining why these items help complete the task."
         ),
     }
 
@@ -470,32 +467,9 @@ def _build_fallback(mode: str, context: dict, focus: str | None = None) -> str:
         )
 
     if mode == "todo_list":
-        if task_title:
-            return (
-                f"1. Read '{task_title}' carefully and restate the expected deliverable in your own words.\n"
-                f"2. Break '{task_title}' into 3 concrete subtasks using the description as your scope guide.\n"
-                "3. Implement the first subtask and verify the result against the task description.\n"
-                "4. Add or update validation so the work matches the task requirements.\n"
-                "5. Commit and push progress with a message that names the task.\n"
-                "6. Update the task status and leave a short note about blockers or next steps."
-            )
-        if not open_tasks:
-            return (
-                "1. Confirm the exact deliverable with your leader.\n"
-                "2. Define acceptance criteria for the deliverable.\n"
-                "3. Create implementation subtasks with clear owners.\n"
-                "4. Implement the first subtask and validate output.\n"
-                "5. Commit and push your progress with a clear message.\n"
-                "6. Update task status and leave a short progress note."
-            )
-        primary_title = open_tasks[0].get("title") or "current task"
         return (
-            f"1. Break '{primary_title}' into 3 concrete subtasks.\n"
-            "2. Implement the first subtask and verify the result.\n"
-            "3. Add/update tests or validation for the changed behavior.\n"
-            "4. Commit and push code with a task-specific message.\n"
-            "5. Resolve blockers or conflicts that affect completion.\n"
-            "6. Update status and post a brief end-of-session summary."
+            "Could not generate the todo list right now. "
+            "Please try again later or ask the assistant again with a shorter request."
         )
 
     if not open_tasks:
@@ -578,7 +552,7 @@ async def stream_steps_for_member(
         log = logging.getLogger(__name__)
         log.warning("Gemini step stream failed: %s", exc)
 
-        # If it was a quota error, try once with lite model before falling back to text
+        # If it was a quota error, try once with lite model before failing.
         if is_quota_error(exc):
             fallback_model = get_fallback_model(PRO_MODEL)
             log.info(f"Retrying with {fallback_model} due to quota error")
@@ -597,12 +571,8 @@ async def stream_steps_for_member(
             except Exception as inner_exc:
                 log.warning(f"Fallback to {fallback_model} also failed: {inner_exc}")
 
-        fallback_text = _build_fallback(selected_mode, context, focus)
-
-        chunk_size = 15
-        for i in range(0, len(fallback_text), chunk_size):
-            yield fallback_text[i:i+chunk_size]
-            await asyncio.sleep(0.05)
+        if selected_mode != "task_chat":
+            raise RuntimeError("Could not generate the steps right now. Please try again later.")
 
 
 async def generate_steps_for_member(

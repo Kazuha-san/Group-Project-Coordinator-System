@@ -14,10 +14,10 @@ export function incrementDailyUsage(projectId) {
   return current + 1
 }
 
-export function isAtDailyLimit(projectId, limit = 10) {
+export function isAtDailyLimit(projectId, limit = 30) {
   return getDailyUsage(projectId) >= limit
 }
 
-export function getDailyRemaining(projectId, limit = 10) {
+export function getDailyRemaining(projectId, limit = 30) {
   return Math.max(0, limit - getDailyUsage(projectId))
 }

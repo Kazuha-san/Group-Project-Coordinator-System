@@ -22,34 +22,98 @@ function writeLocalJson(key, value) {
 }
 
 function parseStepSuggestions(rawText) {
-  const todoSectionMatch = rawText.match(/todo list\s*([\s\S]*?)(?:\n\s*advice\b|\n\s*summary\b|$)/i)
-  const sourceText = todoSectionMatch ? todoSectionMatch[1] : rawText
+  if (!rawText) return []
 
-  return sourceText
-    .split(/\n+/)
-    .map(line => line.trim())
-    .filter(Boolean)
+  const todoSectionMatch = rawText.match(/todo list\s*([\s\S]*?)(?:\n\s*reasoning\b|\n\s*advice\b|\n\s*summary\b|$)/i)
+  const sourceText = todoSectionMatch ? todoSectionMatch[1] : rawText
+  const normalizedText = sourceText.replace(/\r\n/g, '\n').trim()
+  let lines = normalizedText.split(/\n+/).map(line => line.trim()).filter(Boolean)
+
+  if (lines.length === 1) {
+    const inlineSplit = normalizedText.split(/(?=\d+[.)]\s+)/g)
+    if (inlineSplit.length > 1) {
+      lines = inlineSplit.map(line => line.trim()).filter(Boolean)
+    }
+  }
+
+  const parsedSteps = lines
     .map(line => line.replace(/^[-*]\s*/, ''))
     .map(line => {
       const numberedMatch = line.match(/^\d+[.)]\s*(.*)$/)
-      const content = numberedMatch ? numberedMatch[1].trim() : line
-
-      if (!numberedMatch && /^(summary|todo list|advice|here are|here's|below are|your personalized|suggested next steps)/i.test(content)) {
-        return null
-      }
-
-      const splitIndex = content.search(/[:–—-]/)
-
+      if (!numberedMatch) return null
+      const content = numberedMatch[1].trim()
+      const splitIndex = content.search(/\s*[:–—]\s*/)
       if (splitIndex > 0) {
         return {
           title: content.slice(0, splitIndex).replace(/\*\*/g, '').trim(),
           description: content.slice(splitIndex + 1).replace(/\*\*/g, '').trim(),
         }
       }
-
       return { title: content.replace(/\*\*/g, '').trim(), description: '' }
     })
     .filter(step => step && step.title)
+
+  if (parsedSteps.length > 0) {
+    return parsedSteps
+  }
+
+  const inlineItems = normalizedText.split(/(?=\d+[.)]\s+)/g)
+  return inlineItems
+    .map(item => item.trim())
+    .filter(Boolean)
+    .map(line => {
+      const numberedMatch = line.match(/^\d+[.)]\s*(.*)$/)
+      if (!numberedMatch) return null
+      const content = numberedMatch[1].trim()
+      const splitIndex = content.search(/[:–—-]/)
+      if (splitIndex > 0) {
+        return {
+          title: content.slice(0, splitIndex).replace(/\*\*/g, '').trim(),
+          description: content.slice(splitIndex + 1).replace(/\*\*/g, '').trim(),
+        }
+      }
+      return { title: content.replace(/\*\*/g, '').trim(), description: '' }
+    })
+    .filter(step => step && step.title)
+}
+
+function extractAiSuggestionReasoning(rawText) {
+  if (!rawText) return ''
+
+  const normalizedText = rawText.replace(/\r\n/g, '\n').trim()
+  const lines = normalizedText.split(/\n+/).map(line => line.trim()).filter(Boolean)
+
+  const reasoningHeaderIndex = lines.findIndex(line => /^reasoning[:\-]?/i.test(line))
+  if (reasoningHeaderIndex >= 0) {
+    const headerLine = lines[reasoningHeaderIndex]
+    const sameLineMatch = headerLine.match(/^reasoning[:\-]?\s*(.*)$/i)
+    if (sameLineMatch && sameLineMatch[1]) {
+      return sameLineMatch[1].trim()
+    }
+
+    const reasoningLines = lines.slice(reasoningHeaderIndex + 1)
+      .filter(line => !/^\d+[.)]\s+/i.test(line))
+    if (reasoningLines.length) {
+      return reasoningLines.join(' ').trim()
+    }
+  }
+
+  const stepEndIndex = lines.reduce((lastIndex, line, idx) => {
+    if (/^\d+[.)]\s+/.test(line) || /^[-*]\s+/.test(line)) {
+      return idx
+    }
+    return lastIndex
+  }, -1)
+
+  if (stepEndIndex >= 0 && stepEndIndex < lines.length - 1) {
+    const afterSteps = lines.slice(stepEndIndex + 1)
+      .filter(line => !/^(summary|todo list|advice|reasoning|explanation|here are|here's|below are|your personalized|suggested next steps|next steps)/i.test(line))
+    if (afterSteps.length) {
+      return afterSteps.join(' ').trim()
+    }
+  }
+
+  return 'These steps are designed to clarify the task, break it into concrete actions, and keep progress aligned with the task requirements.'
 }
 
 function formatDueDate(value) {
@@ -70,6 +134,7 @@ export default function AssignedTasks() {
   const [stepMessages, setStepMessages] = useState([])
   const [stepLoading, setStepLoading] = useState(false)
   const [stepError, setStepError] = useState('')
+  const [aiSuggestedReasoning, setAiSuggestedReasoning] = useState('')
   const dailyRemaining = projectId ? getDailyRemaining(projectId) : 0
   const [todoDraft, setTodoDraft] = useState('')
   const [taskTodoMap, setTaskTodoMap] = useState(() => readLocalJson(TASK_TODOS_KEY, {}))
@@ -115,12 +180,8 @@ export default function AssignedTasks() {
     setStepSuggestions([])
     setStepError('')
     setStepPrompt('')
-    setStepMessages([
-      {
-        role: 'assistant',
-        content: 'I can help summarize this task, make a plan, create a todo list, or suggest next steps. Ask me about the task you have open.',
-      },
-    ])
+    setAiSuggestedReasoning('')
+    setStepMessages([])
   }, [])
 
   const selectedTaskTodos = useMemo(() => {
@@ -138,8 +199,8 @@ export default function AssignedTasks() {
   }, [stepMessages])
 
   const canAddAiTodos = useMemo(() => {
-    return /todo list/i.test(latestAssistantMessage) && parseStepSuggestions(latestAssistantMessage).length > 0
-  }, [latestAssistantMessage])
+    return stepSuggestions.length > 0
+  }, [stepSuggestions])
 
   const todoStats = useMemo(() => {
     const total = selectedTaskTodos.length
@@ -264,7 +325,9 @@ export default function AssignedTasks() {
       accumulated += decoder.decode()
       const finalText = accumulated.trim()
       setStepText(finalText)
-      setStepSuggestions(parseStepSuggestions(finalText))
+      const parsed = parseStepSuggestions(finalText)
+      setStepSuggestions(parsed)
+      // keep stepMessages history for backward compatibility if needed
       setStepMessages(prev => [...prev, { role: 'assistant', content: finalText || 'I could not generate a response for this task.' }])
     } catch (err) {
       setStepError(err.message || 'Failed to generate step suggestions.')
@@ -275,6 +338,46 @@ export default function AssignedTasks() {
       setStepLoading(false)
     }
   }, [getTaskDescription, projectId, selectedTask, user?.id])
+
+  const generateStepSuggestions = useCallback(async () => {
+    if (!projectId || !user?.id || !selectedTask) return
+    setStepLoading(true)
+    setStepError('')
+
+    try {
+      if (dailyRemaining === 0) throw new Error('Daily AI call limit reached for today.')
+
+      const res = await aiApi.generateSteps(projectId, user.id, {
+        mode: 'todo_list',
+        taskId: selectedTask?.id || '',
+        taskTitle: selectedTask?.title || '',
+        taskDescription: getTaskDescription(selectedTask),
+        taskStatus: selectedTask?.done ? 'done' : 'active',
+        taskDueDate: selectedTask?.due_date || '',
+      })
+
+      const text = (res && res.text) ? res.text : ''
+      const finalText = (typeof text === 'string' ? text : JSON.stringify(text || ''))
+      const parsed = parseStepSuggestions(finalText)
+      if (!parsed.length) {
+        throw new Error('Could not generate the todo list. Please try again later.')
+      }
+      const reasoning = extractAiSuggestionReasoning(finalText)
+
+      setStepText(finalText)
+      setStepSuggestions(parsed)
+      setAiSuggestedReasoning(reasoning)
+      setStepMessages(prev => [...prev, { role: 'assistant', content: finalText || 'I could not generate a response for this task.' }])
+    } catch (err) {
+      setStepError(err.message || 'Failed to generate step suggestions.')
+      setStepText('')
+      setStepSuggestions([])
+      setAiSuggestedReasoning('')
+      setStepMessages(prev => [...prev, { role: 'assistant', content: 'I could not generate a task response right now. Please try again.' }])
+    } finally {
+      setStepLoading(false)
+    }
+  }, [dailyRemaining, getTaskDescription, projectId, selectedTask, user?.id])
 
   const applyGeneratedTodos = useCallback(() => {
     if (!selectedTask?.id) return
@@ -380,7 +483,7 @@ export default function AssignedTasks() {
     setSelectedTask(null)
   }, [])
 
-  const canAskForPlan = Boolean(projectId && user?.id)
+  const canGenerateSuggestions = Boolean(projectId && user?.id && selectedTask)
 
   return (
     <div className="p-4 md:p-8 min-h-screen">
@@ -689,71 +792,81 @@ export default function AssignedTasks() {
                   </div>
                 ) : (
                   <div className="space-y-5">
-                    <div className="max-h-[420px] overflow-y-auto space-y-3 pr-1">
-                      {stepMessages.map((message, index) => {
-                        const hasTodoList = message.role === 'assistant' && /todo list/i.test(message.content) && parseStepSuggestions(message.content).length > 0
-                        return (
-                          <div
-                            key={`${message.role}-${index}`}
-                            className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                          >
-                            <div
-                              className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-6 whitespace-pre-wrap ${
-                                message.role === 'user'
-                                  ? 'bg-[#3525cd] text-white'
-                                  : 'bg-[#f2f3ff] text-[#131b2e] border border-[#dae2fd]'
-                              }`}
-                            >
-                              <div className="flex flex-col gap-3">
-                                <div>{message.content}</div>
-                                {hasTodoList && (
-                                  <button
-                                    type="button"
-                                    onClick={() => applyGeneratedTodosFromMessage(message.content)}
-                                    className="inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg bg-[#3525cd] text-white text-xs font-semibold hover:bg-[#4f46e5] transition-colors self-start"
-                                  >
-                                    <span className="material-symbols-outlined text-[14px]">playlist_add</span>
-                                    Add to list
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        )
-                      })}
-                      {stepLoading && stepText && (
-                        <div className="flex justify-start">
-                          <div className="max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-6 whitespace-pre-wrap bg-[#f2f3ff] text-[#131b2e] border border-[#dae2fd]">
-                            {stepText}
-                          </div>
+                    <div className="max-h-[420px] overflow-y-auto flex flex-col space-y-3 pr-1">
+                      {stepMessages.map((message, idx) => (
+                        <div
+                          key={`chat-${idx}`}
+                          className={`max-w-[85%] rounded-3xl px-4 py-3 text-sm leading-6 ${message.role === 'assistant' ? 'bg-[#f2f3ff] text-[#131b2e] self-start border border-[#dae2fd]' : 'bg-[#eef4ff] text-[#131b2e] self-end border border-[#d6e4ff]'}`}
+                        >
+                          {message.content}
+                        </div>
+                      ))}
+
+                      {stepLoading && (
+                        <div className="rounded-xl border border-[#dae2fd] bg-[#f2f3ff] p-4 text-sm text-[#515f74]">
+                          Thinking about the task you have open...
                         </div>
                       )}
                     </div>
 
-                    <div className="flex gap-2 border border-[#c7c4d8] rounded-2xl bg-white p-2">
-                      <input
-                        value={stepPrompt}
-                        onChange={e => setStepPrompt(e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter' && !e.shiftKey) {
-                            e.preventDefault()
-                            loadStepSuggestions(stepPrompt)
-                          }
-                        }}
-                        placeholder="Ask for a plan, todo list, summary, blockers, or advice..."
-                        className="flex-1 px-3 py-2 text-sm text-[#131b2e] focus:outline-none"
-                      />
-                      <div className="flex items-center gap-3">
-                        <button
-                          type="button"
-                          disabled={!canAskForPlan || stepLoading || !stepPrompt.trim() || dailyRemaining === 0}
-                          onClick={() => loadStepSuggestions(stepPrompt)}
-                          className="h-10 w-10 rounded-xl bg-[#3525cd] text-white flex items-center justify-center hover:bg-[#4f46e5] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
-                          aria-label="Send message"
-                        >
-                          <span className="material-symbols-outlined text-[20px]">send</span>
-                        </button>
+                    {stepSuggestions.length > 0 && (
+                      <div className="rounded-3xl border border-[#dae2fd] bg-[#fcfcff] p-4 space-y-3">
+                        <div className="text-sm font-semibold text-[#131b2e]">AI suggested todo list</div>
+                        <ul className="list-disc list-inside space-y-2 text-sm text-[#464555]">
+                          {stepSuggestions.map((item, idx) => (
+                            <li key={idx} className="space-y-1">
+                              <span className="font-semibold text-[#131b2e]">{item.title}</span>
+                              {item.description && <div className="text-sm text-[#515f74]">{item.description}</div>}
+                            </li>
+                          ))}
+                        </ul>
                       </div>
+                    )}
+
+                    {canAddAiTodos && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e2e7ff] bg-[#fbfbff] p-3">
+                        <div className="text-sm text-[#515f74]">AI returned a todo list for this task.</div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={applyGeneratedTodos}
+                            className="px-3 py-2 rounded-xl bg-[#3525cd] text-white text-sm hover:bg-[#4f46e5]"
+                          >
+                            Add suggested todos
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStepText('')
+                              setStepSuggestions([])
+                              setAiSuggestedReasoning('')
+                              setStepMessages([stepMessages[0]])
+                            }}
+                            className="px-3 py-2 rounded-xl border border-[#e2e7ff] text-[#464555] text-sm hover:bg-[#f7f7ff]"
+                          >
+                            Clear AI response
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {aiSuggestedReasoning && (
+                      <div className="rounded-3xl border border-[#dae2fd] bg-[#f8f8ff] p-4 text-sm text-[#131b2e] shadow-sm">
+                        <div className="text-xs uppercase tracking-[0.18em] text-[#656f8a] mb-2">AI reasoning</div>
+                        <p>{aiSuggestedReasoning}</p>
+                      </div>
+                    )}
+
+                    <div className="flex gap-2 border border-[#c7c4d8] rounded-2xl bg-white p-2">
+                      <button
+                        type="button"
+                        disabled={stepLoading}
+                        onClick={() => generateStepSuggestions()}
+                        className="flex-1 h-10 rounded-xl bg-[#3525cd] text-white flex items-center justify-center gap-2 hover:bg-[#4f46e5] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                      >
+                        <span className="material-symbols-outlined text-[18px]">playlist_add_check</span>
+                        Generate Todo List
+                      </button>
                     </div>
                   </div>
                 )}
