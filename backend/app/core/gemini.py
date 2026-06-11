@@ -25,7 +25,7 @@ client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 # ─── GEMINI MODEL CONFIGURATION ───────────────────────────
 # Primary models (confirmed working as of June 2026)
 FLASH_MODEL = "gemini-2.5-flash"       # Bottleneck, Summary, Conflict, Deadline
-PRO_MODEL = "gemini-3.5-flash"         # Step Generator, AI Assistant
+PRO_MODEL = "gemini-2.5-flash"         # Step Generator, AI Assistant
 
 # Lite fallbacks — used automatically if primary quota is exhausted
 FLASH_LITE_MODEL = "gemini-3.1-flash-lite"
