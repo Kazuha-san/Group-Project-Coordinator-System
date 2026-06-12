@@ -13,7 +13,7 @@ from datetime import date
 from typing import Optional
 
 from app.core.ai_utils import safe_generate_json, safe_generate_text
-from app.core.gemini import flash_config, FLASH_MODEL
+from app.core.gemini import flash_config, pro_config, FLASH_MODEL
 from app.core.supabase import db
 from app.core.agent_context import build_shared_context
 
@@ -65,13 +65,13 @@ def _build_prompt(
     ) if overdue_tasks else "- None"
     
     conflicts_text = "\n".join(
-        f'- [{c.get("type").upper()}] {c.get("description")} (raised by {c.get("raised_by")})'
+        f'- [{(c.get("type") or "unknown").upper()}] {c.get("description")} (raised by {c.get("raised_by")})'
         for c in open_conflicts[:5]  # Top 5
     ) if open_conflicts else "- None"
     
     bottlenecks_text = "\n".join(
-        f'- [{b.get("severity").upper()}] {b.get("title")}: {b.get("description", "")[:100]}'
-        for b in bottlenecks[:5]  # Top 5
+        f'- [{(b.get("severity") or "unknown").upper()}] {b.get("title")}: {b.get("description", "")[:100]}'
+        for b in bottlenecks[:5] if isinstance(b, dict)  # Top 5
     ) if bottlenecks else "- None detected"
     
     return f"""
@@ -173,10 +173,11 @@ async def run_leader_next_step_agent(project_id: str) -> Optional[str]:
         )
         
         # Call Gemini to generate a text response (not JSON)
+        # Use pro_config for text generation, not flash_config which forces JSON
         next_step = await safe_generate_text(
             FLASH_MODEL,
             prompt,
-            flash_config,
+            pro_config,
             fallback="Unable to generate guidance at this time. Review your project's bottlenecks and conflicts to identify the next priority."
         )
         

@@ -193,7 +193,30 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
     # Call Gemini using the centralized ai_utils wrapper
     logger.info("Sending prompt to Gemini for bottleneck analysis")
     bottlenecks = await safe_generate_json(FLASH_MODEL, prompt, flash_config, fallback=[])
-    
+
+    # Normalize Gemini's output. The model is asked for a JSON array, but it
+    # sometimes wraps the array in an object (e.g. {"bottlenecks": [...]}),
+    # returns a single object instead of a list, or returns something else
+    # entirely. Coerce all of these into a List[dict] so downstream code
+    # (which calls .get() on each item) never blows up.
+    if isinstance(bottlenecks, dict):
+        if isinstance(bottlenecks.get("bottlenecks"), list):
+            bottlenecks = bottlenecks["bottlenecks"]
+        elif bottlenecks:
+            # A single bottleneck object returned on its own
+            bottlenecks = [bottlenecks]
+        else:
+            bottlenecks = []
+    elif not isinstance(bottlenecks, list):
+        logger.warning(
+            "Unexpected bottlenecks type from Gemini for project %s: %s",
+            project_id, type(bottlenecks).__name__,
+        )
+        bottlenecks = []
+
+    # Drop any non-dict entries (e.g. if Gemini returned a list of strings)
+    bottlenecks = [b for b in bottlenecks if isinstance(b, dict)]
+
     logger.info("Bottleneck analysis result type: %s, length: %d", type(bottlenecks).__name__, len(bottlenecks) if isinstance(bottlenecks, list) else 0)
     if bottlenecks and isinstance(bottlenecks, list):
         logger.info("Sample bottleneck: %s", str(bottlenecks[0])[:200] if bottlenecks[0] else "Empty")
@@ -226,7 +249,7 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
     try:
         if bottlenecks:
             severities = ["low", "medium", "high"]
-            severity_vals = [b.get("severity", "low").lower() for b in bottlenecks]
+            severity_vals = [str(b.get("severity") or "low").lower() for b in bottlenecks]
             valid_sevs = [s for s in severity_vals if s in severities]
             max_sev = max(valid_sevs, key=severities.index) if valid_sevs else "low"
             
@@ -238,11 +261,14 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
         logger.warning("Failed to update periodic memory: %s", exc)
 
     # Store findings in periodic memory before returning
+    # NOTE: this duplicates the block above (also calls update_periodic_context
+    # with the same data) - left as-is to avoid changing behavior, just hardened.
     try:
         # Determine highest severity among bottlenecks
-        severities = [b.get('severity', 'low').lower() for b in bottlenecks]
         severity_order = ['low', 'medium', 'high']
-        max_sev = max(severities, key=lambda s: severity_order.index(s)) if severities else 'low'
+        severities = [str(b.get('severity') or 'low').lower() for b in bottlenecks]
+        valid_severities = [s for s in severities if s in severity_order]
+        max_sev = max(valid_severities, key=severity_order.index) if valid_severities else 'low'
         await update_periodic_context(project_id, 'bottleneck', {
             'findings': [b.get('description', b.get('title', '')) for b in bottlenecks],
             'severity': max_sev,
