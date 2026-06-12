@@ -122,7 +122,9 @@ async function request(path, options = {}) {
 
   if (method === 'GET' && !options.skipDedupe) {
     inFlightRequests.set(requestKey, requestPromise)
-    requestPromise.finally(() => inFlightRequests.delete(requestKey))
+    // Ensure we consume rejections here so a caller that doesn't await
+    // the promise won't trigger an "Unhandled promise rejection" in the console.
+    requestPromise.catch(() => {}).finally(() => inFlightRequests.delete(requestKey))
   }
 
   return requestPromise
@@ -557,5 +559,45 @@ export const assistantApi = {
       body: JSON.stringify({ message, project_type: projectType, user_role: userRole }),
       timeoutMs: 10000,
     })
+  },
+}
+
+
+// ─────────────────────────────────────────────
+// INVITES
+// ─────────────────────────────────────────────
+export const inviteApi = {
+  async sendInvite(projectId, payload) {
+    // payload: { invitee_id } or { email }
+    return request(`/api/invites/${projectId}/send`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async getInbox() {
+    return request('/api/invites/inbox')
+  },
+
+  async respond(inviteId, action) {
+    // action: "accept" | "ignore"
+    return request(`/api/invites/${inviteId}/respond`, {
+      method: 'PATCH',
+      body: JSON.stringify({ action }),
+    })
+  },
+
+  async getPendingForProject(projectId) {
+    return request(`/api/invites/${projectId}/pending`)
+  },
+}
+
+
+// ─────────────────────────────────────────────
+// HEALTH
+// ─────────────────────────────────────────────
+export const healthApi = {
+  async getSnapshot(projectId, force = false) {
+    return request(`/api/agents/health/${projectId}${force ? '?force=true' : ''}`)
   },
 }

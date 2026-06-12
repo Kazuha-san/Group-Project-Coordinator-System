@@ -20,7 +20,7 @@ from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 
-ALLOWED_MODES = {"buddy_checkin", "context_to_todos"}
+ALLOWED_MODES = {"buddy_checkin", "context_to_todos", "member_steps"}
 AI_STREAM_TIMEOUT_SECONDS = float(os.environ.get("AI_STREAM_TIMEOUT_SECONDS", "45"))
 
 
@@ -273,6 +273,11 @@ def _build_member_prompt(context: dict, mode: str, focus: str | None = None) -> 
             "Do not repeat the task title or description in your response. "
             "Focus ONLY on extracting or deriving actionable items from the pasted content."
         ),
+        "member_steps": (
+            "Output a numbered list of 4–6 concrete actionable steps the user should take on their selected task today, based on the project context, their open tasks, and their focus note. "
+            "Be specific — use task names, file types, or domain terms from the data. "
+            "Return a clean numbered list, no preamble."
+        ),
     }
 
     # For context-to-todos mode, lead with the raw pasted content so the model treats it as primary input.
@@ -443,28 +448,28 @@ async def stream_steps_for_member(
         log = logging.getLogger(__name__)
         log.warning("Gemini step stream failed: %s", exc)
 
-            # If it was a quota error, try once with lite model before raising an explicit error.
-            if is_quota_error(exc):
-                fallback_model = get_fallback_model(PRO_MODEL)
-                log.info(f"Retrying with {fallback_model} due to quota error")
-                try:
-                    async with asyncio.timeout(AI_STREAM_TIMEOUT_SECONDS):
-                        resp = await client.aio.models.generate_content_stream(
-                            model=fallback_model,
-                            contents=prompt,
-                            config=pro_config
-                        )
-                        async for chunk in resp:
-                            text = getattr(chunk, "text", None) or getattr(chunk, "content", None) or ''
-                            if text:
-                                yield text
-                        return
-                except Exception as inner_exc:
-                    log.warning(f"Fallback to {fallback_model} also failed: {inner_exc}")
-                    if is_quota_error(inner_exc):
-                        raise inner_exc
-            yield fallback_text[i:i+chunk_size]
-            await asyncio.sleep(0.05)
+        # If it was a quota error, try once with lite model before raising an explicit error.
+        if is_quota_error(exc):
+            fallback_model = get_fallback_model(PRO_MODEL)
+            log.info("Retrying with %s due to quota error", fallback_model)
+            try:
+                async with asyncio.timeout(AI_STREAM_TIMEOUT_SECONDS):
+                    resp = await client.aio.models.generate_content_stream(
+                        model=fallback_model,
+                        contents=prompt,
+                        config=pro_config
+                    )
+                    async for chunk in resp:
+                        text = getattr(chunk, "text", None) or getattr(chunk, "content", None) or ''
+                        if text:
+                            yield text
+                    return
+            except Exception as inner_exc:
+                log.warning("Fallback to %s also failed: %s", fallback_model, inner_exc)
+
+        # All attempts failed — yield deterministic fallback text
+        fallback_text = _build_fallback(selected_mode, context, focus)
+        yield fallback_text
 
 
 async def generate_steps_for_member(

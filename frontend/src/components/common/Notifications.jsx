@@ -41,31 +41,54 @@ export default function Notifications() {
   const navigate = useNavigate()
   const {
     notificationList,
+    inboxInvites,
     fetchNotifications,
+    fetchInbox,
     markNotificationRead,
     markAllNotificationsRead,
     unreadNotificationCount,
+    unreadInboxCount,
   } = useApp()
+
+  const inviteNotifications = useMemo(() => {
+    return (inboxInvites || []).map(invite => ({
+      id: `invite-${invite.id}`,
+      type: 'invite',
+      title: `${invite.users?.name || invite.users?.email || 'Someone'} invited you to ${invite.projects?.name || 'a project'}`,
+      message: invite.projects?.description || `Accept or ignore the invite in your inbox.`,
+      created_at: invite.created_at,
+      read: false,
+      isInvite: true,
+    }))
+  }, [inboxInvites])
 
   const filteredNotifications = useMemo(() => {
     const filter = FILTERS.find(item => item.id === activeFilter)
-    if (!filter || !filter.types.length) return notificationList
-    return notificationList.filter(notification => filter.types.includes(notification.type))
-  }, [activeFilter, notificationList])
+    const baseList = !filter || !filter.types.length
+      ? notificationList
+      : notificationList.filter(notification => filter.types.includes(notification.type))
+
+    if (filter?.id !== 'all') return baseList
+    return [...inviteNotifications, ...baseList]
+  }, [activeFilter, inviteNotifications, notificationList])
 
   const visibleNotifications = filteredNotifications.slice(0, limit)
-  const badgeText = unreadNotificationCount > 99 ? '99+' : unreadNotificationCount
+  const totalUnread = unreadNotificationCount + unreadInboxCount
+  const badgeText = totalUnread > 99 ? '99+' : totalUnread
 
   const openPanel = async () => {
     const nextOpen = !open
     setOpen(nextOpen)
     if (nextOpen) {
-      await fetchNotifications({ limit: 50 })
+      await Promise.all([
+        fetchNotifications({ limit: 50 }),
+        fetchInbox(),
+      ])
     }
   }
 
   const handleNotificationClick = async (notification) => {
-    if (!notification.read) {
+    if (!notification.read && !notification.isInvite) {
       await markNotificationRead(notification.id)
     }
     setOpen(false)
@@ -82,7 +105,7 @@ export default function Notifications() {
         aria-label="Notifications"
       >
         <span className="material-symbols-outlined">notifications</span>
-        {unreadNotificationCount > 0 && (
+        {totalUnread > 0 && (
           <span className="absolute right-0.5 top-0.5 min-w-5 h-5 rounded-full bg-[#ba1a1a] px-1 text-[10px] font-bold leading-5 text-white ring-2 ring-white">
             {badgeText}
           </span>

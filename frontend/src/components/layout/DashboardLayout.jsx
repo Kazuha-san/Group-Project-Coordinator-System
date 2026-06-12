@@ -5,10 +5,11 @@ import Notifications from '@/components/common/Notifications'
 import CreateProjectWizard from '@/components/common/CreateProjectWizard'
 import WhisperPanel from '@/components/common/WhisperPanel'
 import AIAssistantPulse from '@/components/common/AIAssistantPulse'
+import InboxPanel from '@/components/common/InboxPanel'
 import { useApp } from '@/contexts/AppContext'
 
 export default function DashboardLayout({ children, title = 'Nexus', navItems = [], projectName = '', headerActions = null }) {
-  const { user: currentUser, unreadWhisperCount } = useApp()
+  const { user: currentUser, unreadWhisperCount, unreadInboxCount, fetchInbox } = useApp()
   const safeUser = currentUser || { initials: '??', name: 'Team Member', role: 'Member' }
   const navigate = useNavigate()
   const location = useLocation()
@@ -16,6 +17,7 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [showCreateProject, setShowCreateProject] = useState(false)
   const [isWhisperOpen, setIsWhisperOpen] = useState(false)
+  const [isInboxOpen, setIsInboxOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('sidebarCollapsed')) || false
@@ -27,6 +29,12 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
   useEffect(() => {
     try { localStorage.setItem('sidebarCollapsed', JSON.stringify(collapsed)) } catch (e) {}
   }, [collapsed])
+
+  useEffect(() => {
+    fetchInbox()
+    const interval = setInterval(fetchInbox, 60000)
+    return () => clearInterval(interval)
+  }, [fetchInbox])
 
   return (
     <div className="bg-[#faf8ff] text-[#131b2e] font-sans min-h-screen overflow-x-hidden flex">
@@ -127,6 +135,18 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
                 </span>
               )}
             </button>
+            <button
+              onClick={() => setIsInboxOpen(true)}
+              className="relative p-2 text-[#464555] hover:bg-[#eaedff] hover:text-[#3525cd] rounded-full transition-colors flex items-center justify-center"
+              title="Invites Inbox"
+            >
+              <span className="material-symbols-outlined">inbox</span>
+              {unreadInboxCount > 0 && (
+                <span className="absolute top-0 right-0 w-4 h-4 bg-[#ba1a1a] text-white text-[10px] font-bold flex items-center justify-center rounded-full border-2 border-white">
+                  {unreadInboxCount > 9 ? '9+' : unreadInboxCount}
+                </span>
+              )}
+            </button>
             <Notifications />
             <UserDropdown user={currentUser} />
           </div>
@@ -139,6 +159,9 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
 
       {/* Create Project Wizard */}
       {showCreateProject && <CreateProjectWizard onClose={() => setShowCreateProject(false)} />}
+      
+      {/* Inbox Panel */}
+      <InboxPanel isOpen={isInboxOpen} onClose={() => setIsInboxOpen(false)} />
       
       {/* Whisper Panel */}
       <WhisperPanel isOpen={isWhisperOpen} onClose={() => setIsWhisperOpen(false)} projectId={projectId} />

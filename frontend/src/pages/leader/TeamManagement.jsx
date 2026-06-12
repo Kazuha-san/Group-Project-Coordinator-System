@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useMemo } from 'react'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
-import { teamApi, userApi } from '@/services/api'
+import { teamApi, userApi, inviteApi } from '@/services/api'
 import { supabase } from '@/lib/supabase'
 import useClickOutside from '@/hooks/useClickOutside'
 
@@ -147,18 +147,11 @@ export default function TeamManagement() {
     if (!email || !projectId) return
     setInviting(true)
     try {
-      const response = await teamApi.inviteByEmail(projectId, email)
-      showToast(`${email} has been invited!`, 'success')
+      const response = await inviteApi.sendInvite(projectId, { email })
+      showToast(`Invite sent to ${email}`, 'success')
       setShowInvite(false)
       setInviteEmail('')
       setInviteSuggestions([])
-      
-      // Refresh the team members list so the UI updates (no full reload)
-      try {
-        await fetchMembers(projectId)
-      } catch (err) {
-        console.error('Failed to refresh members after invite:', err)
-      }
     } catch (err) {
       const msg = err.message?.includes('already') ? 'User is already a member.' : 'Failed to invite user.'
       showToast(msg, 'error')

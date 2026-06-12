@@ -130,6 +130,27 @@ async def poll_project_summaries() -> None:
             continue
 
 
+async def poll_project_health() -> None:
+    """Run the health agent for every project (scheduled job)."""
+    from app.agents.health_agent import run_health_agent
+
+    try:
+        result = db.table("projects").select("id").execute()
+        projects = result.data or []
+    except Exception:
+        return
+
+    for project in projects:
+        try:
+            await run_health_agent(project["id"])
+        except Exception:
+            continue
+
+    import logging
+    log = logging.getLogger(__name__)
+    log.info("Health agent completed for %d projects", len(projects))
+
+
 async def rebuild_all_project_memories() -> None:
     """Rebuild the realtime context for every project (scheduled job)."""
     from app.core.memory import rebuild_realtime_context

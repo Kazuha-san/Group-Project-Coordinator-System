@@ -50,13 +50,15 @@ async def lifespan(app: FastAPI):
             # Drive snapshot polling once per day
             scheduler.add_job(drive_poll_all_projects, "interval", hours=24, id="drive_poll_all_projects", replace_existing=True)
             # Run bottleneck analysis once per day across projects
-            from app.core.scheduler import poll_project_bottlenecks, poll_project_deadlines, poll_project_summaries, rebuild_all_project_memories
+            from app.core.scheduler import poll_project_bottlenecks, poll_project_deadlines, poll_project_summaries, rebuild_all_project_memories, poll_project_health
             scheduler.add_job(rebuild_all_project_memories, "interval", hours=24, id="memory_rebuild_all_projects", replace_existing=True)
             scheduler.add_job(poll_project_bottlenecks, "interval", hours=24, id="bottleneck_poll_all_projects", replace_existing=True)
             # Refresh shared project timelines once per day
             scheduler.add_job(poll_project_deadlines, "interval", hours=24, id="deadline_poll_all_projects", replace_existing=True)
             # Run daily summaries once per day
             scheduler.add_job(poll_project_summaries, "interval", hours=24, id="summary_poll_all_projects", replace_existing=True)
+            # Run health analysis once per day
+            scheduler.add_job(poll_project_health, "interval", hours=24, id="health_poll_all_projects", replace_existing=True)
             from app.core.scheduler import verify_pending_completions
             scheduler.add_job(verify_pending_completions, "interval", hours=24, id="verify_pending_completions", replace_existing=True)
             scheduler.start()
@@ -128,7 +130,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 # Import route modules after limiter is available to avoid circular imports
 from app.api.routes import notifications
-from app.api.routes import communications, conflicts, github, projects, tasks, drive_routes
+from app.api.routes import communications, conflicts, github, projects, tasks, drive_routes, invites
 from app.api.routes import agents as agents_router
 from app.api.routes.users import router as user_router
 from app.api.routes import connector_chat
@@ -146,6 +148,7 @@ app.include_router(user_router, prefix="/api/users", tags=["Users"])
 app.include_router(agents_router.router, prefix="/api/agents", tags=["Agents"])
 app.include_router(connector_chat.router, prefix="/api/connector-chat", tags=["Connector Chat"])
 app.include_router(assistant.router, prefix="/api/assistant", tags=["Assistant"])
+app.include_router(invites.router, prefix="/api/invites", tags=["invites"])
 
 @app.get("/")
 def health_check():

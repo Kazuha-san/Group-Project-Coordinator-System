@@ -105,7 +105,14 @@ async def rebuild_realtime_context(project_id: str) -> None:
         project_res = db.table('projects').select('*').eq('id', project_id).maybe_single().execute()
         project = project_res.data or {}
         
-        tasks_res = db.table('tasks').select('id, title, status, due_date, assigned_to, created_at, depends_on, users(name)').eq('project_id', project_id).execute()
+        try:
+            tasks_res = db.table('tasks').select(
+                'id, title, status, due_date, assigned_to, created_at, depends_on, users(name)'
+            ).eq('project_id', project_id).execute()
+        except Exception:
+            tasks_res = db.table('tasks').select(
+                'id, title, status, due_date, assigned_to, created_at, users(name)'
+            ).eq('project_id', project_id).execute()
         tasks = tasks_res.data or []
         
         members_res = db.table('project_members').select('user_id, users(name)').eq('project_id', project_id).execute()
@@ -288,14 +295,23 @@ async def update_realtime_event(project_id: str, event: dict) -> None:
         realtime = current.get('realtime', {})
         if not realtime:
             await rebuild_realtime_context(project_id)
-            return
+            # Re-fetch after rebuild instead of returning — don't drop the event
+            current = await get_project_memory(project_id)
+            realtime = current.get('realtime', {})
+            if not realtime:
+                return  # rebuild also failed, nothing more we can do
 
         event_type = event.get('type')
         data = event.get('data', {})
         
         if event_type == 'task_completed':
+            old_s = data.get('old_status', 'in_progress')
+            if old_s == 'todo':
+                realtime['tasks']['todo'] = max(0, realtime['tasks'].get('todo', 0) - 1)
+            elif old_s == 'in_progress':
+                realtime['tasks']['in_progress'] = max(0, realtime['tasks'].get('in_progress', 0) - 1)
+            
             realtime['tasks']['completed'] = realtime['tasks'].get('completed', 0) + 1
-            realtime['tasks']['in_progress'] = max(0, realtime['tasks'].get('in_progress', 0) - 1)
             
             total = realtime['tasks'].get('total', 1)
             realtime['tasks']['completion_rate'] = (realtime['tasks']['completed'] / total) * 100.0 if total > 0 else 0.0

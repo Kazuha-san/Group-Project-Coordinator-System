@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import TaskCompletionReportModal from '@/components/common/TaskCompletionReportModal'
 import TaskBuddy from './TaskBuddy'
-import ContextToChecklist from '@/components/ai/ContextToChecklist'
+import TaskAssistantPanel from '@/components/ai/TaskAssistantPanel'
 import { DndContext, PointerSensor, KeyboardSensor, useSensor, useSensors } from '@dnd-kit/core'
 import { SortableContext, useSortable, arrayMove } from '@dnd-kit/sortable'
 
@@ -62,13 +62,8 @@ function SortableTodoItem({ item, toggleTodo, removeTodo, deleteMode }) {
     <div
       ref={setNodeRef}
       style={style}
-      className={`flex items-start gap-3 p-3 border border-[#e2e7ff] rounded-lg bg-[#fcfcff] ${isDragging ? 'ring-2 ring-[#3525cd]' : ''}`}
+      className={`relative flex items-start gap-3 p-3 pr-8 border border-[#e2e7ff] rounded-xl bg-[#fcfcff] hover:border-[#c7c4d8] hover:bg-white transition-colors ${isDragging ? 'ring-2 ring-[#3525cd] shadow-lg' : ''}`}
     >
-      {/* Drag handle - not the checkbox */}
-      <div className="cursor-grab active:cursor-grabbing text-[#777587] hover:text-[#3525cd] p-0.5" {...listeners} {...attributes}>
-        <span className="material-symbols-outlined text-[16px]">drag_handle</span>
-      </div>
-      
       <input
         type="checkbox"
         checked={!!item.done}
@@ -82,16 +77,29 @@ function SortableTodoItem({ item, toggleTodo, removeTodo, deleteMode }) {
       >
         {item.text}
       </span>
-      {deleteMode && (
+
+      {deleteMode ? (
         <button
           type="button"
           onClick={() => removeTodo(item.id)}
-          className="flex-shrink-0 text-[#93000a] hover:text-[#ff0000] p-0.5 rounded transition-colors"
+          className="absolute right-2 top-2 text-[#93000a] hover:text-[#ff0000] p-0.5 rounded transition-colors"
           aria-label="Delete item"
           onClickCapture={(e) => e.stopPropagation()}
         >
           <span className="material-symbols-outlined text-[18px]">delete</span>
         </button>
+      ) : (
+        <div
+          className="absolute bottom-0 right-0 w-8 h-8 flex items-end justify-end pb-1.5 pr-2 cursor-grab active:cursor-grabbing text-[#c7c4d8] hover:text-[#3525cd] transition-colors"
+          {...listeners}
+          {...attributes}
+          aria-label="Drag to reorder"
+        >
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <line x1="4" y1="13" x2="13" y2="4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+            <line x1="8" y1="13" x2="13" y2="8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+          </svg>
+        </div>
       )}
     </div>
   )
@@ -528,15 +536,15 @@ export default function AssignedTasks() {
               <section className="bg-white border border-[#c7c4d8] rounded-2xl shadow-sm overflow-hidden animate-fade-in lg:col-span-2 lg:order-last">
                 <div className="p-6 border-b border-[#e2e7ff] bg-gradient-to-r from-[#f4f3ff] to-[#eef1ff]">
                   <div className="flex items-center gap-3">
-                    <span className="material-symbols-outlined text-[22px] text-[#3525cd]">content_paste</span>
+                    <span className="material-symbols-outlined text-[22px] text-[#3525cd]">assistant</span>
                     <div>
-                      <h3 className="text-xl font-semibold text-[#131b2e]">Context-to-Checklist</h3>
-                      <p className="text-sm text-[#515f74]">Paste anything to generate a checklist for this task.</p>
+                      <h3 className="text-xl font-semibold text-[#131b2e]">Task Assistant</h3>
+                      <p className="text-sm text-[#515f74]">AI suggestions and context-to-steps for your current task.</p>
                     </div>
                   </div>
                 </div>
                 <div className="p-6">
-                  <ContextToChecklist
+                  <TaskAssistantPanel
                     projectId={projectId}
                     userId={user?.id}
                     selectedTask={selectedTask}

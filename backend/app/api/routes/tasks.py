@@ -266,7 +266,7 @@ async def update_task_status(
             "data": {
                 "task_id": task_id,
                 "title": task.get('title'),
-                "assigned_to": task.get('assigned_to'),
+                "assigned_to": member.get('name') or member.get('email') or 'Unknown',
                 "old_status": task.get('status'),
                 "new_status": body.status
             },

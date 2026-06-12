@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
-import { aiApi } from '@/services/api'
+import { aiApi, healthApi } from '@/services/api'
 import { getCache, setCache } from '@/lib/cache'
 import { isTaskComplete } from '@/lib/taskStatus'
 
@@ -20,7 +20,7 @@ function getHealthStatus(overallProgress, expectedProgress, openConflicts) {
 function getHealthBadge(healthStatus) {
   const configs = {
     on_track:  { bg: '#f0fdf4', text: '#059669', label: 'On Track' },
-    behind:    { bg: '#fffbeb', text: '#92400e', label: 'Behind Schedule' },
+    behind:    { bg: '#fffbeb', text: '#92400e', label: 'Behind' },
     at_risk:   { bg: '#fffbeb', text: '#92400e', label: 'At Risk' },
     critical:  { bg: '#fef2f2', text: '#ba1a1a', label: 'Critical' },
   }
@@ -63,14 +63,6 @@ function cacheReport(projectId, data) {
   setCache(`nexus_ai_report_${projectId}`, data, 24 * 60 * 60 * 1000)
 }
 
-function downloadTxt(content, filename) {
-  const blob = new Blob([content], { type: 'text/plain' })
-  const url  = URL.createObjectURL(blob)
-  const a    = document.createElement('a')
-  a.href = url; a.download = filename; a.click()
-  URL.revokeObjectURL(url)
-}
-
 // ─────────────────────────────────────────────
 // Summary parsers
 // ─────────────────────────────────────────────
@@ -78,13 +70,6 @@ function downloadTxt(content, filename) {
 function parseLeaderNextStep(summary) {
   if (!summary) return null
   const match = summary.match(/Leader next step\s*\n([\s\S]*?)(?=\n[A-Z][a-zA-Z ]+\n|\n[A-Z][a-z]+ [a-z]|$)/i)
-  return match ? match[1].trim() : null
-}
-
-function parseSummarySection(summary, sectionName) {
-  if (!summary) return null
-  const regex = new RegExp(`${sectionName}\\s*\\n([\\s\\S]*?)(?=\\n[A-Z][a-zA-Z ]+\\n|\\n[A-Z][a-z]+ [a-z]|$)`, 'i')
-  const match = summary.match(regex)
   return match ? match[1].trim() : null
 }
 
@@ -103,6 +88,40 @@ function parseProjectMemory(summary) {
     lastEvent:      summary.match(/Last event: (.+)/)?.[1]?.trim()      || null,
     lastBottleneck: summary.match(/Last bottleneck analysis found: (.+)/)?.[1]?.trim() || null,
   }
+}
+
+// Try to convert AI agent outputs into readable text.
+function formatAIText(value) {
+  if (!value && value !== 0) return null
+  // If it's already an object, prefer common keys
+  if (typeof value === 'object') {
+    const keys = ['leader_action', 'next_step', 'summary', 'text']
+    for (const k of keys) if (value[k]) return value[k]
+    return Object.values(value).filter(Boolean).join(' ')
+  }
+  // Strings: try JSON.parse, then regex fallbacks
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    try {
+      const parsed = JSON.parse(trimmed)
+      if (typeof parsed === 'string') return parsed
+      const keys = ['leader_action', 'next_step', 'summary', 'text']
+      for (const k of keys) if (parsed && parsed[k]) return parsed[k]
+      if (parsed && typeof parsed === 'object') return Object.values(parsed).filter(Boolean).join(' ')
+    } catch (e) {
+      // Not strict JSON — try to extract common fields with regex
+      const m1 = trimmed.match(/['"]?leader_action['"]?\s*:\s*['\"]([\s\S]+?)['\"]/i)
+      if (m1) return m1[1]
+      const m2 = trimmed.match(/['"]?next_step['"]?\s*:\s*['\"]([\s\S]+?)['\"]/i)
+      if (m2) return m2[1]
+      // If it looks like a bare object, strip braces
+      if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+        return trimmed.replace(/^\{|\}$/g, '').trim()
+      }
+    }
+    return trimmed
+  }
+  return String(value)
 }
 
 // ─────────────────────────────────────────────
@@ -152,6 +171,184 @@ function HealthVisual({ overallProgress, expectedProgress, daysRemaining }) {
   )
 }
 
+function ProjectHealthCard({ projectId }) {
+  const [snapshot, setSnapshot] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [serviceUnavailable, setServiceUnavailable] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+
+  const loadSnapshot = useCallback(async (force = false) => {
+    if (!projectId) return
+    setServiceUnavailable(false)
+    if (force) setRefreshing(true)
+    try {
+      const result = await healthApi.getSnapshot(projectId, force)
+      // backend returns { snapshot: {...} } or { snapshot: null, service_unavailable: true }
+      if (!result || result.service_unavailable) {
+        setServiceUnavailable(true)
+        setSnapshot(result?.snapshot || null)
+      } else {
+        setSnapshot(result.snapshot || result)
+      }
+    } catch (err) {
+      console.error('Health snapshot error:', err)
+      setServiceUnavailable(true)
+      setSnapshot(null)
+    } finally {
+      setLoading(false)
+      setRefreshing(false)
+    }
+  }, [projectId])
+
+  useEffect(() => { loadSnapshot() }, [loadSnapshot])
+
+  const refreshLabel = refreshing ? 'Refreshing...' : 'Refresh'
+
+  if (loading) {
+    return (
+      <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
+        <div className="animate-pulse space-y-4">
+          <div className="h-6 bg-[#e5e7eb] rounded w-2/5" />
+          <div className="h-4 bg-[#e5e7eb] rounded w-1/4" />
+          <div className="space-y-2">
+            <div className="h-3 bg-[#e5e7eb] rounded" />
+            <div className="h-3 bg-[#e5e7eb] rounded" />
+          </div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="h-16 bg-[#e5e7eb] rounded" />
+            <div className="h-16 bg-[#e5e7eb] rounded" />
+            <div className="h-16 bg-[#e5e7eb] rounded" />
+            <div className="h-16 bg-[#e5e7eb] rounded" />
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (serviceUnavailable) {
+    return (
+      <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h3 className="text-base font-semibold text-[#131b2e]">Project Health</h3>
+            <p className="text-sm text-[#515f74] mt-2">Health snapshot is currently unavailable. Please try again.</p>
+          </div>
+          <button
+            onClick={() => loadSnapshot(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#4f46e5] text-white text-sm font-semibold hover:bg-[#4338ca] transition"
+          >
+            <span className="material-symbols-outlined text-[18px]">refresh</span>
+            Retry
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  const badge = getHealthBadge(snapshot?.health_label)
+  const actual = snapshot?.actual_progress ?? 0
+  const expected = snapshot?.expected_progress ?? 0
+  const gapValue = Math.round((actual - expected) * 10) / 10
+  const gapLabel = actual === expected
+    ? 'On schedule'
+    : actual > expected
+      ? `${Math.abs(gapValue)}% ahead`
+      : `${Math.abs(gapValue)}% behind schedule`
+  const projected = snapshot?.raw_data?.projected_completion?.replace(/_/g, ' ') || 'on time'
+  const updatedAt = snapshot?.snapshot_date ? new Date(snapshot.snapshot_date).toLocaleDateString() : null
+
+  return (
+    <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6 space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+        <div>
+          <h3 className="text-lg font-semibold text-[#131b2e]">Project Health</h3>
+          {updatedAt && <p className="text-xs text-[#6b7280] mt-1">Updated {updatedAt}</p>}
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="px-3 py-1 rounded-full text-xs font-semibold" style={{ backgroundColor: badge.bg, color: badge.text }}>
+            {badge.label}
+          </span>
+          <button
+            onClick={() => loadSnapshot(true)}
+            className="inline-flex items-center gap-1 rounded-xl border border-[#e5e7eb] bg-white px-3 py-2 text-xs font-semibold text-[#374151] hover:bg-[#f8fafc] transition"
+          >
+            <span className="material-symbols-outlined text-[18px]">refresh</span>
+            {refreshLabel}
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-4">
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center justify-between text-sm text-[#374151]">
+            <span>Actual {actual}%</span>
+            <span>Expected {expected}%</span>
+          </div>
+          <div className="space-y-2">
+            <div className="w-full bg-[#f2f3ff] rounded-full h-3 overflow-hidden">
+              <div className="bg-[#4f46e5] h-3 rounded-full" style={{ width: `${Math.min(actual, 100)}%` }} />
+            </div>
+            <div className="w-full bg-[#f8fafc] border border-[#d1d5db] rounded-full h-3 overflow-hidden">
+              <div className="bg-[#c7c4d8] h-3 rounded-full" style={{ width: `${Math.min(expected, 100)}%` }} />
+            </div>
+          </div>
+          <div className="text-sm font-medium text-[#6b7280]">{gapLabel}</div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="rounded-xl border border-[#e5e7eb] bg-[#f8fafc] p-4">
+          <div className="text-lg font-semibold text-[#131b2e]">{snapshot?.tasks_done ?? 0}/{snapshot?.tasks_total ?? 0}</div>
+          <div className="text-xs text-[#6b7280] mt-1">Tasks Done</div>
+        </div>
+        <div className="rounded-xl border border-[#e5e7eb] bg-[#fefce8] p-4">
+          <div className="text-lg font-semibold text-[#92400e]">{snapshot?.overdue_count ?? 0}</div>
+          <div className="text-xs text-[#6b7280] mt-1">Overdue</div>
+        </div>
+        <div className="rounded-xl border border-[#e5e7eb] bg-[#eef2ff] p-4">
+          <div className="text-lg font-semibold text-[#4338ca]">{snapshot?.velocity_score ?? 0}</div>
+          <div className="text-xs text-[#6b7280] mt-1">Velocity (tasks/day)</div>
+        </div>
+        <div className="rounded-xl border border-[#e5e7eb] bg-[#ecfdf5] p-4">
+          <div className="text-lg font-semibold text-[#0f766e]">{projected}</div>
+          <div className="text-xs text-[#6b7280] mt-1">Projected</div>
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        <div className="flex items-start gap-3">
+          <span className="material-symbols-outlined text-[#4f46e5] text-[20px]">electric_bolt</span>
+          <div>
+            <p className="text-sm font-semibold text-[#131b2e]">AI Insight</p>
+            <p className="text-sm text-[#515f74] mt-1">{formatAIText(snapshot?.ai_summary) || 'No insight available.'}</p>
+          </div>
+        </div>
+        <div className="flex items-start gap-3">
+          <span className="material-symbols-outlined text-[#f59e0b] text-[20px]">warning</span>
+          <div>
+            <p className="text-sm font-semibold text-[#131b2e]">Top Risk</p>
+            <p className="text-sm text-[#515f74] mt-1">{snapshot?.raw_data?.top_risk || 'No top risk identified.'}</p>
+          </div>
+        </div>
+        <div className="flex items-start gap-3">
+          <span className="material-symbols-outlined text-[#059669] text-[20px]">lightbulb</span>
+          <div>
+            <p className="text-sm font-semibold text-[#131b2e]">Recommendation</p>
+            <p className="text-sm text-[#515f74] mt-1">{snapshot?.raw_data?.recommendation || 'No recommendation available.'}</p>
+          </div>
+        </div>
+      </div>
+
+      {snapshot?.raw_data?.velocity_trend && (
+        <div className="inline-flex items-center gap-2 rounded-full bg-[#f2f4ff] px-3 py-1.5 text-xs font-semibold text-[#3730a3]">
+          <span className="material-symbols-outlined text-[16px]">trending_up</span>
+          {snapshot.raw_data.velocity_trend.replace('_', ' ')}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ─────────────────────────────────────────────
 // LeaderNextStepCard
 // ─────────────────────────────────────────────
@@ -180,7 +377,7 @@ function LeaderNextStepCard({ leaderNextStep, loading }) {
         </div>
       ) : (
         <p className="text-base leading-relaxed text-[#131b2e] text-justify">
-          {leaderNextStep}
+          {formatAIText(leaderNextStep) || leaderNextStep}
         </p>
       )}
     </div>
@@ -384,63 +581,6 @@ function ConflictPulse({ conflicts }) {
 }
 
 // ─────────────────────────────────────────────
-// CollapsibleSummaryCard
-// ─────────────────────────────────────────────
-
-function CollapsibleSummaryCard({ title, icon, onDownload, downloadFilename, children }) {
-  const [expanded, setExpanded] = useState(false)
-  return (
-    <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm overflow-hidden">
-      <div className="p-5 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="material-symbols-outlined text-[#4f46e5] text-[20px]">{icon}</span>
-          <h4 className="text-base font-semibold text-[#131b2e]">{title}</h4>
-          <span className="bg-[#f2f3ff] text-[#4f46e5] text-[10px] px-2 py-0.5 rounded-full font-medium">
-            auto-generated
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          {onDownload && (
-            <button
-              onClick={onDownload}
-              title={`Download ${downloadFilename}`}
-              className="flex items-center gap-1 px-2.5 py-1.5 bg-[#f2f3ff] text-[#4f46e5] rounded-lg hover:bg-[#e0e7ff] transition-colors text-xs font-medium"
-            >
-              <span className="material-symbols-outlined text-[14px]">download</span>
-              .txt
-            </button>
-          )}
-          <button
-            onClick={() => setExpanded(e => !e)}
-            className="flex items-center gap-1 px-2.5 py-1.5 bg-[#f2f3ff] text-[#4f46e5] rounded-lg hover:bg-[#e0e7ff] transition-colors text-xs font-medium"
-          >
-            <span className="material-symbols-outlined text-[14px]">
-              {expanded ? 'expand_less' : 'expand_more'}
-            </span>
-            {expanded ? 'Collapse' : 'Expand'}
-          </button>
-        </div>
-      </div>
-      {expanded && (
-        <div className="px-5 pb-5 border-t border-[#e9e9f0] pt-4">
-          {children}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function SummarySubCard({ title, content, borderColor }) {
-  if (!content) return null
-  return (
-    <div className="bg-white rounded-xl border border-[#e9e9f0] border-l-4 p-4" style={{ borderLeftColor: borderColor }}>
-      <h5 className="text-xs font-semibold text-[#131b2e] uppercase tracking-wide mb-2">{title}</h5>
-      <p className="text-sm text-[#515f74] leading-relaxed whitespace-pre-line">{content}</p>
-    </div>
-  )
-}
-
-// ─────────────────────────────────────────────
 // Main
 // ─────────────────────────────────────────────
 
@@ -455,13 +595,9 @@ export default function AIInsightsPage() {
 
   // Per-section state
   const [bottleneckData,  setBottleneckData]  = useState(null)
-  const [summaryData,     setSummaryData]     = useState(null)
-  const [taskSummaryData, setTaskSummaryData] = useState(null)
   const [leaderNextStepData, setLeaderNextStepData] = useState(null)
 
   const [loadingBottleneck,  setLoadingBottleneck]  = useState(true)
-  const [loadingSummary,     setLoadingSummary]     = useState(true)
-  const [loadingTaskSummary, setLoadingTaskSummary] = useState(true)
   const [loadingLeaderNextStep, setLoadingLeaderNextStep] = useState(true)
   const [error, setError] = useState(false)
 
@@ -500,44 +636,6 @@ export default function AIInsightsPage() {
     } finally { setLoadingBottleneck(false) }
   }, [projectId])
 
-  const fetchSummary = useCallback(async (force = false) => {
-    if (!projectId) return
-    setError(false)
-    const cacheKey = `nexus_summary_leader_${projectId}`
-    const cached = !force && getCache(cacheKey)
-    if (cached) { setSummaryData(cached); setLoadingSummary(false); return }
-    setLoadingSummary(true)
-    try {
-      const result = await aiApi.getSummary(projectId, { summaryType: 'leader' })
-      setCache(cacheKey, result, POLL_SUMMARY)
-      setSummaryData(result)
-      setLastUpdated(p => ({ ...p, summary: new Date() }))
-    } catch (err) {
-      console.error('Summary error:', err)
-      setError(true)
-      setSummaryData({ summary: '' })
-    } finally { setLoadingSummary(false) }
-  }, [projectId])
-
-  const fetchTaskSummary = useCallback(async (force = false) => {
-    if (!projectId) return
-    setError(false)
-    const cacheKey = `nexus_summary_member_${projectId}`
-    const cached = !force && getCache(cacheKey)
-    if (cached) { setTaskSummaryData(cached); setLoadingTaskSummary(false); return }
-    setLoadingTaskSummary(true)
-    try {
-      const result = await aiApi.getSummary(projectId, { summaryType: 'member' })
-      setCache(cacheKey, result, POLL_SUMMARY)
-      setTaskSummaryData(result)
-      setLastUpdated(p => ({ ...p, taskSummary: new Date() }))
-    } catch (err) {
-      console.error('Task summary error:', err)
-      setError(true)
-      setTaskSummaryData({ summary: '' })
-    } finally { setLoadingTaskSummary(false) }
-  }, [projectId])
-
   const fetchLeaderNextStep = useCallback(async (force = false) => {
     if (!projectId) return
     setError(false)
@@ -560,13 +658,11 @@ export default function AIInsightsPage() {
   // Initial fetch + independent polling
   useEffect(() => {
     if (!projectId) return
-    fetchBottleneck(); fetchSummary(); fetchTaskSummary(); fetchLeaderNextStep()
+    fetchBottleneck(); fetchLeaderNextStep()
     const bnInt  = setInterval(() => fetchBottleneck(true),  POLL_BOTTLENECK)
-    const smInt  = setInterval(() => fetchSummary(true),     POLL_SUMMARY)
-    const tsmInt = setInterval(() => fetchTaskSummary(true), POLL_SUMMARY)
     const lnsInt = setInterval(() => fetchLeaderNextStep(true), POLL_SUMMARY)
-    return () => { clearInterval(bnInt); clearInterval(smInt); clearInterval(tsmInt); clearInterval(lnsInt) }
-  }, [projectId, fetchBottleneck, fetchSummary, fetchTaskSummary, fetchLeaderNextStep])
+    return () => { clearInterval(bnInt); clearInterval(lnsInt) }
+  }, [projectId, fetchBottleneck, fetchLeaderNextStep])
 
   const healthStatus = getHealthStatus(
     dashboard.overallProgress, dashboard.expectedProgress,
@@ -579,18 +675,16 @@ export default function AIInsightsPage() {
     bottlenecks:           bottleneckData?.bottlenecks        || [],
     bottleneckUnavailable: bottleneckData?.service_unavailable || false,
     conflicts,
-    summary:     summaryData?.summary     || '',
-    taskSummary: taskSummaryData?.summary || '',
     projectName: project?.name || 'Project',
     deadline:    project?.deadline    || null,
     projectStart: project?.created_at  || null,
   }
 
-  // Page is in initial loading state only if ALL sections are still loading
-  const loading = loadingBottleneck && loadingSummary && loadingTaskSummary && loadingLeaderNextStep
+  // Page is in initial loading state only if all core sections are still loading
+  const loading = loadingBottleneck && loadingLeaderNextStep
 
   const handleRefresh = () => {
-    fetchBottleneck(true); fetchSummary(true); fetchTaskSummary(true); fetchLeaderNextStep(true)
+    fetchBottleneck(true); fetchLeaderNextStep(true)
     showToast('Refreshing all sections...', 'success')
   }
 
@@ -651,35 +745,19 @@ export default function AIInsightsPage() {
       ) : (
         <div className="space-y-6">
 
-          {/* ── Vitals row ──────────────────────── */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            {[
-              { val: `${reportData?.dashboard?.overallProgress || 0}%`,    label: 'Completion',     sub: `${reportData?.dashboard?.totalTasks || 0} tasks total`,                                                                   accent: '#4f46e5' },
-              { val: reportData?.dashboard?.tasksCompleted || 0,           label: 'Tasks Done',     sub: `${(reportData?.dashboard?.totalTasks || 0) - (reportData?.dashboard?.tasksCompleted || 0)} remaining`,                    accent: '#059669' },
-              { val: reportData?.dashboard?.activeBlockers || 0,           label: 'Overdue',        sub: `${reportData?.conflicts?.filter(c => c.status === 'open').length || 0} open conflicts`,                                   accent: '#f59e0b' },
-              { val: reportData?.conflicts?.filter(c => c.status === 'open').length || 0, label: 'Open Conflicts', sub: `${reportData?.conflicts?.filter(c => c.status === 'resolved').length || 0} resolved`, accent: '#ba1a1a' },
-            ].map(({ val, label, sub, accent }) => (
-              <div key={label} className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-5 border-l-4" style={{ borderLeftColor: accent }}>
-                <div className="text-2xl font-bold" style={{ color: accent }}>{val}</div>
-                <div className="text-sm text-[#515f74] mt-1">{label}</div>
-                <div className="text-xs text-[#6b7280] mt-0.5">{sub}</div>
-              </div>
-            ))}
-          </div>
+          <ProjectHealthCard projectId={projectId} />
 
-          {/* ── Project Health ──────────────────── */}
-          <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-            <h3 className="text-base font-semibold text-[#131b2e] mb-4">Project Health</h3>
-            <HealthVisual
-              overallProgress={reportData?.dashboard?.overallProgress || 0}
-              expectedProgress={reportData?.dashboard?.expectedProgress || 100}
-              daysRemaining={reportData?.dashboard?.daysRemaining || 0}
-            />
-          </div>
+          {/* ── Leader Next Step (below health) ────────────────── */}
+          {leaderNextStep && <LeaderNextStepCard leaderNextStep={leaderNextStep} loading={loadingLeaderNextStep} />}
 
-          {/* ── Bottleneck & Conflicts (50/50 side by side) ────────────────── */}
-          <div className="grid grid-cols-2 gap-6">
-            {/* Bottleneck: 50% (left) */}
+          {/* ── Conflicts & Bottleneck (stacked vertically) ────────────────── */}
+          <div className="space-y-6">
+            {/* Conflicts */}
+            <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
+              <ConflictPulse conflicts={reportData?.conflicts} />
+            </div>
+
+            {/* Bottleneck */}
             <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
               <div className="flex items-center gap-2 mb-4">
                 <h3 className="text-base font-semibold text-[#131b2e]">Bottleneck Analysis</h3>
@@ -694,78 +772,7 @@ export default function AIInsightsPage() {
                 message={bottleneckData?.message}
               />
             </div>
-
-            {/* Conflicts: 50% (right) */}
-            <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-              <ConflictPulse conflicts={reportData?.conflicts} />
-            </div>
           </div>
-
-          {/* ── Leader Next Step (below grid) ────────────────── */}
-          {leaderNextStep && <LeaderNextStepCard leaderNextStep={leaderNextStep} loading={loadingLeaderNextStep} />}
-
-          {/* ── Module 2: Project Summary ────────── */}
-          <CollapsibleSummaryCard
-            title="Project Summary"
-            icon="summarize"
-            onDownload={() => downloadTxt(reportData?.summary || '', `${reportData?.projectName || 'project'}_summary_${getTodayDateString()}.txt`)}
-            downloadFilename="summary.txt"
-          >
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <SummarySubCard
-                title="Overall Status"
-                content={parseSummarySection(reportData?.summary, 'Overall status')}
-                borderColor="#4f46e5"
-              />
-              <SummarySubCard
-                title="Work Completed"
-                content={parseSummarySection(reportData?.summary, 'Work completed')}
-                borderColor="#059669"
-              />
-              <SummarySubCard
-                title="Risks & Follow-up"
-                content={parseSummarySection(reportData?.summary, 'Risks and follow-up')}
-                borderColor="#f59e0b"
-              />
-            </div>
-          </CollapsibleSummaryCard>
-
-          {/* ── Module 3: Task Summary ───────────── */}
-          <CollapsibleSummaryCard
-            title="Task Summary"
-            icon="task_alt"
-            onDownload={() => downloadTxt(reportData?.taskSummary || '', `${reportData?.projectName || 'project'}_task_summary_${getTodayDateString()}.txt`)}
-            downloadFilename="task_summary.txt"
-          >
-            {reportData?.taskSummary ? (() => {
-              // Parse member blocks — each block starts with a name line followed by content
-              const blocks = reportData.taskSummary
-                .split(/\n(?=[A-Z][a-z]+(?: [A-Z][a-z]+)*\s*:?\s*\n)/)
-                .filter(Boolean)
-                .slice(0, 6)
-              const colors = ['#4f46e5','#059669','#f59e0b','#6750a4','#0284c7','#dc2626']
-              return (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {blocks.map((block, i) => {
-                    const lines   = block.trim().split('\n')
-                    const title   = lines[0]?.replace(/:$/, '').trim() || `Member ${i + 1}`
-                    const content = lines.slice(1).join('\n').trim()
-                    if (!content) return null
-                    return (
-                      <SummarySubCard
-                        key={i}
-                        title={title}
-                        content={content}
-                        borderColor={colors[i % colors.length]}
-                      />
-                    )
-                  })}
-                </div>
-              )
-            })() : (
-              <p className="text-sm text-[#515f74]">Task summary will appear after the next analysis run.</p>
-            )}
-          </CollapsibleSummaryCard>
 
         </div>
       )}

@@ -5,6 +5,7 @@ import { useToast } from '@/contexts/ToastContext'
 import CreateProjectWizard from '@/components/common/CreateProjectWizard'
 import UserDropdown from '@/components/common/UserDropdown'
 import Notifications from '@/components/common/Notifications'
+import InboxPanel from '@/components/common/InboxPanel'
 import AIAssistantPulse from '@/components/common/AIAssistantPulse'
 import useClickOutside from '@/hooks/useClickOutside'
 
@@ -98,11 +99,12 @@ function ProjectCard({ project, onClick, onDelete, onLeave }) {
 
 export default function ProjectView() {
   const navigate = useNavigate()
-  const { yourProjects, assignedProjects, user: currentUser, selectProject, deleteProject, leaveProject } = useApp()
+  const { yourProjects, assignedProjects, user: currentUser, selectProject, deleteProject, leaveProject, unreadInboxCount } = useApp()
   const { showToast } = useToast()
   const [showCreate, setShowCreate] = useState(false)
   const [projectToDelete, setProjectToDelete] = useState(null)
   const [deleteLoading, setDeleteLoading] = useState(false)
+  const [isInboxOpen, setIsInboxOpen] = useState(false)
 
   /* TODO: BACKEND INTEGRATION - GET /api/projects?userId=currentUser.id */
 
@@ -121,6 +123,19 @@ export default function ProjectView() {
           <button onClick={() => setShowCreate(true)} className="flex items-center gap-1.5 bg-[#4f46e5] text-white border-none rounded-[10px] px-4 py-2 text-[13px] font-semibold cursor-pointer transition-all hover:bg-[#4338ca] shadow-md hover:shadow-lg">
             <span className="material-symbols-outlined text-lg">add</span>
             New Project
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsInboxOpen(true)}
+            className="relative grid h-10 w-10 place-items-center rounded-full text-[#464555] transition-colors hover:bg-[#eaedff]"
+            aria-label="Invites Inbox"
+          >
+            <span className="material-symbols-outlined">inbox</span>
+            {unreadInboxCount > 0 && (
+              <span className="absolute right-0.5 top-0.5 min-w-5 h-5 rounded-full bg-[#ba1a1a] px-1 text-[10px] font-bold leading-5 text-white ring-2 ring-white">
+                {unreadInboxCount > 99 ? '99+' : unreadInboxCount}
+              </span>
+            )}
           </button>
           <Notifications />
           <UserDropdown user={currentUser} />
@@ -189,6 +204,7 @@ export default function ProjectView() {
       <AIAssistantPulse />
 
       {showCreate && <CreateProjectWizard onClose={() => setShowCreate(false)} />}
+      <InboxPanel isOpen={isInboxOpen} onClose={() => setIsInboxOpen(false)} />
 
       {projectToDelete && (
         <div className="fixed inset-0 z-[999] bg-black/40 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => !deleteLoading && setProjectToDelete(null)}>

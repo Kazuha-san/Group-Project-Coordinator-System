@@ -901,6 +901,79 @@ function AppProvider({ children }) {
     }
   }, [])
 
+  // ─── Inbox Logic ────────────────────────────────────────
+  const [inboxInvites, setInboxInvites] = useState([])
+  const [inboxLoading, setInboxLoading] = useState(false)
+  const fetchInbox = useCallback(async () => {
+    if (!user?.id || isDevBypassSession()) {
+      setInboxInvites([])
+      return
+    }
+    setInboxLoading(true)
+    try {
+      const res = await fetch(`${apiBase}/api/invites/inbox`, {
+        headers: { Authorization: `Bearer ${session?.access_token}` },
+      })
+      if (!res.ok) {
+        setInboxInvites([])
+        return
+      }
+      const data = await res.json()
+      setInboxInvites(data || [])
+    } catch (err) {
+      console.error('Failed to fetch inbox:', err)
+      setInboxInvites([])
+    } finally {
+      setInboxLoading(false)
+    }
+  }, [user?.id, session?.access_token])
+
+  const acceptInvite = useCallback(async (inviteId) => {
+    if (!inviteId || !session?.access_token) return
+    try {
+      const res = await fetch(`${apiBase}/api/invites/${inviteId}/respond`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ action: 'accept' }),
+      })
+      if (!res.ok) throw new Error('Failed to accept invite')
+      setInboxInvites(prev => prev.filter(i => i.id !== inviteId))
+      // Refresh projects list to show the new project
+      if (user?.id) {
+        invalidateCache(`nexus_projects_${user.id}`)
+        await fetchProjects()
+      }
+    } catch (err) {
+      console.error('Failed to accept invite:', err)
+      throw err
+    }
+  }, [session?.access_token, user?.id, fetchProjects])
+
+  const ignoreInvite = useCallback(async (inviteId) => {
+    if (!inviteId || !session?.access_token) return
+    try {
+      const res = await fetch(`${apiBase}/api/invites/${inviteId}/respond`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ action: 'ignore' }),
+      })
+      if (!res.ok) throw new Error('Failed to ignore invite')
+      setInboxInvites(prev => prev.filter(i => i.id !== inviteId))
+    } catch (err) {
+      console.error('Failed to ignore invite:', err)
+      throw err
+    }
+  }, [session?.access_token])
+
+  const unreadInboxCount = inboxInvites.length
+  const hasInboxItems = inboxInvites.length > 0
+
   // ─── Notifications Logic ────────────────────────────────
   const addNotification = useCallback((notification) => {
     const newNotif = {
@@ -985,7 +1058,9 @@ function AppProvider({ children }) {
       fetchMemberProgress(projectId)
       refreshUnreadWhispers(projectId)
     }
-  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchProjectDashboard, fetchMemberProgress, refreshUnreadWhispers])
+    // Always fetch inbox when navigating anywhere
+    fetchInbox()
+  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchProjectDashboard, fetchMemberProgress, refreshUnreadWhispers, fetchInbox])
 
   // ─── Auth Session Logic ─────────────────────────────────
   const syncUserProfile = async (sessionInstance) => {
@@ -1182,6 +1257,7 @@ function AppProvider({ children }) {
   useEffect(() => {
     if (user?.id && session?.access_token) {
       fetchNotifications({ limit: 50 })
+      fetchInbox()
     }
   }, [user?.id, session?.access_token])
 
@@ -1557,6 +1633,8 @@ function AppProvider({ children }) {
     // Notifications
     notificationList, addNotification, markAllNotificationsRead, unreadNotificationCount,
     fetchNotifications, markNotificationRead,
+    // Inbox
+    inboxInvites, fetchInbox, acceptInvite, ignoreInvite, unreadInboxCount, hasInboxItems,
     // Whispers
     unreadWhisperCount, refreshUnreadWhispers, setUnreadWhisperCount,
     // GitHub

@@ -11,6 +11,7 @@ from app.agents.step_generator import stream_steps_for_member, generate_steps_fo
 from app.agents.deadline import run_deadline_agent
 from app.agents.summary import run_summary_agent
 from app.agents.leader_next_step import run_leader_next_step_agent
+from app.agents.health_agent import run_health_agent, get_latest_health_snapshot
 from app.core.scheduler import (
     poll_project_bottlenecks,
     poll_project_summaries,
@@ -84,6 +85,65 @@ async def trigger_github_poll(request: Request, x_trigger_secret: str = Header(N
     verify_trigger_secret(x_trigger_secret)
     await poll_all_projects()
     return {"status": "triggered", "agent": "github-poll"}
+
+
+@router.post("/trigger/health")
+@limiter.limit("3/minute")
+async def trigger_health(request: Request, x_trigger_secret: str = Header(None)):
+    verify_trigger_secret(x_trigger_secret)
+    from app.agents.health_agent import run_health_agent
+    from app.core.supabase import db
+    
+    try:
+        result = db.table("projects").select("id").execute()
+        projects = result.data or []
+    except Exception:
+        return {"status": "triggered", "agent": "health", "message": "No projects found"}
+    
+    for project in projects:
+        try:
+            await run_health_agent(project["id"])
+        except Exception:
+            # Keep going even if one project fails
+            continue
+    
+    return {"status": "triggered", "agent": "health", "project_count": len(projects)}
+
+
+@router.get("/health/{project_id}")
+@limiter.limit("10/minute")
+async def get_health(
+    request: Request,
+    project_id: str,
+    current_user: dict = Depends(get_current_user),
+    force: bool = Query(False),
+):
+    """Get the latest health snapshot for a project. Optionally regenerate with force=true."""
+    try:
+        if force:
+            result = await asyncio.wait_for(
+                run_health_agent(project_id),
+                timeout=AI_REQUEST_TIMEOUT_SECONDS
+            )
+        else:
+            result = await asyncio.wait_for(
+                get_latest_health_snapshot(project_id),
+                timeout=AI_REQUEST_TIMEOUT_SECONDS
+            )
+        return JSONResponse(content={"snapshot": result})
+    except asyncio.TimeoutError:
+        return JSONResponse(
+            status_code=504,
+            content={"snapshot": None, "message": "Health analysis timed out. Please try again in a moment."}
+        )
+    except Exception as exc:
+        if _is_gemini_overload(exc):
+            return JSONResponse(content={
+                "snapshot": None,
+                "service_unavailable": True,
+                "message": "Gemini AI is temporarily overloaded. This is a free-tier limitation — please try again in a moment.",
+            })
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @router.get("/bottleneck/{project_id}")

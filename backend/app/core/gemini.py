@@ -55,7 +55,8 @@ def is_quota_error(exc: Exception) -> bool:
 # Gemini 2.0 Flash — used by: Bottleneck, Conflict, Summary, Deadline, AI Assistant
 flash_config = types.GenerateContentConfig(
     temperature=0.4,      # Lower = more consistent/factual outputs
-    max_output_tokens=1024,
+    max_output_tokens=4096,
+    response_mime_type="application/json",   # forces clean JSON, no markdown fences
     system_instruction=(
         "You are an intelligent project management assistant for a student team. "
         "Be concise, specific, and actionable. Always respond in structured JSON "
@@ -66,7 +67,7 @@ flash_config = types.GenerateContentConfig(
 # Gemini 2.0 Flash fallback — used by: Step Generator (needs better reasoning)
 pro_config = types.GenerateContentConfig(
     temperature=0.6,      # Slightly higher for more natural step suggestions
-    max_output_tokens=2048,
+    max_output_tokens=4096,
     system_instruction=(
         "You are a personalized project advisor for a student developer. "
         "Give specific, actionable next steps based on the context provided. "
