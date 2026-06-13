@@ -48,6 +48,7 @@ export default function TimelineWorkspace() {
   const [loading, setLoading] = useState(false)
   const [monthOffset, setMonthOffset] = useState(0)
   const [cooldownRemaining, setCooldownRemaining] = useState(0)
+  const [expandedDay, setExpandedDay] = useState(null)
   const dailyRemaining = projectId ? getDailyRemaining(projectId) : 0
 
   const fetchTimeline = useCallback(async (silent = false, forceRefresh = false) => {
@@ -223,7 +224,7 @@ export default function TimelineWorkspace() {
             </div>
             <div className="flex items-center gap-2 rounded-lg border border-[#c7c4d8] bg-[#f2f3ff] p-1">
               <button onClick={() => setMonthOffset(prev => prev - 1)} className="p-2 hover:bg-[#eaedff] rounded-md transition-colors" aria-label="Previous month"><span className="material-symbols-outlined text-sm">chevron_left</span></button>
-              <button onClick={() => setMonthOffset(0)} className="px-4 py-2 text-sm font-semibold hover:bg-[#eaedff] rounded-md transition-colors text-[#131b2e]">Today</button>
+              <span className="px-4 py-2 text-sm font-semibold text-[#131b2e]">{monthTitle}</span>
               <button onClick={() => setMonthOffset(prev => prev + 1)} className="p-2 hover:bg-[#eaedff] rounded-md transition-colors" aria-label="Next month"><span className="material-symbols-outlined text-sm">chevron_right</span></button>
             </div>
           </div>
@@ -236,29 +237,43 @@ export default function TimelineWorkspace() {
           </div>
           
           {/* Calendar Grid */}
-          <div className="grid grid-cols-7 auto-rows-[88px] bg-[#fcfcff]">
-            {calendarCells.map((cell, index) => (
-              <div key={index} className={`border-r border-b border-[#e2e7ff] p-2.5 text-sm relative min-h-[88px] ${cell.isCurrentMonth ? 'text-[#131b2e]' : 'text-[#777587] opacity-40'} ${cell.isToday ? 'bg-[#eaedff]/40' : ''}`}>
-                <div className="flex items-center justify-between mb-2">
-                  <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-sm font-medium ${cell.isToday ? 'bg-[#3525cd] text-white' : 'text-[#131b2e]'}`}>
-                    {cell.dayNum}
-                  </span>
-                  {cell.eventCount > 0 && (
-                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#3525cd] text-[10px] font-bold text-white">
-                      {cell.eventCount}
+          <div className="grid grid-cols-7 auto-rows-[100px] bg-[#fcfcff]">
+            {calendarCells.map((cell, index) => {
+              const isExpanded = expandedDay === cell.date
+              const displayedMarkers = isExpanded ? cell.markers : cell.markers.slice(0, 2)
+              const remainingCount = cell.markers.length - displayedMarkers.length
+              
+              return (
+                <div key={index} className={`border-r border-b border-[#e2e7ff] p-2.5 text-sm relative min-h-[100px] overflow-hidden ${cell.isCurrentMonth ? 'text-[#131b2e]' : 'text-[#777587] opacity-40'} ${cell.isToday ? 'bg-[#eaedff]/40' : ''}`}>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-sm font-medium ${cell.isToday ? 'bg-[#3525cd] text-white' : 'text-[#131b2e]'}`}>
+                      {cell.dayNum}
                     </span>
-                  )}
+                    {cell.eventCount > 0 && (
+                      <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#3525cd] text-[10px] font-bold text-white">
+                        {cell.eventCount}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    {displayedMarkers.map((marker, markerIndex) => (
+                      <div key={`${marker.id}-${markerIndex}`} className={`flex items-center gap-1.5 px-2 py-1 rounded border ${markerChipStyle(marker.type, marker.status)} max-w-full overflow-hidden`}>
+                        <span className="h-1.5 w-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: markerDotColor(marker.type, marker.status) }}></span>
+                        <span className="truncate text-[11px] font-medium" title={marker.title}>{marker.title}</span>
+                      </div>
+                    ))}
+                    {remainingCount > 0 && (
+                      <button
+                        onClick={() => setExpandedDay(isExpanded ? null : cell.date)}
+                        className="text-[10px] text-[#777587] font-medium px-2 py-0.5 bg-[#f2f3ff] rounded cursor-pointer hover:bg-[#e8e9f8] transition-colors"
+                      >
+                        +{remainingCount} more
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="flex flex-col gap-1.5">
-                  {cell.markers.map((marker, markerIndex) => (
-                    <div key={`${marker.id}-${markerIndex}`} className={`flex items-center gap-1.5 px-2 py-1 rounded border ${markerChipStyle(marker.type, marker.status)}`}>
-                      <span className="h-1.5 w-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: markerDotColor(marker.type, marker.status) }}></span>
-                      <span className="truncate text-[11px] font-medium" title={marker.title}>{marker.title}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
 
           {/* Legend */}

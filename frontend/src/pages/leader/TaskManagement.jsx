@@ -6,6 +6,125 @@ import CreateTaskModal from '@/components/tasks/CreateTaskModal'
 import { taskApi } from '@/services/api'
 
 // ─────────────────────────────────────────────
+// Helper Functions
+// ─────────────────────────────────────────────
+
+// ─── Task Brief Display Component ─────────────────────────────────────────────
+// Displays enhanced task brief using ai_context or falls back to raw description
+function TaskBriefDisplay({ task }) {
+  const aiContext = task?.ai_context || {}
+  const hasAiContext = Object.keys(aiContext).length > 0 && (
+    aiContext.expectedOutput || 
+    aiContext.prerequisites || 
+    aiContext.context || 
+    aiContext.deliverables
+  )
+
+  if (hasAiContext) {
+    return (
+      <div className="space-y-4">
+        {aiContext.context && (
+          <div className="bg-[#f8f9ff] rounded-xl border border-[#e2e7ff] p-4">
+            <div className="flex items-center gap-2 mb-2.5">
+              <span className="material-symbols-outlined text-[#4f46e5] text-[16px]">info</span>
+              <span className="text-xs font-bold uppercase tracking-[0.08em] text-[#4f46e5]">Context</span>
+            </div>
+            <p className="text-[15px] md:text-[16px] leading-7 text-[#131b2e] whitespace-pre-wrap">
+              {aiContext.context}
+            </p>
+          </div>
+        )}
+
+        {aiContext.prerequisites && (
+          <div className="bg-[#f8f9ff] rounded-xl border border-[#e2e7ff] p-4">
+            <div className="flex items-center gap-2 mb-2.5">
+              <span className="material-symbols-outlined text-[#4f46e5] text-[16px]">checklist</span>
+              <span className="text-xs font-bold uppercase tracking-[0.08em] text-[#4f46e5]">Prerequisites</span>
+            </div>
+            <p className="text-[15px] md:text-[16px] leading-7 text-[#131b2e] whitespace-pre-wrap">
+              {aiContext.prerequisites}
+            </p>
+          </div>
+        )}
+
+        {aiContext.expectedOutput && (
+          <div className="bg-[#f8f9ff] rounded-xl border border-[#e2e7ff] p-4">
+            <div className="flex items-center gap-2 mb-2.5">
+              <span className="material-symbols-outlined text-[#4f46e5] text-[16px]">target</span>
+              <span className="text-xs font-bold uppercase tracking-[0.08em] text-[#4f46e5]">Expected Output</span>
+            </div>
+            <p className="text-[15px] md:text-[16px] leading-7 text-[#131b2e] whitespace-pre-wrap">
+              {aiContext.expectedOutput}
+            </p>
+          </div>
+        )}
+
+        {aiContext.deliverables && (
+          <div className="bg-[#f8f9ff] rounded-xl border border-[#e2e7ff] p-4">
+            <div className="flex items-center gap-2 mb-2.5">
+              <span className="material-symbols-outlined text-[#4f46e5] text-[16px]">inventory_2</span>
+              <span className="text-xs font-bold uppercase tracking-[0.08em] text-[#4f46e5]">Deliverables</span>
+            </div>
+            <p className="text-[15px] md:text-[16px] leading-7 text-[#131b2e] whitespace-pre-wrap">
+              {aiContext.deliverables}
+            </p>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // Fallback to markdown-style parsing of raw description
+  return formatTaskDescriptionForDisplay(task?.description || task?.desc || 'No description was provided.')
+}
+
+// Format task description for display (parse expected output and prerequisites)
+function formatTaskDescriptionForDisplay(description) {
+  if (!description) return null
+  
+  const parts = description.split('\n\n')
+  const formattedParts = []
+  let hasExpectedOutput = false
+  let hasPrerequisites = false
+  
+  for (const part of parts) {
+    const trimmed = part.trim()
+    
+    if (trimmed.startsWith('**Expected output:**')) {
+      const content = trimmed.replace('**Expected output:**', '').trim()
+      formattedParts.push(
+        <div key={formattedParts.length} className="mt-2">
+          <span className="font-semibold text-[#3525cd]">Expected output: </span>
+          <span className="text-[#464555]">{content}</span>
+        </div>
+      )
+      hasExpectedOutput = true
+    } else if (trimmed.startsWith('**Prerequisites:**')) {
+      const content = trimmed.replace('**Prerequisites:**', '').trim()
+      formattedParts.push(
+        <div key={formattedParts.length} className="mt-2">
+          <span className="font-semibold text-[#3525cd]">Prerequisites: </span>
+          <span className="text-[#464555]">{content}</span>
+        </div>
+      )
+      hasPrerequisites = true
+    } else if (trimmed) {
+      formattedParts.push(
+        <div key={formattedParts.length} className={formattedParts.length > 0 && (hasExpectedOutput || hasPrerequisites) ? 'mt-2' : ''}>
+          {trimmed}
+        </div>
+      )
+    }
+  }
+  
+  if (formattedParts.length === 0) {
+    return <div>{description}</div>
+  }
+  
+  return <div>{formattedParts}</div>
+}
+
+// ─────────────────────────────────────────────
 // Components
 // ─────────────────────────────────────────────
 
@@ -324,9 +443,10 @@ export default function TaskManagement() {
     dragItem.current = null
   }
 
-  const formatDate = (dateStr, completed = false) => {
+  const formatDate = (dateStr, completed = false, inReview = false) => {
     if (!dateStr) return ''
-    if (completed) return 'Completed'
+    if (completed && !inReview) return ''
+    if (inReview) return ''
     const d = new Date(dateStr)
     const now = new Date()
     if (d < now) return 'Overdue'
@@ -360,9 +480,35 @@ export default function TaskManagement() {
   }
 
   const getColumnHeaderColor = (columnId) => {
-    if (columnId === 'in_review') return 'bg-[#fffbeb] border-[#fcd34d]'
+    if (columnId === 'in_review') return 'bg-[#fffbeb] border-[#fde68a]'
     if (columnId === 'done') return 'bg-[#f0fdf4] border-[#bbf7d0]'
+    if (columnId === 'in_progress') return 'bg-[#f0f4ff] border-[#bfcfff]'
+    if (columnId === 'todo') return 'bg-[#f8faff] border-[#dde4ff]'
     return 'bg-[#f2f3ff] border-[#c7c4d8]'
+  }
+
+  const getBodyBgColor = (columnId) => {
+    if (columnId === 'in_review') return 'bg-[#fffdf5]'
+    if (columnId === 'done') return 'bg-[#f7fef9]'
+    if (columnId === 'in_progress') return 'bg-[#f0f4ff]'
+    if (columnId === 'todo') return 'bg-[#fdf4ff]'
+    return 'bg-[#f2f3ff]'
+  }
+
+  const getBorderColor = (columnId) => {
+    if (columnId === 'in_review') return 'border-[#fde68a]'
+    if (columnId === 'done') return 'border-[#bbf7d0]'
+    if (columnId === 'in_progress') return 'border-[#bfcfff]'
+    if (columnId === 'todo') return 'border-[#e9d5ff]'
+    return 'border-[#c7c4d8]'
+  }
+
+  const getBadgeColor = (columnId) => {
+    if (columnId === 'in_review') return 'bg-[#fde68a] text-[#92400e]'
+    if (columnId === 'done') return 'bg-[#bbf7d0] text-[#166534]'
+    if (columnId === 'in_progress') return 'bg-[#bfcfff] text-[#312e81]'
+    if (columnId === 'todo') return 'bg-[#e9d5ff] text-[#7e22ce]'
+    return 'bg-[#dae2fd] text-[#464555]'
   }
 
   const shouldDisableDragToColumn = (columnId) => {
@@ -394,22 +540,22 @@ export default function TaskManagement() {
       </div>
 
       {/* Kanban Board */}
-      <div className="flex-1 overflow-auto p-8 bg-[#f2f3ff]">
+      <div className="flex-1 overflow-auto p-8 bg-[#faf8ff]">
         <div className="flex gap-6 min-h-[460px] min-w-max pb-4">
           {columns.map(col => (
             <div
               key={col.id}
-              className={`w-[340px] flex flex-col rounded-lg border h-full max-h-full transition-colors ${getColumnHeaderColor(col.id)}`}
+              className={`w-[340px] flex flex-col rounded-lg border h-full max-h-full transition-colors ${getColumnHeaderColor(col.id)} ${getBodyBgColor(col.id)}`}
               onDragOver={handleDragOver}
               onDragEnter={(e) => handleDragEnter(e, col.id)}
               onDragLeave={handleDragLeave}
               onDrop={(e) => handleDrop(e, col.id)}
             >
               {/* Column Header */}
-              <div className={`p-4 border-b flex justify-between items-center shrink-0 ${col.id === 'in_review' ? 'border-[#fcd34d] bg-[#fef3c7]' : col.id === 'done' ? 'border-[#bbf7d0] bg-[#ecfdf5]' : 'border-[#c7c4d8] bg-[#f2f3ff]'}`}>
+              <div className={`p-4 border-b flex justify-between items-center shrink-0 ${getBorderColor(col.id)} ${col.id === 'in_review' ? 'bg-[#fffbeb]' : col.id === 'done' ? 'bg-[#f0fdf4]' : col.id === 'in_progress' ? 'bg-[#f0f4ff]' : col.id === 'todo' ? 'bg-[#fdf4ff]' : 'bg-[#f2f3ff]'}`}>
                 <div className="flex items-center gap-2">
                   <h3 className="text-lg font-semibold text-[#131b2e]">{col.label}</h3>
-                  <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#dae2fd] text-[#464555]">{col.tasks.length}</span>
+                  <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${getBadgeColor(col.id)}`}>{col.tasks.length}</span>
                 </div>
                 <button className="text-[#777587] hover:text-[#131b2e] transition-colors">
                   <span className="material-symbols-outlined">more_horiz</span>
@@ -417,17 +563,38 @@ export default function TaskManagement() {
               </div>
 
               {/* Cards */}
-              <div className="flex-1 overflow-y-auto p-3 space-y-3">
-                {col.tasks.map(card => (
+              <div className={`flex-1 overflow-y-auto p-3 space-y-3 ${getBodyBgColor(col.id)}`}>
+                {col.tasks.map(card => {
+                  // Determine card styling based on status
+                  const isOverdue = card.overdue || card.status === 'overdue';
+                  const isDone = card.done || card.status === 'done' || card.status === 'completed';
+                  const isReview = card.status === 'in_review';
+                  const isProgress = card.status === 'in_progress';
+                  
+                  let cardClasses = 'border rounded-lg shadow-sm p-4 hover:shadow-md transition-all cursor-pointer active:scale-[0.99]';
+                  
+                  // In review tasks get priority - they don't show overdue styling even if past due
+                  if (isReview) {
+                    cardClasses += ' bg-white border-[#fcd34d] border-l-4 border-l-[#f59e0b]';
+                  } else if (isDone) {
+                    cardClasses += ' bg-white border-[#86efac]';
+                  } else if (isOverdue) {
+                    cardClasses += ' bg-[#fff5f5] border-[#fca5a5] border-l-4 border-l-[#ef4444]';
+                  } else if (isProgress) {
+                    cardClasses += ' border-l-4 border-l-[#6366f1] bg-white';
+                  } else {
+                    // todo or default
+                    cardClasses += ' border-[#c7c4d8] bg-white';
+                  }
+                  
+                  return (
                   <div
                     key={card.id}
                     draggable
                     onDragStart={(e) => handleDragStart(e, card.id, col.id)}
                     onDragEnd={handleDragEnd}
                     onClick={() => setViewingTask(card)}
-                    className={`bg-white border rounded-lg shadow-sm p-4 hover:shadow-md transition-all cursor-pointer active:scale-[0.99]
-                      ${card.overdue ? 'border-[#3525cd] border-2 -rotate-1 drag-shadow' : 'border-[#c7c4d8]'}
-                      ${card.done ? 'opacity-70' : ''}`}
+                    className={cardClasses}
                   >
                     <div className="flex justify-between items-start mb-2">
                       <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${card.tagColor}`}>{card.tag}</span>
@@ -474,16 +641,32 @@ export default function TaskManagement() {
                         )}
                       </div>
                     </div>
-                    <h4 className={`text-sm font-medium text-[#131b2e] mb-3 ${card.done ? 'line-through text-[#777587]' : ''}`}>{card.title}</h4>
-                    <div className="flex justify-between items-center">
-                      <div className={`flex items-center gap-1.5 ${card.overdue ? 'text-[#ba1a1a]' : 'text-[#777587]'}`}>
-                        <span className="material-symbols-outlined text-base">{card.done ? 'check_circle' : 'calendar_today'}</span>
-                        <span className="text-xs font-bold">{formatDate(card.due, card.done)}</span>
+                    <h4 className={`text-sm font-medium mb-3 ${isDone ? 'line-through text-[#6b7280]' : 'text-[#131b2e]'}`}>{card.title}</h4>
+                    {!isDone && !isReview && (
+                      <div className="flex justify-between items-center mb-2">
+                        <div className="flex items-center gap-1.5 text-[#777587]">
+                          <span className="material-symbols-outlined text-base">calendar_today</span>
+                          <span className="text-xs font-bold">{formatDate(card.due, false, false)}</span>
+                        </div>
+                        <div className="h-6 w-6 rounded-full bg-[#3525cd] text-white flex items-center justify-center text-[10px] font-bold border border-white">
+                          {getTaskAssigneeInitials(card)}
+                        </div>
                       </div>
-                      <div className="h-6 w-6 rounded-full bg-[#3525cd] text-white flex items-center justify-center text-[10px] font-bold border border-white">
-                        {getTaskAssigneeInitials(card)}
+                    )}
+
+                    {isReview && (
+                      <div className="mt-3 flex items-center gap-1.5 text-[#92400e]">
+                        <span className="material-symbols-outlined text-[10px]">schedule</span>
+                        <span className="text-[10px] font-bold uppercase tracking-wide">Awaiting Review</span>
                       </div>
-                    </div>
+                    )}
+
+                    {isDone && (
+                      <div className="mt-2 inline-flex items-center gap-1.5 px-2 py-1 rounded bg-[#dcfce7] border border-[#bbf7d0]">
+                        <span className="material-symbols-outlined text-[10px]">check_circle</span>
+                        <span className="text-[10px] font-bold text-[#059669]">Completed</span>
+                      </div>
+                    )}
 
                     {card.last_rejection_reason && (
                       <div className="mt-3 rounded bg-[#fef2f2] border border-[#fecaca] p-2 flex items-start gap-2">
@@ -504,7 +687,8 @@ export default function TaskManagement() {
                       </div>
                     )}
                   </div>
-                ))}
+                  )
+                })}
                 {col.tasks.length === 0 && (
                   <div className="text-center py-8 text-sm text-[#777587]">Drop tasks here</div>
                 )}
@@ -588,7 +772,9 @@ function TaskDetailsModal({ task, assigneeName, assigneeInitials, statusLabel, f
         <div className="space-y-5">
           <div>
             <p className="text-xs font-bold uppercase tracking-wide text-[#777587] mb-2">Description</p>
-            <p className="text-sm leading-6 text-[#464555] whitespace-pre-wrap">{task.description || task.desc || 'No description was provided.'}</p>
+            <div className="text-[#131b2e]">
+              <TaskBriefDisplay task={task} />
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

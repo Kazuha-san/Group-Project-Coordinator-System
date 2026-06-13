@@ -22,7 +22,7 @@ function formatTaskForAI({ title, description, expectedOutput, dependencies, tag
     title: title || '',
     description: description || '',
     expectedOutput: expectedOutput || '',
-    dependencies: depList,
+    prerequisites: depList.length > 0 ? depList : undefined,
     tags: tags || [],
   }
 }
@@ -46,7 +46,7 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
 
   // AI context (available when creating or editing)
   const [expectedOutput, setExpectedOutput] = useState(task?.ai_context?.expectedOutput || '')
-  const [dependencies, setDependencies] = useState(task?.ai_context?.dependencies || '')
+  const [prerequisites, setPrerequisites] = useState(task?.ai_context?.prerequisites || task?.ai_context?.dependencies || '')
   const [aiExpanded, setAiExpanded] = useState(false)
 
   const selectedMember = teamMembers.find(m => m.id === assignee)
@@ -103,7 +103,7 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
 
       const aiContext = isEditing
         ? (task?.ai_context || undefined)
-        : formatTaskForAI({ title: trimmedTitle, description: desc, expectedOutput, dependencies, tags: selectedTags })
+        : formatTaskForAI({ title: trimmedTitle, description: desc, expectedOutput, dependencies: prerequisites, tags: selectedTags })
 
       const payload = isEditing
         ? {
@@ -239,7 +239,7 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
 
                 <div className="flex flex-col gap-2 mt-3">
                   <label className="text-xs font-medium text-[#515f74]">Prerequisites <span className="font-normal text-[#777587]">(optional)</span></label>
-                  <input type="text" value={dependencies} onChange={e => setDependencies(e.target.value)} placeholder="What must be done first?" className="w-full bg-white border border-[#c7c4d8] rounded-lg px-3 py-2 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors" />
+                  <input type="text" value={prerequisites} onChange={e => setPrerequisites(e.target.value)} placeholder="What must be done first?" className="w-full bg-white border border-[#c7c4d8] rounded-lg px-3 py-2 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors" />
                 </div>
               </div>
             )}

@@ -58,9 +58,9 @@ export default function LeaderDashboard() {
     if (item.path === 'conflicts') {
       badge = activeConflicts > 0 ? String(activeConflicts) : undefined
     } else if (item.path === 'review') {
-      // Count tasks in_review from kanbanColumns
+      // Count tasks in_review from kanbanColumns - only count tasks that are actually awaiting review
       const inReviewColumn = kanbanColumns.find(c => c.id === 'in_review')
-      const reviewCount = inReviewColumn ? inReviewColumn.tasks.length : 0
+      const reviewCount = inReviewColumn ? inReviewColumn.tasks.filter(t => t.status === 'in_review').length : 0
       badge = reviewCount > 0 ? String(reviewCount) : undefined
     }
     return {
@@ -98,6 +98,7 @@ export default function LeaderDashboard() {
         <Route path="connector" element={<ConnectorMonitorPage />} />
         <Route path="timeline" element={<TimelineManagement />} />
         <Route path="review" element={<ReviewPanel />} />
+        <Route path="review/:taskId" element={<ReviewPanel />} />
         <Route path="*" element={<Navigate to={`${basePath}/dashboard`} replace />} />
       </Routes>
     </DashboardLayout>

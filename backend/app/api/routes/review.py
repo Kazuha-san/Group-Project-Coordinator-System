@@ -433,3 +433,25 @@ async def draft_rejection_endpoint(request: Request, task_id: str, current_user:
     reason = await draft_rejection_reason(task, triage)
     
     return {"draft": reason}
+
+
+@router.get("/{task_id}/summary")
+@limiter.limit("30/minute")
+async def get_review_summary(request: Request, task_id: str, current_user: dict = Depends(get_current_user)):
+    """Generate a summary of the submission using AI."""
+    task = _get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found.")
+
+    project = _get_project(task["project_id"])
+    if not _is_reviewer(current_user["user_id"], task["project_id"], project["leader_id"]):
+        raise HTTPException(status_code=403, detail="Reviewers only.")
+
+    completion = _get_latest_pending_completion(task_id)
+    if not completion:
+        raise HTTPException(status_code=404, detail="No pending completion found.")
+
+    from app.agents.review_agent import summarise_submission
+    result = await summarise_submission(task, completion, project)
+    
+    return result

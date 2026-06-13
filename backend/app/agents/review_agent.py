@@ -39,7 +39,7 @@ async def generate_review_checklist(task: dict, workspace: dict) -> list[dict]:
     tags = task.get("tags", []) or []
     ai_context = task.get("ai_context", {}) or {}
     expected_output = ai_context.get("expectedOutput", "")
-    prerequisites = ai_context.get("prerequisites", "")
+    prerequisites = ai_context.get("prerequisites") or ai_context.get("dependencies", "")
     
     # Extract workspace info
     tech_stack = workspace.get("tech_stack", []) or []
@@ -371,6 +371,50 @@ Return ONLY the plain text rejection reason, no markdown.
     except Exception as exc:
         logger.warning(f"Failed to draft rejection reason: {exc}")
         return ""
+
+
+async def summarise_submission(task: dict, completion: dict, project: dict) -> dict:
+    """Generate a 2-3 sentence summary of the submission and extract any links.
+    
+    Args:
+        task: The task dict with title and description
+        completion: The completion dict with description and proof_of_work
+        project: The project dict
+    
+    Returns:
+        Dict with summary (str) and links (List[str])
+    """
+    try:
+        task_title = task.get("title", "This task")
+        task_desc = task.get("description", "")
+        completion_desc = completion.get("description", "")
+        proof_of_work = completion.get("proof_of_work", "")
+        
+        prompt = f"""
+You are a helpful assistant for a project leader reviewing a team member's submission.
+
+TASK: "{task_title}"
+Description: {task_desc}
+
+What the member did: {completion_desc}
+
+Proof of work: {proof_of_work}
+
+Summarise in 2-3 sentences what the person did. Also extract any URLs or links from their submission.
+
+Return JSON: {{"summary": str, "links": [str]}}
+"""
+        
+        result = await safe_generate_json(
+            FLASH_MODEL, prompt, flash_config,
+            fallback={"summary": "", "links": []}
+        )
+        
+        return result
+        
+    except Exception as exc:
+        logger.warning(f"Failed to summarise submission: {exc}")
+        return {"summary": "", "links": []}
 
 
 if __name__ == "__main__":

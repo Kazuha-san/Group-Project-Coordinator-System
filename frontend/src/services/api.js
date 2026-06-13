@@ -277,6 +277,10 @@ export const taskApi = {
     })
   },
 
+  async getReviewSummary(taskId) {
+    return request(`/api/review/${taskId}/summary`)
+  },
+
   async grantReviewPermission(projectId, userId, canReview) {
     return request(`/api/review/grant-review?project_id=${projectId}`, {
       method: 'POST',

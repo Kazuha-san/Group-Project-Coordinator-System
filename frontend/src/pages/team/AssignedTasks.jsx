@@ -50,6 +50,129 @@ function urgencyLabel(days) {
   return { label: `${days}d left`, color: 'bg-[#eaedff] text-[#464555]' }
 }
 
+// ─── Task Brief Display Component ─────────────────────────────────────────────
+// Displays enhanced task brief using ai_context or falls back to raw description
+function TaskBriefDisplay({ task }) {
+  const aiContext = task?.ai_context || {}
+  const hasAiContext = Object.keys(aiContext).length > 0 && (
+    aiContext.expectedOutput || 
+    aiContext.prerequisites || 
+    aiContext.context || 
+    aiContext.deliverables
+  )
+
+  if (hasAiContext) {
+    return (
+      <div className="space-y-4">
+        {aiContext.context && (
+          <div className="bg-[#f8f9ff] rounded-xl border border-[#e2e7ff] p-4 md:p-5">
+            <div className="flex items-center gap-2 mb-2.5">
+              <span className="material-symbols-outlined text-[#4f46e5] text-[16px]">info</span>
+              <span className="text-xs font-bold uppercase tracking-[0.08em] text-[#4f46e5]">Context</span>
+            </div>
+            <p className="text-[15px] md:text-[16px] leading-7 text-[#131b2e] whitespace-pre-wrap">
+              {aiContext.context}
+            </p>
+          </div>
+        )}
+
+        {aiContext.prerequisites && (
+          <div className="bg-[#f8f9ff] rounded-xl border border-[#e2e7ff] p-4 md:p-5">
+            <div className="flex items-center gap-2 mb-2.5">
+              <span className="material-symbols-outlined text-[#4f46e5] text-[16px]">checklist</span>
+              <span className="text-xs font-bold uppercase tracking-[0.08em] text-[#4f46e5]">Prerequisites</span>
+            </div>
+            <p className="text-[15px] md:text-[16px] leading-7 text-[#131b2e] whitespace-pre-wrap">
+              {aiContext.prerequisites}
+            </p>
+          </div>
+        )}
+
+        {aiContext.expectedOutput && (
+          <div className="bg-[#f8f9ff] rounded-xl border border-[#e2e7ff] p-4 md:p-5">
+            <div className="flex items-center gap-2 mb-2.5">
+              <span className="material-symbols-outlined text-[#4f46e5] text-[16px]">target</span>
+              <span className="text-xs font-bold uppercase tracking-[0.08em] text-[#4f46e5]">Expected Output</span>
+            </div>
+            <p className="text-[15px] md:text-[16px] leading-7 text-[#131b2e] whitespace-pre-wrap">
+              {aiContext.expectedOutput}
+            </p>
+          </div>
+        )}
+
+        {aiContext.deliverables && (
+          <div className="bg-[#f8f9ff] rounded-xl border border-[#e2e7ff] p-4 md:p-5">
+            <div className="flex items-center gap-2 mb-2.5">
+              <span className="material-symbols-outlined text-[#4f46e5] text-[16px]">inventory_2</span>
+              <span className="text-xs font-bold uppercase tracking-[0.08em] text-[#4f46e5]">Deliverables</span>
+            </div>
+            <p className="text-[15px] md:text-[16px] leading-7 text-[#131b2e] whitespace-pre-wrap">
+              {aiContext.deliverables}
+            </p>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // Fallback to markdown-style parsing of raw description
+  return formatTaskDescriptionForDisplay(task?.description || task?.desc || 'No description was provided.')
+}
+
+// ─── Format Task Description for Display (Legacy) ─────────────────────────────
+// Parses the task description which may contain:
+// - Main description
+// - **Expected output:** section
+// - **Prerequisites:** section
+function formatTaskDescriptionForDisplay(description) {
+  if (!description) return null
+  
+  // Split by double newlines to separate sections
+  const parts = description.split('\n\n')
+  
+  // Find and format expected output and prerequisites sections
+  const formattedParts = []
+  let hasExpectedOutput = false
+  let hasPrerequisites = false
+  
+  for (const part of parts) {
+    const trimmed = part.trim()
+    
+    if (trimmed.startsWith('**Expected output:**')) {
+      const content = trimmed.replace('**Expected output:**', '').trim()
+      formattedParts.push(
+        <div key={formattedParts.length} className="mt-2">
+          <span className="font-semibold text-[#3525cd]">Expected output: </span>
+          <span className="text-[#464555]">{content}</span>
+        </div>
+      )
+      hasExpectedOutput = true
+    } else if (trimmed.startsWith('**Prerequisites:**')) {
+      const content = trimmed.replace('**Prerequisites:**', '').trim()
+      formattedParts.push(
+        <div key={formattedParts.length} className="mt-2">
+          <span className="font-semibold text-[#3525cd]">Prerequisites: </span>
+          <span className="text-[#464555]">{content}</span>
+        </div>
+      )
+      hasPrerequisites = true
+    } else if (trimmed) {
+      formattedParts.push(
+        <div key={formattedParts.length} className={formattedParts.length > 0 && (hasExpectedOutput || hasPrerequisites) ? 'mt-2' : ''}>
+          {trimmed}
+        </div>
+      )
+    }
+  }
+  
+  // If no special sections found, just return the description as-is
+  if (formattedParts.length === 0) {
+    return <div>{description}</div>
+  }
+  
+  return <div>{formattedParts}</div>
+}
+
 // ─── Sortable Todo Item ─────────────────────────────────────────────────────────
 
 function SortableTodoItem({ item, toggleTodo, removeTodo, deleteMode }) {
@@ -112,7 +235,7 @@ function SortableTodoItem({ item, toggleTodo, removeTodo, deleteMode }) {
 
 export default function AssignedTasks() {
   const { projectId } = useParams()
-  const { kanbanColumns, updateTaskProgress, user, githubSnapshot } = useApp()
+  const { kanbanColumns, updateTaskProgress, user } = useApp()
   const [selectedTask, setSelectedTask] = useState(null)
   const [progress, setProgress] = useState(0)
   const [todoDraft, setTodoDraft] = useState('')
@@ -150,6 +273,11 @@ export default function AssignedTasks() {
   }, [kanbanColumns, user?.id])
 
   const getTaskDescription = useCallback((task) => task?.description || task?.desc || '', [])
+  
+  const formatTaskDescription = (task) => {
+    const desc = getTaskDescription(task)
+    return formatTaskDescriptionForDisplay(desc)
+  }
 
   const openTaskModal = useCallback((task) => {
     setSelectedTask(task)
@@ -173,42 +301,24 @@ export default function AssignedTasks() {
     return { total, done, completionRatio: total > 0 ? done / total : 0 }
   }, [selectedTaskTodos])
 
-  const taskCommitHits = useMemo(() => {
-    if (!selectedTask || !user || !githubSnapshot?.commits) return 0
-    const title = (selectedTask.title || '').toLowerCase()
-    const keywords = title.split(/\s+/).filter(w => w.length > 3)
-    const githubUsername = (user.github_username || '').toLowerCase()
-    const memberName = (user.name || '').toLowerCase()
-    return githubSnapshot.commits.filter(commit => {
-      const authorLogin = ((commit.author || {}).login || '').toLowerCase()
-      const authorName = ((commit.author || {}).name || '').toLowerCase()
-      const sameAuthor = (githubUsername && authorLogin === githubUsername) || (memberName && authorName.includes(memberName))
-      if (!sameAuthor) return false
-      const message = (commit.message || '').toLowerCase()
-      if (title && message.includes(title)) return true
-      return keywords.some(k => message.includes(k))
-    }).length
-  }, [githubSnapshot?.commits, selectedTask, user])
-
-  const githubProgressScore = useMemo(() => Math.min(30, taskCommitHits * 10), [taskCommitHits])
-
+  // Progress is 90% from task list completion
+  // The remaining 10% is achieved when the task gets 'completed' status after review
   const computedProgress = useMemo(() => {
-    const todoScore = todoStats.completionRatio * 70
-    return Math.round(todoScore + githubProgressScore)
-  }, [todoStats.completionRatio, githubProgressScore])
+    const todoScore = todoStats.completionRatio * 90
+    return Math.round(todoScore)
+  }, [todoStats.completionRatio])
 
+  // Progress is synced immediately (no debounce needed without GitHub logic)
   useEffect(() => {
     if (selectedTask) setProgress(computedProgress)
   }, [selectedTask, computedProgress])
 
+  // Auto-sync progress to backend
   useEffect(() => {
     if (!selectedTask?.id) return
-    const synced = autoProgressSyncedRef.current[selectedTask.id]
-    if (synced === computedProgress) return
     const id = window.setTimeout(() => {
-      autoProgressSyncedRef.current[selectedTask.id] = computedProgress
       updateTaskProgress(selectedTask.id, computedProgress)
-    }, 700)
+    }, 500)
     return () => window.clearTimeout(id)
   }, [computedProgress, selectedTask?.id, updateTaskProgress])
 
@@ -347,13 +457,46 @@ export default function AssignedTasks() {
               {assignedTasks.length > 0 ? assignedTasks.map(t => {
                 const days = daysUntil(t.due_date)
                 const { label, color } = urgencyLabel(days)
+                
+                // Determine card styling based on status
+                const isOverdue = t.overdue || t.status === 'overdue';
+                const isDone = t.done || t.status === 'done' || t.status === 'completed';
+                const isReview = t.status === 'in_review';
+                const isProgress = t.status === 'in_progress';
+                
+                let cardClasses = 'bg-white rounded-xl shadow-sm overflow-hidden relative group hover:shadow-md transition-shadow cursor-pointer';
+                let borderLeftColor = 'bg-[#3525cd]';
+                
+                // In review tasks get priority - they don't show overdue styling even if past due
+                if (isReview) {
+                  cardClasses += ' bg-[#fffbeb] border border-[#fcd34d] border-l-4 border-l-[#f59e0b]';
+                  borderLeftColor = 'bg-[#f59e0b]';
+                } else if (isOverdue) {
+                  cardClasses += ' bg-[#fff5f5] border border-[#fca5a5] border-l-4 border-l-[#ef4444]';
+                  borderLeftColor = 'bg-[#ef4444]';
+                } else if (isProgress) {
+                  cardClasses += ' border-l-4 border-l-[#6366f1]';
+                  borderLeftColor = 'bg-[#6366f1]';
+                } else {
+                  // todo or default
+                  cardClasses += ' border border-[#c7c4d8]';
+                }
+                
+                if (isDone) {
+                  cardClasses += ' bg-[#f0fdf4] border border-[#86efac]';
+                  borderLeftColor = 'bg-[#059669]';
+                }
+                
+                // Don't show overdue/urgency badge for completed or review tasks
+                const showUrgencyBadge = !isDone && !isReview;
+                
                 return (
                   <article
                     key={t.id}
                     onClick={() => openTaskModal(t)}
-                    className={`bg-white border border-[#c7c4d8] rounded-xl shadow-sm overflow-hidden relative group hover:shadow-md transition-shadow cursor-pointer ${t.done ? 'opacity-90' : ''}`}
+                    className={cardClasses}
                   >
-                    <div className={`absolute left-0 top-0 bottom-0 w-1.5 ${t.done ? 'bg-[#0f7a4b]' : 'bg-[#3525cd]'}`} />
+                    <div className={`absolute left-0 top-0 bottom-0 w-1.5 ${borderLeftColor}`} />
                     <div className="pl-8 p-6 flex flex-col gap-4">
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex gap-2 flex-wrap">
@@ -362,22 +505,33 @@ export default function AssignedTasks() {
                           </span>
                           <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#dae2fd] text-[#131b2e]">{t.tag || 'Task'}</span>
                         </div>
-                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${color}`}>
-                          {label}
-                        </span>
+                        {showUrgencyBadge && (
+                          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${color}`}>
+                            {label}
+                          </span>
+                        )}
                       </div>
 
                       <div>
                         <div className="flex items-center justify-between gap-4 mb-1">
-                          <h3 className="text-lg md:text-xl font-semibold text-[#131b2e] truncate">{t.title}</h3>
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#f2f3ff] text-[#3525cd] shrink-0">
-                            <span className={`w-1.5 h-1.5 rounded-full ${t.done ? 'bg-[#0f7a4b]' : 'bg-[#a44100]'}`} />
-                            {t.done ? 'Done' : 'Active'}
-                          </span>
+                          <h3 className={`text-lg md:text-xl font-semibold truncate ${isDone ? 'line-through text-[#6b7280]' : 'text-[#131b2e]'}`}>{t.title}</h3>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#f2f3ff] text-[#3525cd]">
+                              <span className={`w-1.5 h-1.5 rounded-full ${isDone ? 'bg-[#0f7a4b]' : 'bg-[#a44100]'}`} />
+                              {isDone ? 'Done' : 'Active'}
+                            </span>
+                            {isReview && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#fffbeb] border border-[#fcd34d]">
+                                <span className="material-symbols-outlined text-[10px]">schedule</span>
+                                <span className="text-[9px] font-bold text-[#92400e] uppercase tracking-wide">Review</span>
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <p className="text-sm text-[#464555] leading-6 whitespace-pre-wrap">
-                          {getTaskDescription(t) || 'No task description was provided by the leader.'}
-                        </p>
+                        <div className={`text-sm leading-6 ${isDone ? 'text-[#6b7280]' : 'text-[#464555]'}`}>
+                          <TaskBriefDisplay task={t} />
+                          {!getTaskDescription(t) && <span className="italic opacity-70">No task description was provided by the leader.</span>}
+                        </div>
                       </div>
 
                       <div>
@@ -391,9 +545,11 @@ export default function AssignedTasks() {
                       </div>
 
                       <div className="flex justify-end pt-1">
-                        <button type="button" className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#3525cd] text-white text-sm font-semibold hover:bg-[#4f46e5] transition-colors">
-                          Open task
-                        </button>
+                        {!isDone && (
+                          <button type="button" className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#3525cd] text-white text-sm font-semibold hover:bg-[#4f46e5] transition-colors">
+                            Open task
+                          </button>
+                        )}
                       </div>
                     </div>
                   </article>
@@ -444,9 +600,10 @@ export default function AssignedTasks() {
 
                     <section className="rounded-2xl border border-[#c7c4d8] bg-[#f2f3ff] p-5 md:p-6">
                       <h3 className="text-sm font-bold uppercase tracking-[0.08em] text-[#777587] mb-3">Task Brief</h3>
-                      <p className="text-[16px] md:text-[17px] leading-7 text-[#131b2e] whitespace-pre-wrap">
-                        {getTaskDescription(selectedTask) || 'No description was provided for this task.'}
-                      </p>
+                      <div className="text-[16px] md:text-[17px] leading-7 text-[#131b2e]">
+                        <TaskBriefDisplay task={selectedTask} />
+                        {!getTaskDescription(selectedTask) && <span className="block mt-3 italic opacity-70">No description was provided for this task.</span>}
+                      </div>
                     </section>
                   </div>
 
@@ -455,7 +612,7 @@ export default function AssignedTasks() {
                       <div className="flex items-center justify-between gap-3 mb-4">
                         <div>
                           <h3 className="text-xl font-semibold text-[#131b2e]">Progress</h3>
-                          <p className="text-sm text-[#515f74]">Driven by checklist completion and GitHub commits.</p>
+                          <p className="text-sm text-[#515f74]">Driven by checklist completion.</p>
                         </div>
                         <span className="text-2xl font-bold text-[#3525cd]">{progress}%</span>
                       </div>
@@ -464,7 +621,7 @@ export default function AssignedTasks() {
                           <div className="h-full bg-[#3525cd] rounded-full transition-all" style={{ width: `${progress}%` }} />
                         </div>
                         <div className="text-xs text-[#777587]">
-                          Checklist: {todoStats.done}/{todoStats.total} complete · GitHub commits: {taskCommitHits}
+                          Checklist: {todoStats.done}/{todoStats.total} complete
                         </div>
                       </div>
                     </section>
