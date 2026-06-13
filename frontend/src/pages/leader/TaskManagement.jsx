@@ -311,6 +311,11 @@ export default function TaskManagement() {
     e.currentTarget.classList.remove('drop-highlight')
     if (!dragItem.current) return
 
+    if (shouldDisableDragToColumn(targetColumnId)) {
+      showToast(`Cannot move tasks to ${targetColumnId} column`, 'warning')
+      return
+    }
+
     const { taskId, sourceColumnId } = dragItem.current
     if (sourceColumnId === targetColumnId) return
 
@@ -354,6 +359,16 @@ export default function TaskManagement() {
     return member?.name || member?.email || 'Unassigned'
   }
 
+  const getColumnHeaderColor = (columnId) => {
+    if (columnId === 'in_review') return 'bg-[#fffbeb] border-[#fcd34d]'
+    if (columnId === 'done') return 'bg-[#f0fdf4] border-[#bbf7d0]'
+    return 'bg-[#f2f3ff] border-[#c7c4d8]'
+  }
+
+  const shouldDisableDragToColumn = (columnId) => {
+    return columnId === 'done'
+  }
+
   return (
     <div className="flex flex-col h-full animate-fade-in">
       {/* Header */}
@@ -384,14 +399,14 @@ export default function TaskManagement() {
           {columns.map(col => (
             <div
               key={col.id}
-              className="w-[340px] flex flex-col bg-[#f2f3ff] rounded-lg border border-[#c7c4d8] h-full max-h-full transition-colors"
+              className={`w-[340px] flex flex-col rounded-lg border h-full max-h-full transition-colors ${getColumnHeaderColor(col.id)}`}
               onDragOver={handleDragOver}
               onDragEnter={(e) => handleDragEnter(e, col.id)}
               onDragLeave={handleDragLeave}
               onDrop={(e) => handleDrop(e, col.id)}
             >
               {/* Column Header */}
-              <div className="p-4 border-b border-[#c7c4d8] flex justify-between items-center shrink-0">
+              <div className={`p-4 border-b flex justify-between items-center shrink-0 ${col.id === 'in_review' ? 'border-[#fcd34d] bg-[#fef3c7]' : col.id === 'done' ? 'border-[#bbf7d0] bg-[#ecfdf5]' : 'border-[#c7c4d8] bg-[#f2f3ff]'}`}>
                 <div className="flex items-center gap-2">
                   <h3 className="text-lg font-semibold text-[#131b2e]">{col.label}</h3>
                   <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#dae2fd] text-[#464555]">{col.tasks.length}</span>
@@ -469,6 +484,25 @@ export default function TaskManagement() {
                         {getTaskAssigneeInitials(card)}
                       </div>
                     </div>
+
+                    {card.last_rejection_reason && (
+                      <div className="mt-3 rounded bg-[#fef2f2] border border-[#fecaca] p-2 flex items-start gap-2">
+                        <span className="material-symbols-outlined text-[#ba1a1a] text-sm flex-shrink-0">error</span>
+                        <p className="text-xs text-[#991b1b]">{card.last_rejection_reason}</p>
+                      </div>
+                    )}
+
+                    {card.status === 'in_review' && (card.completion_description || card.proof_of_work) && (
+                      <div className="mt-3 rounded bg-[#fef3c7] border border-[#fcd34d] p-2">
+                        <p className="text-xs font-semibold text-[#a16207] mb-1">Submitted for Review:</p>
+                        {card.completion_description && (
+                          <p className="text-xs text-[#92400e] mb-1"><strong>What:</strong> {card.completion_description.substring(0, 100)}...</p>
+                        )}
+                        {card.proof_of_work && (
+                          <p className="text-xs text-[#92400e]"><strong>Proof:</strong> {card.proof_of_work.substring(0, 100)}...</p>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ))}
                 {col.tasks.length === 0 && (

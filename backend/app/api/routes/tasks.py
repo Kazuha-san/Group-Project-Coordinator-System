@@ -41,7 +41,7 @@ class CreateTaskRequest(BaseModel):
 
 
 class UpdateStatusRequest(BaseModel):
-    status: Literal['todo', 'in_progress', 'done']
+    status: Literal['todo', 'in_progress', 'in_review', 'done']
 
 
 class UpdateTaskRequest(BaseModel):
@@ -57,6 +57,11 @@ class UpdateTaskRequest(BaseModel):
 class TaskCompletionReportRequest(BaseModel):
     description: Optional[str] = Field(default="", max_length=5000)
     file_paths: list[str] = Field(default_factory=list)
+
+
+class TaskSubmissionRequest(BaseModel):
+    description: str = Field(min_length=1, max_length=5000)   # "what did you do"
+    proof_of_work: str = Field(min_length=1, max_length=5000) # links, paths, etc.
 
 
 def _get_task_with_project(task_id: str):
@@ -188,6 +193,22 @@ async def create_task(request: Request, body: CreateTaskRequest, current_user: d
         }
     ))
 
+    # Generate AI review checklist asynchronously (non-blocking)
+    # Passes workspace context so checklist reflects tech stack.
+    try:
+        from app.agents.review_agent import generate_review_checklist
+        workspace_res = (
+            db.table("project_workspaces")
+            .select("tech_stack, constraints, deliverables")
+            .eq("project_id", body.project_id)
+            .maybe_single()
+            .execute()
+        )
+        workspace = workspace_res.data or {}
+        asyncio.create_task(generate_review_checklist(task, workspace))
+    except ImportError:
+        pass  # review_agent not ready yet
+
     return task
 
 
@@ -231,7 +252,7 @@ async def update_task_status(
     current_user: dict = Depends(get_current_user),
 ):
     """Update the status of an existing task."""
-    valid_statuses = {"todo", "in_progress", "done"}
+    valid_statuses = {"todo", "in_progress", "in_review", "done"}
     if body.status not in valid_statuses:
         raise HTTPException(
             status_code=400,
@@ -240,7 +261,25 @@ async def update_task_status(
 
     task, project = _get_task_with_project(task_id)
     _ensure_can_update_task(task, project, current_user)
+    
+    current_status = task.get("status", "")
+    # State machine: in_review → done is BLOCKED via this endpoint.
+    # done is only reachable via the review approval endpoint (POST /review/approve).
+    # Also block: done → anything (tasks can't be un-done via status endpoint).
+    BLOCKED_TRANSITIONS = {
+        ("in_review", "done"),   # must go through review approval
+        ("done", "todo"),
+        ("done", "in_progress"),
+        ("done", "in_review"),
+    }
+    if (current_status, body.status) in BLOCKED_TRANSITIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot transition task from '{current_status}' to '{body.status}' directly."
+        )
+    
     was_done = task.get("status") in ("done", "completed")
+    member = {}  # Initialize safely before the if block
 
     result = (
         db.table("tasks")
@@ -285,88 +324,109 @@ async def update_task_status(
     return result.data[0]
 
 
-@router.post("/{task_id}/completion")
-@limiter.limit("30/minute")
-async def submit_completion_report(
+@router.post("/{task_id}/submit")
+@limiter.limit("20/minute")
+async def submit_for_review(
     request: Request,
     task_id: str,
-    body: TaskCompletionReportRequest,
+    body: TaskSubmissionRequest,
     current_user: dict = Depends(get_current_user),
 ):
-    """Submit a completion report for a task."""
+    """Assignee submits a completion report. Task moves to in_review."""
     task, project = _get_task_with_project(task_id)
 
     if task.get("assigned_to") != current_user["user_id"]:
-        raise HTTPException(status_code=403, detail="Only the assigned user can submit a completion report")
+        raise HTTPException(status_code=403, detail="Only the assigned user can submit this task.")
 
-    report_id = str(uuid.uuid4())
-    now = datetime.now(timezone.utc).isoformat()
-    insert_payload = {
-        "id": report_id,
-        "task_id": task_id,
-        "project_id": task.get("project_id"),
-        "submitted_by": current_user["user_id"],
-        "description": body.description,
-        "file_paths": body.file_paths,
-        "verification_status": "pending",
-        # ADD THIS TABLE: task_completions must exist with these columns.
-        "created_at": now,
-        "updated_at": now,
-    }
+    if task.get("status") != "in_progress":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Task must be 'in_progress' to submit for review. Current status: {task.get('status')}"
+        )
 
-    insert_result = db.table("task_completions").insert(insert_payload).execute()
-    if not insert_result.data:
-        raise HTTPException(status_code=500, detail="Failed to save task completion report")
-
-    return insert_result.data[0]
-
-
-@router.put("/{task_id}/completion")
-@limiter.limit("30/minute")
-async def resubmit_completion_report(
-    request: Request,
-    task_id: str,
-    body: TaskCompletionReportRequest,
-    current_user: dict = Depends(get_current_user),
-):
-    """Update an existing completion report for a task."""
-    task, project = _get_task_with_project(task_id)
-
-    if task.get("assigned_to") != current_user["user_id"]:
-        raise HTTPException(status_code=403, detail="Only the assigned user can update a completion report")
-
-    existing_result = (
+    # Get current attempt number (count existing completions for this task)
+    existing = (
         db.table("task_completions")
         .select("id")
         .eq("task_id", task_id)
-        .order("created_at", desc=True)
-        .limit(1)
-        .maybe_single()
         .execute()
     )
-    existing = existing_result.data or {}
-    if not existing:
-        raise HTTPException(status_code=404, detail="Completion report not found for this task")
+    attempt_number = len(existing.data or []) + 1
 
-    update_payload = {
+    now = datetime.now(timezone.utc).isoformat()
+
+    # Insert completion row
+    completion_result = db.table("task_completions").insert({
+        "task_id": task_id,
+        "project_id": task["project_id"],
+        "submitted_by": current_user["user_id"],
         "description": body.description,
-        "file_paths": body.file_paths,
-        "verification_status": "pending",
-        "failed_paths": [],  # ADD THIS COLUMN TO task_completions if it does not exist
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    }
+        "proof_of_work": body.proof_of_work,
+        "attempt_number": attempt_number,
+        "status": "pending",
+        "created_at": now,
+        "updated_at": now,
+    }).execute()
 
-    update_result = (
-        db.table("task_completions")
-        .update(update_payload)
-        .eq("id", existing["id"])
+    if not completion_result.data:
+        raise HTTPException(status_code=500, detail="Failed to save completion report.")
+
+    completion = completion_result.data[0]
+
+    # Move task to in_review
+    db.table("tasks").update({
+        "status": "in_review",
+        "last_rejection_reason": None,   # clear any previous rejection
+        "correction_deadline": None,     # clear previous correction deadline
+    }).eq("id", task_id).execute()
+
+    # Notify all reviewers (leader + members with can_review=true)
+    members_res = (
+        db.table("project_members")
+        .select("user_id, role, can_review")
+        .eq("project_id", task["project_id"])
         .execute()
     )
+    reviewer_ids = [
+        m["user_id"] for m in (members_res.data or [])
+        if m.get("role") == "leader" or m.get("can_review")
+    ]
+    # Don't notify the submitter even if they have review rights
+    reviewer_ids = [rid for rid in reviewer_ids if rid != current_user["user_id"]]
 
-    if not update_result.data:
-        raise HTTPException(status_code=500, detail="Failed to update task completion report")
+    submitter_res = db.table("users").select("name").eq("id", current_user["user_id"]).maybe_single().execute()
+    submitter_name = (submitter_res.data or {}).get("name", "A team member")
+    task_title = task.get("title", "a task")
 
-    return update_result.data[0]
+    for reviewer_id in reviewer_ids:
+        asyncio.create_task(send_notification(
+            user_id=reviewer_id,
+            type="task_submitted_for_review",
+            title=f"Review needed: {task_title}",
+            message=f"{submitter_name} submitted their work for review.",
+            project_id=task["project_id"],
+            link=f"/project/{task['project_id']}/leader/review",
+        ))
+
+    # Trigger AI triage asynchronously (don't block the response)
+    # Import here to avoid circular imports; review_agent will be created in Step 7.
+    try:
+        from app.agents.review_agent import run_triage_async
+        asyncio.create_task(run_triage_async(completion["id"], task_id, task["project_id"]))
+    except ImportError:
+        pass  # review_agent not yet implemented — safe to skip
+
+    asyncio.create_task(update_realtime_event(
+        project_id=task["project_id"],
+        event={
+            "type": "task_submitted_for_review",
+            "data": {"task_id": task_id, "title": task_title, "submitted_by": submitter_name},
+            "triggered_by": current_user.get("email", "User"),
+            "timestamp": now,
+        }
+    ))
+
+    return {"completion": completion, "task_status": "in_review"}
 
 
 @router.post("/{task_id}/report")

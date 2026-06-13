@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
+import { useToast } from '@/contexts/ToastContext'
 import TaskCompletionReportModal from '@/components/common/TaskCompletionReportModal'
 import TaskBuddy from './TaskBuddy'
 import TaskAssistantPanel from '@/components/ai/TaskAssistantPanel'
 import { DndContext, PointerSensor, KeyboardSensor, useSensor, useSensors } from '@dnd-kit/core'
 import { SortableContext, useSortable, arrayMove } from '@dnd-kit/sortable'
+import { normalizeTaskStatus, isTaskInReview } from '@/lib/taskStatus'
+import { taskApi } from '@/services/api'
 
 const TASK_TODOS_KEY = 'nexus_task_todos_v1'
 const TASK_NOTES_KEY = 'nexus_task_notes_v1'
@@ -117,8 +120,13 @@ export default function AssignedTasks() {
   const [taskNotesMap, setTaskNotesMap] = useState(() => readLocalJson(TASK_NOTES_KEY, {}))
   const [deleteMode, setDeleteMode] = useState(false)
   const [showCompletionModal, setShowCompletionModal] = useState(false)
+  const [showReviewSubmitModal, setShowReviewSubmitModal] = useState(false)
+  const [reviewSubmitDescription, setReviewSubmitDescription] = useState('')
+  const [reviewSubmitProof, setReviewSubmitProof] = useState('')
+  const [reviewSubmitting, setReviewSubmitting] = useState(false)
   const todoListRef = useRef(null)
   const autoProgressSyncedRef = useRef({})
+  const { showToast } = useToast()
 
   // Dnd-kit sensors
   const sensors = useSensors(
@@ -278,8 +286,42 @@ export default function AssignedTasks() {
   }, [selectedTask?.id])
 
   const handleMarkComplete = useCallback(() => {
-    if (selectedTask) setShowCompletionModal(true)
-  }, [selectedTask])
+    if (!selectedTask) return
+    const status = normalizeTaskStatus(selectedTask.status)
+    if (status === 'in_progress') {
+      // Show review submit modal for in_progress tasks
+      setReviewSubmitDescription('')
+      setReviewSubmitProof('')
+      setShowReviewSubmitModal(true)
+    } else if (status === 'todo') {
+      // Show completion modal for todo tasks
+      setShowCompletionModal(true)
+    } else if (isTaskInReview(selectedTask)) {
+      showToast('This task is awaiting review', 'info')
+    }
+  }, [selectedTask, showToast])
+
+  const handleSubmitForReview = useCallback(async () => {
+    if (!selectedTask?.id || !reviewSubmitDescription.trim() || !reviewSubmitProof.trim()) {
+      showToast('Please fill in both description and proof of work', 'warning')
+      return
+    }
+    try {
+      setReviewSubmitting(true)
+      await taskApi.submitForReview(selectedTask.id, {
+        description: reviewSubmitDescription,
+        proof_of_work: reviewSubmitProof,
+      })
+      showToast('Task submitted for review successfully', 'success')
+      setShowReviewSubmitModal(false)
+      setReviewSubmitDescription('')
+      setReviewSubmitProof('')
+    } catch (err) {
+      showToast(err.message || 'Failed to submit task for review', 'error')
+    } finally {
+      setReviewSubmitting(false)
+    }
+  }, [selectedTask?.id, reviewSubmitDescription, reviewSubmitProof, showToast])
 
   // ─── Render ─────────────────────────────────────────────────────────────────
 
@@ -449,9 +491,27 @@ export default function AssignedTasks() {
                       </div>
                     </section>
 
+                    {selectedTask.last_rejection_reason && (
+                      <div className="rounded-lg bg-[#fef2f2] border border-[#fecaca] px-4 py-3 flex items-start gap-3">
+                        <span className="material-symbols-outlined text-[#ba1a1a] flex-shrink-0 mt-0.5">error</span>
+                        <div className="flex-1">
+                          <h4 className="font-semibold text-[#7f1d1d]">Revision Requested</h4>
+                          <p className="text-sm text-[#991b1b] mt-0.5">{selectedTask.last_rejection_reason}</p>
+                        </div>
+                      </div>
+                    )}
+
+                    {isTaskInReview(selectedTask) && (
+                      <div className="rounded-lg bg-[#fef3c7] border border-[#fcd34d] px-4 py-3 flex items-center gap-3">
+                        <span className="material-symbols-outlined text-[#92400e]">schedule</span>
+                        <p className="text-sm font-medium text-[#b45309]">Awaiting review from your team lead</p>
+                      </div>
+                    )}
+
                     <div className="flex flex-col md:flex-row gap-3 w-full md:w-auto">
-                      <button onClick={handleMarkComplete} className="flex items-center justify-center gap-2 px-6 py-3 border border-[#3525cd] text-[#3525cd] rounded-lg text-sm font-semibold hover:bg-[#eaedff] transition-all">
-                        <span className="material-symbols-outlined text-[20px]">check_circle</span>Mark as Complete
+                      <button onClick={handleMarkComplete} disabled={reviewSubmitting} className="flex items-center justify-center gap-2 px-6 py-3 border border-[#3525cd] text-[#3525cd] rounded-lg text-sm font-semibold hover:bg-[#eaedff] transition-all disabled:opacity-50 disabled:cursor-not-allowed">
+                        <span className="material-symbols-outlined text-[20px]">{isTaskInReview(selectedTask) ? 'schedule' : 'check_circle'}</span>
+                        {isTaskInReview(selectedTask) ? 'Awaiting Review' : normalizeTaskStatus(selectedTask.status) === 'in_progress' ? 'Submit for Review' : 'Mark as Complete'}
                       </button>
                     </div>
                   </div>
@@ -584,6 +644,64 @@ export default function AssignedTasks() {
               setSelectedTask(null)
             }}
           />
+        )}
+
+        {showReviewSubmitModal && selectedTask && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 backdrop-blur-sm p-4" onClick={() => !reviewSubmitting && setShowReviewSubmitModal(false)}>
+            <div 
+              className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden"
+              onClick={e => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="p-6 border-b border-[#c7c4d8] bg-[#faf8ff]">
+                <h3 className="text-xl font-semibold text-[#131b2e]">Submit Task for Review</h3>
+                <p className="text-sm text-[#515f74] mt-1">Provide details about your work and proof of completion</p>
+              </div>
+
+              {/* Body */}
+              <div className="p-6 space-y-4">
+                <div>
+                  <label className="block text-sm font-semibold text-[#131b2e] mb-2">Description of Work</label>
+                  <textarea
+                    value={reviewSubmitDescription}
+                    onChange={e => setReviewSubmitDescription(e.target.value)}
+                    disabled={reviewSubmitting}
+                    placeholder="Describe what you completed, including key achievements and changes made..."
+                    className="w-full h-32 bg-white border border-[#c7c4d8] rounded-lg px-4 py-3 text-sm text-[#131b2e] focus:outline-none focus:border-[#3525cd] disabled:opacity-50 disabled:cursor-not-allowed"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-semibold text-[#131b2e] mb-2">Proof of Work</label>
+                  <textarea
+                    value={reviewSubmitProof}
+                    onChange={e => setReviewSubmitProof(e.target.value)}
+                    disabled={reviewSubmitting}
+                    placeholder="Include links to commits, pull requests, code examples, or other evidence of your work..."
+                    className="w-full h-32 bg-white border border-[#c7c4d8] rounded-lg px-4 py-3 text-sm text-[#131b2e] focus:outline-none focus:border-[#3525cd] disabled:opacity-50 disabled:cursor-not-allowed"
+                  />
+                </div>
+              </div>
+
+              {/* Footer */}
+              <div className="p-6 border-t border-[#c7c4d8] bg-[#f9f9ff] flex gap-3 justify-end">
+                <button
+                  onClick={() => setShowReviewSubmitModal(false)}
+                  disabled={reviewSubmitting}
+                  className="px-6 py-2 rounded-lg border border-[#c7c4d8] text-sm font-semibold text-[#131b2e] hover:bg-[#f2f3ff] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleSubmitForReview}
+                  disabled={reviewSubmitting}
+                  className="px-6 py-2 rounded-lg bg-[#3525cd] text-sm font-semibold text-white hover:bg-[#4f46e5] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {reviewSubmitting ? 'Submitting...' : 'Submit for Review'}
+                </button>
+              </div>
+            </div>
+          </div>
         )}
       </div>
     </div>

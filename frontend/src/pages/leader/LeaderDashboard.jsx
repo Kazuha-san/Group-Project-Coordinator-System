@@ -12,6 +12,7 @@ import ConflictDetailsPage from '@/pages/leader/ConflictDetailsPage'
 import ConnectorMonitorPage from '@/pages/connectors/ConnectorMonitorPage'
 import TimelineManagement from '@/pages/leader/TimelineManagement'
 import BroadcastPage from '@/pages/leader/BroadcastPage'
+import ReviewPanel from '@/pages/leader/ReviewPanel'
 
 const leaderNavItems = [
   { path: 'dashboard', icon: 'dashboard', label: 'Progress Dashboard' },
@@ -23,12 +24,13 @@ const leaderNavItems = [
   { path: 'conflicts', icon: 'crisis_alert', label: 'Conflict Feed' },
   { path: 'connector', icon: 'terminal', label: 'Monitors' },
   { path: 'timeline', icon: 'timeline', label: 'Timeline View' },
+  { path: 'review', icon: 'rate_review', label: 'Review Panel' },
 ]
 
 export default function LeaderDashboard() {
   const { projectId } = useParams()
   const navigate = useNavigate()
-  const { getProjectById, conflictList, selectProject } = useApp()
+  const { getProjectById, conflictList, selectProject, kanbanColumns } = useApp()
   const basePath = `/project/${projectId}/leader`
 
   useEffect(() => {
@@ -55,6 +57,11 @@ export default function LeaderDashboard() {
     let badge = item.badge
     if (item.path === 'conflicts') {
       badge = activeConflicts > 0 ? String(activeConflicts) : undefined
+    } else if (item.path === 'review') {
+      // Count tasks in_review from kanbanColumns
+      const inReviewColumn = kanbanColumns.find(c => c.id === 'in_review')
+      const reviewCount = inReviewColumn ? inReviewColumn.tasks.length : 0
+      badge = reviewCount > 0 ? String(reviewCount) : undefined
     }
     return {
       ...item,
@@ -90,6 +97,7 @@ export default function LeaderDashboard() {
         <Route path="conflicts/:conflictId" element={<ConflictDetailsPage />} />
         <Route path="connector" element={<ConnectorMonitorPage />} />
         <Route path="timeline" element={<TimelineManagement />} />
+        <Route path="review" element={<ReviewPanel />} />
         <Route path="*" element={<Navigate to={`${basePath}/dashboard`} replace />} />
       </Routes>
     </DashboardLayout>

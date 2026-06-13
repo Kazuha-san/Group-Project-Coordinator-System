@@ -237,6 +237,52 @@ export const taskApi = {
   async getReports(taskId) {
     return request(`/api/tasks/${taskId}/reports`)
   },
+
+  async submitForReview(taskId, payload) {
+    // payload: { description: string, proof_of_work: string }
+    return request(`/api/tasks/${taskId}/submit`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async getReviewQueue(projectId) {
+    return request(`/api/review/queue/${projectId}`)
+  },
+
+  async approveTask(taskId) {
+    return request(`/api/review/${taskId}/approve`, { method: 'POST' })
+  },
+
+  async rejectTask(taskId, payload) {
+    // payload: { rejection_reason: string, correction_deadline?: string }
+    return request(`/api/review/${taskId}/reject`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async draftRejection(taskId) {
+    return request(`/api/review/${taskId}/draft-rejection`)
+  },
+
+  async getReviewMessages(taskId) {
+    return request(`/api/review/${taskId}/messages`)
+  },
+
+  async sendReviewMessage(taskId, content) {
+    return request(`/api/review/${taskId}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    })
+  },
+
+  async grantReviewPermission(projectId, userId, canReview) {
+    return request(`/api/review/grant-review?project_id=${projectId}`, {
+      method: 'POST',
+      body: JSON.stringify({ user_id: userId, can_review: canReview }),
+    })
+  },
 }
 
 // ─────────────────────────────────────────────

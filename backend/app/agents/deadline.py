@@ -94,7 +94,7 @@ async def generate_full_timeline(project: dict, tasks: List[dict], members: List
     for t in tasks:
         due = _parse_date(t.get("due_date"))
         days_until_due = (due - today).days if due else None
-        is_overdue = due < today and t.get("status") not in ("done", "completed") if due else False
+        is_overdue = due < today and t.get("status") not in ("done", "completed", "in_review") if due else False
         enriched_tasks.append({
             "id": t.get("id"),
             "title": t.get("title"),
@@ -357,7 +357,12 @@ def _build_timeline_events(project: dict, tasks: List[dict], milestones: List[di
             "type": "task",
             "title": task.get("title") or "Task due",
             "description": task.get("description") or "",
-            "status": "done" if status in ("done", "completed") else ("overdue" if due_date < date.today() else status),
+            "status": (
+                "done" if status in ("done", "completed")
+                else "in_review" if status == "in_review"
+                else "overdue" if due_date < date.today() and status != "in_review"
+                else status
+            ),
             "assignee": member_names.get(task.get("assigned_to"), "Unassigned"),
         })
 

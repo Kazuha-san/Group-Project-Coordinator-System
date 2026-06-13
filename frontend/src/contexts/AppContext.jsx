@@ -110,6 +110,7 @@ function AppProvider({ children }) {
   const [kanbanColumns, setKanbanColumns] = useState([
     { id: 'todo', label: 'To do', tasks: [] },
     { id: 'in_progress', label: 'In Progress', tasks: [] },
+    { id: 'in_review', label: 'In Review', tasks: [] },
     { id: 'done', label: 'Completed', tasks: [] },
   ])
   const [members, setMembers] = useState([])
@@ -377,6 +378,7 @@ function AppProvider({ children }) {
         setKanbanColumns([
           { id: 'todo', label: 'To Do', tasks: normalized.filter(t => t.status === 'todo') },
           { id: 'in_progress', label: 'In Progress', tasks: normalized.filter(t => t.status === 'in_progress') },
+          { id: 'in_review', label: 'In Review', tasks: normalized.filter(t => t.status === 'in_review') },
           { id: 'done', label: 'Done', tasks: normalized.filter(isTaskComplete) },
         ])
         return
@@ -391,6 +393,7 @@ function AppProvider({ children }) {
         setKanbanColumns([
           { id: 'todo', label: 'To Do', tasks: mapped.filter(t => t.status === 'todo') },
           { id: 'in_progress', label: 'In Progress', tasks: mapped.filter(t => t.status === 'in_progress') },
+          { id: 'in_review', label: 'In Review', tasks: mapped.filter(t => t.status === 'in_review') },
           { id: 'done', label: 'Done', tasks: mapped.filter(isTaskComplete) },
         ])
         setCache(cacheKey, mapped, 2 * 60 * 1000)
@@ -422,6 +425,7 @@ function AppProvider({ children }) {
       setKanbanColumns([
         { id: 'todo', label: 'To Do', tasks: mapped.filter(t => t.status === 'todo') },
         { id: 'in_progress', label: 'In Progress', tasks: mapped.filter(t => t.status === 'in_progress') },
+        { id: 'in_review', label: 'In Review', tasks: mapped.filter(t => t.status === 'in_review') },
         { id: 'done', label: 'Done', tasks: mapped.filter(isTaskComplete) },
       ])
       setCache(cacheKey, mapped, 2 * 60 * 1000)

@@ -130,7 +130,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 # Import route modules after limiter is available to avoid circular imports
 from app.api.routes import notifications
-from app.api.routes import communications, conflicts, github, projects, tasks, drive_routes, invites, workspace
+from app.api.routes import communications, conflicts, github, projects, tasks, drive_routes, invites, workspace, review
 from app.api.routes import agents as agents_router
 from app.api.routes.users import router as user_router
 from app.api.routes import connector_chat
@@ -141,6 +141,7 @@ app.include_router(notifications.router, prefix="/api/notifications", tags=["Not
 app.include_router(communications.router, prefix="/api/communications", tags=["Communications"])
 app.include_router(conflicts.router, prefix="/api/conflicts", tags=["Conflicts"])
 app.include_router(tasks.router, prefix="/api/tasks", tags=["Tasks"])
+app.include_router(review.router, prefix="/api/review", tags=["review"])
 app.include_router(projects.router, prefix="/api/projects", tags=["Projects"])
 app.include_router(github.router, prefix="/api/github", tags=["GitHub"])
 app.include_router(drive_routes.router, prefix="/api/drive", tags=["Drive"])
