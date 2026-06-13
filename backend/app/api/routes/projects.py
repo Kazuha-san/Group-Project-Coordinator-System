@@ -37,8 +37,12 @@ VALIDATE_GITHUB_REPOS = os.environ.get(
 
 
 def _first_row(result):
-    rows = getattr(result, "data", None) or []
-    return rows[0] if rows else None
+    rows = getattr(result, "data", None)
+    if isinstance(rows, list):
+        return rows[0] if rows else None
+    if isinstance(rows, dict):
+        return rows
+    return None
 
 
 def _count_result(query) -> int:
@@ -234,6 +238,7 @@ class CreateProjectRequest(BaseModel):
     connectors: dict = Field(default_factory=dict)
     deadline: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")          # YYYY-MM-DD
     leader_id: str         # UUID of the creating user
+    ai_context: dict = Field(default_factory=dict)
 
 
 class AddMemberRequest(BaseModel):
@@ -244,6 +249,10 @@ class AddMemberRequest(BaseModel):
 class TransferLeaderRequest(BaseModel):
     new_leader_id: str
     current_leader_id: str
+
+
+class UpdateConnectorsRequest(BaseModel):
+    connectors: dict = Field(default_factory=dict)
 
 
 # ── GitHub validation ─────────────────────────────────────────────────────────
@@ -333,7 +342,7 @@ async def get_project_dashboard(request: Request, project_id: str, current_user:
     """Aggregate real project dashboard stats from backend data."""
     project = _first_row(
         db.table("projects")
-        .select("id, name, deadline, leader_id, connectors, github_repo_url, drive_folder_url")
+        .select("id, name, deadline, leader_id, connectors, github_repo_url, drive_folder_url, project_type")
         .eq("id", project_id)
         .limit(1)
         .execute()
@@ -354,7 +363,7 @@ async def get_project_dashboard(request: Request, project_id: str, current_user:
 
     tasks_res = (
         db.table("tasks")
-        .select("id, title, status, due_date, assigned_to, users(id, name)")
+        .select("id, title, status, due_date, assigned_to, tags, users(id, name)")
         .eq("project_id", project_id)
         .execute()
     )
@@ -387,8 +396,8 @@ async def get_project_dashboard(request: Request, project_id: str, current_user:
     )
     tasks_completed = status_counts["done"]
     
-    # Use weighted progress calculation (priority, verification, deadline)
-    weighted_progress = round(calc_project_progress(tasks), 2) if tasks else 0.0
+    # Use weighted progress calculation (tag + priority, verification, deadline)
+    weighted_progress = round(calc_project_progress(tasks, project.get("project_type") or "software"), 2) if tasks else 0.0
 
     active_blockers_res = (
         db.table("conflicts")
@@ -416,8 +425,7 @@ async def get_project_dashboard(request: Request, project_id: str, current_user:
         drive_progress = _estimate_external_progress(drive_snapshot, "drive")
 
     external_progress = _merge_external_progress(github_progress, drive_progress)
-    # Use weighted blend: 70% weighted Kanban task progress + 30% external activity (GitHub/Drive)
-    overall_progress = round((weighted_progress * 0.7) + (external_progress * 0.3)) if total_tasks else 0
+    overall_progress = round(weighted_progress) if total_tasks else 0
 
     today = datetime.now(timezone.utc).date()
     task_deadlines = []
@@ -506,6 +514,14 @@ async def create_project(request: Request, body: CreateProjectRequest, current_u
         "user_id":    leader_id,
         "role":       "leader",
     }).execute()
+
+    # 4. Propagate AI-derived context into the auto-created workspace row
+    ai_context = body.ai_context or {}
+    workspace_update = {}
+    if ai_context.get("whatNeedsToBeBuilt"):
+        workspace_update["deliverables"] = ai_context["whatNeedsToBeBuilt"]
+    if workspace_update:
+        db.table("project_workspaces").update(workspace_update).eq("project_id", project_id).execute()
 
     asyncio.create_task(initialize_project_memory(project_id))
 
@@ -791,3 +807,49 @@ async def leave_project(
     }))
 
     return {"success": True}
+
+
+
+@router.patch("/{project_id}/connectors")
+@limiter.limit("10/minute")
+async def update_project_connectors(request: Request, project_id: str, body: UpdateConnectorsRequest, current_user: dict = Depends(get_current_user)):
+    """Update project's connectors (leader-only).
+
+    Validates GitHub repo when provided and writes connectors + canonical urls.
+    """
+    project = _first_row(
+        db.table("projects")
+        .select("id, leader_id, connectors")
+        .eq("id", project_id)
+        .limit(1)
+        .execute()
+    )
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    if current_user["user_id"] != project.get("leader_id"):
+        raise HTTPException(status_code=403, detail="Only the project leader can update connectors")
+
+    connectors = body.connectors or {}
+
+    # Validate GitHub repo if present and non-empty
+    if connectors.get("github"):
+        if VALIDATE_GITHUB_REPOS and not await _validate_github_repo(connectors["github"]):
+            raise HTTPException(status_code=400, detail="GitHub repository not found or inaccessible. Please check the URL.")
+
+    update_data = {
+        "connectors": connectors,
+        "github_repo_url": connectors.get("github") or None,
+        "drive_folder_url": connectors.get("drive") or None,
+    }
+
+    res = db.table("projects").update(update_data).eq("id", project_id).execute()
+    if not res.data:
+        raise HTTPException(status_code=500, detail="Failed to update connectors")
+
+    updated = _first_row(res)
+    return {
+        "connectors": updated.get("connectors") or {},
+        "github_repo_url": updated.get("github_repo_url"),
+        "drive_folder_url": updated.get("drive_folder_url"),
+    }

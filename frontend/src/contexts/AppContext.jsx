@@ -11,7 +11,8 @@ import {
   githubApi,
   driveApi,
   aiApi,
-  commsApi
+  commsApi,
+  workspaceApi
 } from '../services/api'
 import { getCache, setCache, invalidateCache, invalidateCachePrefix, invalidateProjectCache } from '../lib/cache'
 import { normalizeTaskStatus, isTaskComplete, isTaskOverdue } from '../lib/taskStatus'
@@ -118,6 +119,7 @@ function AppProvider({ children }) {
   const [githubSnapshot, setGithubSnapshot] = useState(null)
   const [driveSnapshot, setDriveSnapshot] = useState(null)
   const [projectDashboard, setProjectDashboard] = useState(null)
+  const [workspaceData, setWorkspaceData] = useState(null)
   const [memberProgress, setMemberProgress] = useState(null)
   const [isConnectorChatOpen, setIsConnectorChatOpen] = useState(false)
 
@@ -254,7 +256,8 @@ function AppProvider({ children }) {
         project_type: project.projectType || 'other',
         connectors: project.connectors || {},
         deadline: project.deadline,
-        leader_id: user.id
+        leader_id: user.id,
+        ai_context: project.ai_context || {},
       })
       // Refresh from backend to ensure consistency (no optimistic UI update)
       invalidateCache(`nexus_projects_${user?.id}`)
@@ -342,6 +345,25 @@ function AppProvider({ children }) {
     return allProjects.find(p => p.id === projectId) || null
   }, [yourProjects, assignedProjects])
 
+  const fetchWorkspace = useCallback(async (projectId) => {
+    if (!projectId) return null
+    const cacheKey = `nexus_workspace_${projectId}`
+    const cached = getCache(cacheKey)
+    if (cached) {
+      setWorkspaceData(cached)
+      return cached
+    }
+    try {
+      const data = await workspaceApi.get(projectId)
+      setCache(cacheKey, data, 5 * 60 * 1000)
+      setWorkspaceData(data)
+      return data
+    } catch (err) {
+      console.error('Failed to fetch workspace:', err)
+      return null
+    }
+  }, [])
+
   const fetchTasksForProject = useCallback(async (projectId) => {
     try {
       const cacheKey = `nexus_tasks_${projectId}`
@@ -427,6 +449,8 @@ function AppProvider({ children }) {
           done: false,
           tag: 'Task',
           tagColor: 'bg-[#dae2fd] text-[#464555]',
+          tags: task.tags || [],
+          ai_context: task.ai_context || {},
         }
         tasksByProject[activeProjectId] = [...projectTasks, createdTask]
         writeLocalJson(DEV_TASKS_KEY, tasksByProject)
@@ -441,6 +465,8 @@ function AppProvider({ children }) {
         description: task.description || '',
         due_date: task.dueDate || task.due_date,
         priority: task.priority || 'medium',
+        tags: task.tags || [],
+        ai_context: task.ai_context || {},
       })
       invalidateCache(`nexus_tasks_${activeProjectId}`, `nexus_dashboard_${activeProjectId}`)
       await fetchTasksForProject(activeProjectId)
@@ -1624,6 +1650,7 @@ function AppProvider({ children }) {
     addProject, updateProject, deleteProject, getProjectById,
     selectProject,
     activeProjectId,
+    workspaceData, fetchWorkspace,
     // Tasks / Kanban
     kanbanColumns, addTask, updateTask, moveTask, updateTaskProgress,
     // Team

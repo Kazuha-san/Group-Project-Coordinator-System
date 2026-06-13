@@ -5,6 +5,7 @@ import DashboardLayout from '@/components/layout/DashboardLayout'
 import TeamOverview from '@/pages/team/TeamOverview'
 import AssignedTasks from '@/pages/team/AssignedTasks'
 import TimelineView from '@/pages/team/TimelineView'
+import TeamWorkspacePage from '@/pages/team/TeamWorkspacePage'
 import ConnectorMonitorPage from '@/pages/connectors/ConnectorMonitorPage'
 import TeamConflictPage from '@/pages/team/TeamConflictPage'
 import ConflictDetailsPage from '@/pages/leader/ConflictDetailsPage'
@@ -12,6 +13,7 @@ import TeamBroadcastPage from '@/pages/team/TeamBroadcastPage'
 
 const teamNavItems = [
   { path: 'overview', icon: 'dashboard', label: 'Personal Overview' },
+  { path: 'workspace', icon: 'dns', label: 'Workspace' },
   { path: 'announcements', icon: 'campaign', label: 'Announcements' },
   { path: 'tasks', icon: 'task_alt', label: 'Assigned Tasks' },
   { path: 'timeline', icon: 'timeline', label: 'Timeline View' },
@@ -65,6 +67,7 @@ export default function TeamDashboard() {
     >
       <Routes>
         <Route path="overview" element={<TeamOverview />} />
+        <Route path="workspace" element={<TeamWorkspacePage />} />
         <Route path="announcements" element={<TeamBroadcastPage />} />
         <Route path="tasks" element={<AssignedTasks />} />
         <Route path="timeline" element={<TimelineView />} />

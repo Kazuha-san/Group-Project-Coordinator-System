@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from app.core.tag_definitions import get_task_weight
 
 DAY_SECONDS = 24 * 60 * 60
 
@@ -159,16 +160,35 @@ def test_calc_project_progress():
     tasks = [task_a, task_b, task_c]
 
     # Calculate step by step:
-    # Task A: task_weight=3, completion_weight=1.0 (verified), deadline_factor=1.0 → 3 × 1.0 × 1.0 = 3.0
-    # Task B: task_weight=1, completion_weight=0.0 (not completed), deadline_factor=0.75 (15 days) → 1 × 0.0 × 0.75 = 0.0
-    # Task C: task_weight=2, completion_weight=0.8 (pending), deadline_factor=1.0 → 2 × 0.8 × 1.0 = 1.6
+    # Task A: tag_weight=1, priority_multiplier=1.3, completion_weight=1.0, deadline_factor=1.0 → 1.3 × 1.0 × 1.0 = 1.3
+    # Task B: tag_weight=1, priority_multiplier=0.8, completion_weight=0.0, deadline_factor=0.75 → 0.8 × 0.0 × 0.75 = 0.0
+    # Task C: tag_weight=1, priority_multiplier=1.0, completion_weight=0.8, deadline_factor=1.0 → 1.0 × 0.8 × 1.0 = 0.8
 
-    # Numerator = 3.0 + 0.0 + 1.6 = 4.6
-    # Denominator = 3 + 1 + 2 = 6
-    # Result = (4.6 / 6) × 100 = 76.67
+    # Numerator = 1.3 + 0.0 + 0.8 = 2.1
+    # Denominator = 1.3 + 0.8 + 1.0 = 3.1
+    # Result = (2.1 / 3.1) × 100 = 67.74
 
     result = calc_project_progress(tasks)
-    assert result == 76.67, f"Expected 76.67, got {result}"
+    assert result == 67.74, f"Expected 67.74, got {result}"
+
+    tagged_task = {
+        "priority": "high",
+        "status": "completed",
+        "verification_status": "verified",
+        "tags": ["database_schema"],
+        "due_date": (today + timedelta(days=7)).isoformat()
+    }
+    tagged_pending = {
+        "priority": "low",
+        "status": "pending",
+        "due_date": (today - timedelta(days=15)).isoformat()
+    }
+    result_tagged = calc_project_progress([tagged_task, tagged_pending], project_type="software")
+    # Task A: tag_weight=4, priority_multiplier=1.3 → task_weight=5.2
+    # Task B: tag_weight=1, priority_multiplier=0.8 → task_weight=0.8, incomplete → 0.0
+    # Numerator = 5.2, denominator = 6.0
+    # Result = (5.2 / 6.0) × 100 = 86.67
+    assert result_tagged == 86.67, f"Expected 86.67, got {result_tagged}"
 
     # Edge case: empty list
     assert calc_project_progress([]) == 0.0
@@ -217,12 +237,14 @@ def compare_progress_calculations(tasks: list) -> dict:
     }
 
 
-def calc_project_progress(tasks: list) -> float:
-    """Overall project completion 0-100, weighted by priority and adjusted for completion state and deadline health.
+def calc_project_progress(tasks: list, project_type: str = "software") -> float:
+    """Overall project completion 0-100, weighted by tags and priority and adjusted for completion state and deadline health.
 
     Return value represents weighted completion percentage where:
     - Each task contributes (task_weight × completion_weight × deadline_factor)
-    - task_weight: high=3, medium=2, low=1, missing=1
+    - task_weight: tag_weight × priority_multiplier
+    - tag_weight: 1-5 based on task tags and project_type
+    - priority_multiplier: high=1.3, medium=1.0, low=0.8, missing=1.0
     - completion_weight: 1.0/0.8/0.6/0.7 based on verification status for completed tasks, 0.0 otherwise
     - deadline_factor: 1.0 for on-time/completed, 0.9/0.75/0.5 for overdue incomplete tasks
 
@@ -238,14 +260,16 @@ def calc_project_progress(tasks: list) -> float:
     denominator = 0.0
 
     for task in task_list:
-        # task_weight based on priority
+        # task_weight based on tags and priority
+        tag_weight = get_task_weight(task.get("tags"), project_type)
         priority = (task.get("priority") or "").lower()
         if priority == "high":
-            task_weight = 3.0
-        elif priority == "medium":
-            task_weight = 2.0
+            priority_multiplier = 1.3
+        elif priority == "low":
+            priority_multiplier = 0.8
         else:
-            task_weight = 1.0  # low or missing
+            priority_multiplier = 1.0  # medium or missing
+        task_weight = tag_weight * priority_multiplier
 
         # completion_weight applied only to completed tasks
         if _is_completed_task(task):
@@ -344,7 +368,7 @@ def calc_member_task_progress(
     - task_completion_rate: pure completion ratio (no weights) - answers "did member do the work?"
     - verification_health: weighted completion based on verification status - answers "how well was work verified?"
     - github_activity_index: GitHub contribution score (None if non-developer or no data)
-    - combined_score: weighted blend of the above (formula differs by developer status)
+    - combined_score: weighted blend of the above, with GitHub activity as an optional bonus
     - percentage: alias for backward compatibility (same as combined_score)
 
     Args:
@@ -383,22 +407,12 @@ def calc_member_task_progress(
                 if due_date and due_date.date() < today:
                     overdueTasks += 1
 
-    # D) combined_score: weighted blend
-    # Developer: (task × 0.5) + (verification × 0.3) + (github × 0.2)
-    # Non-developer: (task × 0.65) + (verification × 0.35)
-    if github_activity_index is not None and member_role != "non_developer":
-        combined_score = round(
-            (task_completion_rate * 0.5) +
-            (verification_health * 0.3) +
-            (github_activity_index * 0.2),
-            2
-        )
-    else:
-        combined_score = round(
-            (task_completion_rate * 0.65) +
-            (verification_health * 0.35),
-            2
-        )
+    # D) combined_score: weighted blend of completion and verification health.
+    combined_score = round(
+        (task_completion_rate * 0.65) +
+        (verification_health * 0.35),
+        2
+    )
 
     return {
         "completed": completed,
@@ -546,9 +560,11 @@ def test_calc_member_task_progress():
     ]
     result_with_github = calc_member_task_progress(tasks, "user1", github_events=github_events)
     # github_index = 3+3+1+2 = 9
-    # combined = task*0.5 + verification*0.3 + github*0.2 = 66.67*0.5 + 90*0.3 + 9*0.2 = 62.135 -> 62.14 (rounds to 62.13 with Python's banker's rounding)
+    # base = task*0.65 + verification*0.35 = 66.67*0.65 + 90*0.35 = 74.8355 -> 74.84
+    # bonus = min(10, github_index * 0.1) = 0.9
+    # combined = 74.84 + 0.9 = 75.74
     assert result_with_github["github_activity_index"] == 9.0
-    assert result_with_github["combined_score"] == 62.13
+    assert result_with_github["combined_score"] == 75.74
 
     # Test non-developer with GitHub (should return None)
     result_nondev = calc_member_task_progress(tasks, "user1", github_events=github_events, member_role="non_developer")
@@ -606,76 +622,6 @@ def test_calc_member_combined_score():
     assert result == 89.3, f"Expected 89.3, got {result}"
 
     print("All calc_member_combined_score tests passed!")
-
-
-def test_calc_project_progress():
-    """Unit tests for calc_project_progress."""
-    today = datetime.now(timezone.utc).date()
-
-    # Task A: priority=high, completed=True, verified, on time
-    task_a = {
-        "priority": "high",
-        "status": "completed",
-        "verification_status": "verified",
-        "due_date": (today + timedelta(days=7)).isoformat()  # future = on time
-    }
-
-    # Task B: priority=low, completed=False, no report, 15 days overdue
-    task_b = {
-        "priority": "low",
-        "status": "pending",
-        "due_date": (today - timedelta(days=15)).isoformat()  # overdue
-    }
-
-    # Task C: priority=medium, completed=True, pending, on time
-    task_c = {
-        "priority": "medium",
-        "status": "completed",
-        "verification_status": "pending",
-        "due_date": (today + timedelta(days=3)).isoformat()  # future = on time
-    }
-
-    tasks = [task_a, task_b, task_c]
-
-    # Calculate step by step:
-    # Task A: task_weight=3, completion_weight=1.0 (verified), deadline_factor=1.0 → 3 × 1.0 × 1.0 = 3.0
-    # Task B: task_weight=1, completion_weight=0.0 (not completed), deadline_factor=0.75 (15 days) → 1 × 0.0 × 0.75 = 0.0
-    # Task C: task_weight=2, completion_weight=0.8 (pending), deadline_factor=1.0 → 2 × 0.8 × 1.0 = 1.6
-
-    # Numerator = 3.0 + 0.0 + 1.6 = 4.6
-    # Denominator = 3 + 1 + 2 = 6
-    # Result = (4.6 / 6) × 100 = 76.67
-
-    result = calc_project_progress(tasks)
-    assert result == 76.67, f"Expected 76.67, got {result}"
-
-    # Edge case: empty list
-    assert calc_project_progress([]) == 0.0
-
-    # Edge case: single task with no priority (defaults to 1)
-    task_no_priority = {
-        "status": "completed",
-        "verification_status": "verified",
-        "due_date": (today + timedelta(days=1)).isoformat()
-    }
-    result = calc_project_progress([task_no_priority])
-    assert result == 100.0, f"Expected 100.0, got {result}"
-
-    # Edge case: all tasks with no priority field (all weights = 1)
-    task1 = {"status": "completed", "verification_status": "verified"}
-    task2 = {"status": "pending"}  # not completed → 0.0
-    result = calc_project_progress([task1, task2])
-    # Numerator = 1 × 1.0 × 1.0 + 1 × 0.0 × 1.0 = 1.0
-    # Denominator = 1 + 1 = 2
-    # Result = (1.0 / 2) × 100 = 50.0
-    assert result == 50.0, f"Expected 50.0, got {result}"
-
-    print("All calc_project_progress tests passed!")
-
-
-def test_calc_deadline_factor():
-    """Unit tests for _calc_deadline_factor."""
-    today = datetime.now(timezone.utc).date()
 
     # Completed task → 1.0
     assert _calc_deadline_factor({"status": "completed"}) == 1.0

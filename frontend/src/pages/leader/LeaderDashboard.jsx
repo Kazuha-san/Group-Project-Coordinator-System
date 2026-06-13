@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import { useApp } from '@/contexts/AppContext'
 import DashboardLayout from '@/components/layout/DashboardLayout'
 import ProgressDashboard from '@/pages/leader/ProgressDashboard'
+import WorkspacePage from '@/pages/leader/WorkspacePage'
 import TaskManagement from '@/pages/leader/TaskManagement'
 import TeamManagement from '@/pages/leader/TeamManagement'
 import AIInsightsPage from '@/pages/leader/AIInsightsPage'
@@ -14,6 +15,7 @@ import BroadcastPage from '@/pages/leader/BroadcastPage'
 
 const leaderNavItems = [
   { path: 'dashboard', icon: 'dashboard', label: 'Progress Dashboard' },
+  { path: 'workspace', icon: 'dns', label: 'Workspace' },
   { path: 'broadcasts', icon: 'campaign', label: 'Broadcasts' },
   { path: 'tasks', icon: 'grid_view', label: 'Task Management' },
   { path: 'team', icon: 'groups', label: 'Team Management' },
@@ -79,6 +81,7 @@ export default function LeaderDashboard() {
     >
       <Routes>
         <Route path="dashboard" element={<ProgressDashboard />} />
+        <Route path="workspace" element={<WorkspacePage />} />
         <Route path="broadcasts" element={<BroadcastPage />} />
         <Route path="tasks" element={<TaskManagement />} />
         <Route path="team" element={<TeamManagement />} />

@@ -17,7 +17,7 @@ from typing import Optional
 from app.core.ai_utils import safe_generate_json
 from app.core.gemini import flash_config, FLASH_MODEL
 from app.core.supabase import db
-from app.core.agent_context import build_shared_context
+from app.core.agent_context import build_shared_context, format_workspace_context
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +86,9 @@ Gap: {abs(gap):.1f}% {status_word} schedule
 Tasks: {ctx.done_count}/{ctx.total_count} done
 Overdue tasks: {len(ctx.overdue_tasks)}
 Open conflicts: {len(ctx.open_conflicts)}
+
+PROJECT WORKSPACE CONTEXT:
+{format_workspace_context(ctx.workspace)}
 
 TEAM:
 {member_lines or 'No members yet.'}

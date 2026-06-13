@@ -1,10 +1,16 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { aiApi, healthApi } from '@/services/api'
 import { getCache, setCache } from '@/lib/cache'
 import { isTaskComplete } from '@/lib/taskStatus'
+import {
+  ResponsiveContainer,
+  AreaChart, Area,
+  BarChart, Bar,
+  XAxis, YAxis, CartesianGrid, Tooltip,
+} from 'recharts'
 
 // ─────────────────────────────────────────────
 // Helpers
@@ -59,7 +65,6 @@ function getCachedReport(projectId) {
 }
 
 function cacheReport(projectId, data) {
-  // Cache reports for 24 hours
   setCache(`nexus_ai_report_${projectId}`, data, 24 * 60 * 60 * 1000)
 }
 
@@ -90,16 +95,13 @@ function parseProjectMemory(summary) {
   }
 }
 
-// Try to convert AI agent outputs into readable text.
 function formatAIText(value) {
   if (!value && value !== 0) return null
-  // If it's already an object, prefer common keys
   if (typeof value === 'object') {
     const keys = ['leader_action', 'next_step', 'summary', 'text']
     for (const k of keys) if (value[k]) return value[k]
     return Object.values(value).filter(Boolean).join(' ')
   }
-  // Strings: try JSON.parse, then regex fallbacks
   if (typeof value === 'string') {
     const trimmed = value.trim()
     try {
@@ -109,12 +111,10 @@ function formatAIText(value) {
       for (const k of keys) if (parsed && parsed[k]) return parsed[k]
       if (parsed && typeof parsed === 'object') return Object.values(parsed).filter(Boolean).join(' ')
     } catch (e) {
-      // Not strict JSON — try to extract common fields with regex
       const m1 = trimmed.match(/['"]?leader_action['"]?\s*:\s*['\"]([\s\S]+?)['\"]/i)
       if (m1) return m1[1]
       const m2 = trimmed.match(/['"]?next_step['"]?\s*:\s*['\"]([\s\S]+?)['\"]/i)
       if (m2) return m2[1]
-      // If it looks like a bare object, strip braces
       if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
         return trimmed.replace(/^\{|\}$/g, '').trim()
       }
@@ -171,7 +171,7 @@ function HealthVisual({ overallProgress, expectedProgress, daysRemaining }) {
   )
 }
 
-function ProjectHealthCard({ projectId }) {
+function ProjectHealthCard({ projectId, overallProgress }) {
   const [snapshot, setSnapshot] = useState(null)
   const [loading, setLoading] = useState(true)
   const [serviceUnavailable, setServiceUnavailable] = useState(false)
@@ -183,7 +183,6 @@ function ProjectHealthCard({ projectId }) {
     if (force) setRefreshing(true)
     try {
       const result = await healthApi.getSnapshot(projectId, force)
-      // backend returns { snapshot: {...} } or { snapshot: null, service_unavailable: true }
       if (!result || result.service_unavailable) {
         setServiceUnavailable(true)
         setSnapshot(result?.snapshot || null)
@@ -246,7 +245,7 @@ function ProjectHealthCard({ projectId }) {
   }
 
   const badge = getHealthBadge(snapshot?.health_label)
-  const actual = snapshot?.actual_progress ?? 0
+  const actual = overallProgress ?? 0
   const expected = snapshot?.expected_progress ?? 0
   const gapValue = Math.round((actual - expected) * 10) / 10
   const gapLabel = actual === expected
@@ -581,29 +580,246 @@ function ConflictPulse({ conflicts }) {
 }
 
 // ─────────────────────────────────────────────
+// WorkItemCharts — data helpers
+// ─────────────────────────────────────────────
+
+function groupByWeek(items, getDate) {
+  const map = {}
+  for (const item of items) {
+    const d = getDate(item)
+    if (!d || isNaN(d)) continue
+    const monday = new Date(d)
+    monday.setDate(d.getDate() - ((d.getDay() + 6) % 7))
+    monday.setHours(0, 0, 0, 0)
+    const key = monday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+    if (!map[key]) map[key] = { week: key, _ms: monday.getTime(), items: [] }
+    map[key].items.push(item)
+  }
+  return Object.values(map).sort((a, b) => a._ms - b._ms)
+}
+
+/**
+ * Best-effort completion date for a task.
+ * Priority: updated_at (only if meaningfully later than created_at) → due_date → created_at
+ * This handles the case where the backend never writes updated_at on status change.
+ */
+function resolveCompletionDate(t) {
+  const created = t.created_at ? new Date(t.created_at) : null
+  const updated = t.updated_at ? new Date(t.updated_at) : null
+  const due     = t.due_date   ? new Date(t.due_date)   : null
+
+  // updated_at is meaningful if it's more than 60 seconds after created_at
+  if (updated && created && (updated - created) > 60000) return updated
+  // fall back to due_date if it exists and is a real date
+  if (due && !isNaN(due)) return due
+  // last resort: created_at (task was marked done at creation / mock data)
+  return created
+}
+
+function buildLeadTimeData(doneTasks) {
+  const valid = doneTasks.filter(t => t.created_at)
+  const byWeek = groupByWeek(valid, t => new Date(t.created_at))
+  return byWeek.map(({ week, items }) => {
+    const avg =
+      items.reduce((sum, t) => {
+        const completedAt = resolveCompletionDate(t)
+        const createdAt   = new Date(t.created_at)
+        const ms = completedAt ? Math.max(0, completedAt - createdAt) : 0
+        return sum + ms
+      }, 0) /
+      items.length /
+      3600000  // ms → hours
+    return { week, avgHours: Math.round(avg * 10) / 10, count: items.length }
+  })
+}
+
+function buildCompletionTrendData(doneTasks) {
+  const valid = doneTasks.filter(t => t.created_at)
+  const byWeek = groupByWeek(valid, t => resolveCompletionDate(t))
+  return byWeek.map(({ week, items }) => ({ week, completed: items.length }))
+}
+
+// ─────────────────────────────────────────────
+// WorkItemCharts — tooltip
+// ─────────────────────────────────────────────
+
+function ChartTooltip({ active, payload, label, formatter, unit }) {
+  if (!active || !payload?.length) return null
+  const val = payload[0]?.value
+  const display = formatter ? formatter(val) : `${val}${unit || ''}`
+  return (
+    <div className="bg-white border border-[#e5e7eb] rounded-lg shadow-md px-3 py-2 text-xs">
+      <p className="text-[#6b7280] mb-1">{label}</p>
+      <p className="font-semibold text-[#131b2e]">{display}</p>
+    </div>
+  )
+}
+
+function EmptyChart({ message }) {
+  return (
+    <div className="flex flex-col items-center justify-center h-40 gap-2">
+      <span className="material-symbols-outlined text-[#c7c4d8] text-4xl">bar_chart</span>
+      <p className="text-sm text-[#9ca3af]">{message}</p>
+    </div>
+  )
+}
+
+// ─────────────────────────────────────────────
+// WorkItemCharts — chart subcomponents
+// ─────────────────────────────────────────────
+
+function LeadTimeChart({ data, taskCount }) {
+  if (!data.length) return (
+    <EmptyChart message={taskCount > 0 ? "Tasks found but missing date fields" : "Complete tasks to see lead time data"} />
+  )
+  const formatHours = (h) => h < 24 ? `${h}h avg` : `${(h / 24).toFixed(1)}d avg`
+  return (
+    <ResponsiveContainer width="100%" height={200}>
+      <AreaChart data={data} margin={{ top: 8, right: 12, left: -20, bottom: 0 }}>
+        <defs>
+          <linearGradient id="leadFill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="10%" stopColor="#4f46e5" stopOpacity={0.15} />
+            <stop offset="95%" stopColor="#4f46e5" stopOpacity={0} />
+          </linearGradient>
+        </defs>
+        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f4" />
+        <XAxis
+          dataKey="week"
+          tick={{ fontSize: 11, fill: '#9ca3af' }}
+          tickLine={false}
+          axisLine={{ stroke: '#e9e9f0' }}
+          interval="preserveStartEnd"
+        />
+        <YAxis
+          tick={{ fontSize: 11, fill: '#9ca3af' }}
+          tickLine={false}
+          axisLine={false}
+          tickFormatter={(v) => v < 24 ? `${v}h` : `${(v / 24).toFixed(0)}d`}
+        />
+        <Tooltip
+          content={({ active, payload, label }) => (
+            <ChartTooltip active={active} payload={payload} label={label} formatter={formatHours} />
+          )}
+        />
+        <Area
+          type="monotone"
+          dataKey="avgHours"
+          stroke="#4f46e5"
+          strokeWidth={2}
+          fill="url(#leadFill)"
+          dot={{ r: 3, fill: '#4f46e5', strokeWidth: 0 }}
+          activeDot={{ r: 5, fill: '#4f46e5' }}
+        />
+      </AreaChart>
+    </ResponsiveContainer>
+  )
+}
+
+function CompletionTrendChart({ data, taskCount }) {
+  if (!data.length) return (
+    <EmptyChart message={taskCount > 0 ? "Tasks found but missing date fields" : "Complete tasks to see completion trends"} />
+  )
+  return (
+    <ResponsiveContainer width="100%" height={200}>
+      <BarChart data={data} margin={{ top: 8, right: 12, left: -20, bottom: 0 }}>
+        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f4" />
+        <XAxis
+          dataKey="week"
+          tick={{ fontSize: 11, fill: '#9ca3af' }}
+          tickLine={false}
+          axisLine={{ stroke: '#e9e9f0' }}
+          interval="preserveStartEnd"
+        />
+        <YAxis
+          tick={{ fontSize: 11, fill: '#9ca3af' }}
+          tickLine={false}
+          axisLine={false}
+          allowDecimals={false}
+        />
+        <Tooltip
+          content={({ active, payload, label }) => (
+            <ChartTooltip
+              active={active}
+              payload={payload}
+              label={label}
+              unit={payload?.[0]?.value === 1 ? ' task' : ' tasks'}
+            />
+          )}
+        />
+        <Bar dataKey="completed" fill="#4f46e5" radius={[4, 4, 0, 0]} maxBarSize={40} />
+      </BarChart>
+    </ResponsiveContainer>
+  )
+}
+
+// ─────────────────────────────────────────────
+// WorkItemCharts — main card pair
+// ─────────────────────────────────────────────
+
+function WorkItemCharts({ kanbanColumns }) {
+  const doneTasks = useMemo(
+    () => kanbanColumns.find(c => c.id === 'done')?.tasks || [],
+    [kanbanColumns]
+  )
+  const leadTimeData   = useMemo(() => buildLeadTimeData(doneTasks),      [doneTasks])
+  const completionData = useMemo(() => buildCompletionTrendData(doneTasks), [doneTasks])
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+      {/* Lead Time */}
+      <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
+        <div className="mb-4">
+          <h3 className="text-base font-semibold text-[#131b2e]">Work Item Lead Time</h3>
+          <p className="text-xs text-[#9ca3af] mt-0.5">
+            Average time from task creation to completion, by week
+          </p>
+        </div>
+        <LeadTimeChart data={leadTimeData} taskCount={doneTasks.length} />
+        {leadTimeData.length > 0 && (
+          <p className="text-[10px] text-[#c4c4d0] mt-2 text-right">Grouped by task creation week</p>
+        )}
+      </div>
+
+      {/* Completion Trend */}
+      <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
+        <div className="mb-4">
+          <h3 className="text-base font-semibold text-[#131b2e]">Work Item Completion Trend</h3>
+          <p className="text-xs text-[#9ca3af] mt-0.5">
+            Tasks marked done per week over the project timeline
+          </p>
+        </div>
+        <CompletionTrendChart data={completionData} taskCount={doneTasks.length} />
+        {completionData.length > 0 && (
+          <p className="text-[10px] text-[#c4c4d0] mt-2 text-right">Grouped by completion week</p>
+        )}
+      </div>
+
+    </div>
+  )
+}
+
+// ─────────────────────────────────────────────
 // Main
 // ─────────────────────────────────────────────
 
-// Polling intervals per section (ms)
-const POLL_BOTTLENECK = 10 * 60 * 1000   // 10 min
-const POLL_SUMMARY    = 20 * 60 * 1000   // 20 min
+const POLL_BOTTLENECK = 10 * 60 * 1000
+const POLL_SUMMARY    = 20 * 60 * 1000
 
 export default function AIInsightsPage() {
   const { projectId } = useParams()
   const { showToast }  = useToast()
-  const { getProjectById, dashboardStats, conflictList } = useApp()
+  const { getProjectById, dashboardStats, conflictList, kanbanColumns } = useApp()
 
-  // Per-section state
-  const [bottleneckData,  setBottleneckData]  = useState(null)
+  const [bottleneckData,     setBottleneckData]     = useState(null)
   const [leaderNextStepData, setLeaderNextStepData] = useState(null)
 
-  const [loadingBottleneck,  setLoadingBottleneck]  = useState(true)
+  const [loadingBottleneck,     setLoadingBottleneck]     = useState(true)
   const [loadingLeaderNextStep, setLoadingLeaderNextStep] = useState(true)
   const [error, setError] = useState(false)
 
   const [lastUpdated, setLastUpdated] = useState({})
 
-  // Derived from context — always fresh
   const project   = getProjectById(projectId)
   const conflicts = conflictList || []
   const dashboard = {
@@ -655,7 +871,6 @@ export default function AIInsightsPage() {
     } finally { setLoadingLeaderNextStep(false) }
   }, [projectId])
 
-  // Initial fetch + independent polling
   useEffect(() => {
     if (!projectId) return
     fetchBottleneck(); fetchLeaderNextStep()
@@ -675,12 +890,11 @@ export default function AIInsightsPage() {
     bottlenecks:           bottleneckData?.bottlenecks        || [],
     bottleneckUnavailable: bottleneckData?.service_unavailable || false,
     conflicts,
-    projectName: project?.name || 'Project',
-    deadline:    project?.deadline    || null,
-    projectStart: project?.created_at  || null,
+    projectName:  project?.name       || 'Project',
+    deadline:     project?.deadline   || null,
+    projectStart: project?.created_at || null,
   }
 
-  // Page is in initial loading state only if all core sections are still loading
   const loading = loadingBottleneck && loadingLeaderNextStep
 
   const handleRefresh = () => {
@@ -696,7 +910,6 @@ export default function AIInsightsPage() {
 
   const badge      = getHealthBadge(reportData?.healthStatus || 'on_track')
   const leaderNextStep = leaderNextStepData?.next_step
-  // Show last updated time from whichever section refreshed most recently
   const lastAny = Object.values(lastUpdated).sort((a, b) => b - a)[0]
   const relativeTime = lastAny
     ? lastAny.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
@@ -745,19 +958,20 @@ export default function AIInsightsPage() {
       ) : (
         <div className="space-y-6">
 
-          <ProjectHealthCard projectId={projectId} />
+          <ProjectHealthCard projectId={projectId} overallProgress={dashboard.overallProgress} />
 
-          {/* ── Leader Next Step (below health) ────────────────── */}
+          {/* ── Work Item Charts ──────────────────── */}
+          <WorkItemCharts kanbanColumns={kanbanColumns} />
+
+          {/* ── Leader Next Step ─────────────────── */}
           {leaderNextStep && <LeaderNextStepCard leaderNextStep={leaderNextStep} loading={loadingLeaderNextStep} />}
 
-          {/* ── Conflicts & Bottleneck (stacked vertically) ────────────────── */}
+          {/* ── Conflicts & Bottleneck ───────────── */}
           <div className="space-y-6">
-            {/* Conflicts */}
             <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
               <ConflictPulse conflicts={reportData?.conflicts} />
             </div>
 
-            {/* Bottleneck */}
             <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
               <div className="flex items-center gap-2 mb-4">
                 <h3 className="text-base font-semibold text-[#131b2e]">Bottleneck Analysis</h3>

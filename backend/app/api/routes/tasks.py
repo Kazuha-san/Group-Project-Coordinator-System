@@ -36,6 +36,8 @@ class CreateTaskRequest(BaseModel):
     due_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     priority: Optional[str] = "medium"
     depends_on: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    ai_context: dict = Field(default_factory=dict)
 
 
 class UpdateStatusRequest(BaseModel):
@@ -49,6 +51,7 @@ class UpdateTaskRequest(BaseModel):
     due_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     priority: Optional[str] = None
     depends_on: Optional[list[str]] = None
+    tags: Optional[list[str]] = None
 
 
 class TaskCompletionReportRequest(BaseModel):
@@ -122,6 +125,8 @@ async def create_task(request: Request, body: CreateTaskRequest, current_user: d
         "due_date":    body.due_date,
         "priority":    body.priority,
         "depends_on":  body.depends_on,
+        "tags":        body.tags,
+        "ai_context":  body.ai_context,
     }).execute()
 
     if not insert_result.data:
@@ -199,6 +204,8 @@ async def update_task(
     _ensure_can_update_task(task, project, current_user)
 
     updates = body.dict(exclude_unset=True)
+    # Filter out explicitly-set None values so clients can omit fields
+    updates = {k: v for k, v in updates.items() if v is not None}
     if not updates:
         raise HTTPException(status_code=400, detail="No task updates were provided")
 

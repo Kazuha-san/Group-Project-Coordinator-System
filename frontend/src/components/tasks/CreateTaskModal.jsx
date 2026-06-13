@@ -1,24 +1,21 @@
-import { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useApp } from '@/contexts/AppContext'
+import { workspaceApi } from '@/services/api'
 
 // Pure string formatting — zero AI, zero Gemini calls
 // Returns the display paragraph shown in task cards / detail views
-function formatTaskForDisplay({ title, description, expectedOutput, dependencies, technologies }) {
+function formatTaskForDisplay({ title, description, expectedOutput, dependencies }) {
   const parts = []
   if (description) parts.push(description.trim())
   if (expectedOutput) parts.push(`**Expected output:** ${expectedOutput.trim()}`)
-  if (dependencies) parts.push(`**Dependencies:** ${dependencies.trim()}`)
-  if (technologies) parts.push(`**Tech / Tools:** ${technologies.trim()}`)
+  if (dependencies) parts.push(`**Prerequisites:** ${dependencies.trim()}`)
   return parts.join('\n\n')
 }
 
 // Returns the structured JSON object passed to AI agents as context
-function formatTaskForAI({ title, description, expectedOutput, dependencies, technologies }) {
+function formatTaskForAI({ title, description, expectedOutput, dependencies, tags }) {
   const depList = dependencies
     ? dependencies.split(/[,;\n]+/).map(s => s.trim()).filter(Boolean)
-    : []
-  const techList = technologies
-    ? technologies.split(/[,;]+/).map(s => s.trim()).filter(Boolean)
     : []
 
   return {
@@ -26,14 +23,14 @@ function formatTaskForAI({ title, description, expectedOutput, dependencies, tec
     description: description || '',
     expectedOutput: expectedOutput || '',
     dependencies: depList,
-    technologies: techList,
+    tags: tags || [],
   }
 }
 
 export default function CreateTaskModal({ onClose, onSubmit, task }) {
-  const { members: teamMembers, addTask, updateTask, activeProjectId } = useApp()
-  const { user } = useApp()
+  const { members: teamMembers, addTask, updateTask, activeProjectId, getProjectById, user } = useApp()
   const isEditing = Boolean(task?.id)
+
   const [title, setTitle] = useState(task?.title || '')
   const [desc, setDesc] = useState(task?.description || task?.desc || '')
   const [assignee, setAssignee] = useState(task?.assigned_to || '')
@@ -43,12 +40,47 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
   const [error, setError] = useState('')
   const [showAssigneeDropdown, setShowAssigneeDropdown] = useState(false)
 
-  // Context fields for AI formatting (not shown to user after submission)
-  const [expectedOutput, setExpectedOutput] = useState('')
-  const [dependencies, setDependencies] = useState('')
-  const [technologies, setTechnologies] = useState('')
+  // Tags
+  const [selectedTags, setSelectedTags] = useState(task?.tags || [])
+  const [availableTags, setAvailableTags] = useState({})
+
+  // AI context (available when creating or editing)
+  const [expectedOutput, setExpectedOutput] = useState(task?.ai_context?.expectedOutput || '')
+  const [dependencies, setDependencies] = useState(task?.ai_context?.dependencies || '')
+  const [aiExpanded, setAiExpanded] = useState(false)
 
   const selectedMember = teamMembers.find(m => m.id === assignee)
+
+  // Click-outside handler for assignee dropdown
+  const assigneeRef = useRef(null)
+  useEffect(() => {
+    function onDocMouseDown(e) {
+      if (!assigneeRef.current) return
+      if (!assigneeRef.current.contains(e.target)) {
+        setShowAssigneeDropdown(false)
+      }
+    }
+    document.addEventListener('mousedown', onDocMouseDown)
+    return () => document.removeEventListener('mousedown', onDocMouseDown)
+  }, [])
+
+  // Load available tags based on project type
+  useEffect(() => {
+    let mounted = true
+    async function loadTags() {
+      try {
+        const project = getProjectById(activeProjectId)
+        const projectType = project?.project_type || project?.projectType || 'software'
+        const res = await workspaceApi.getTags(projectType)
+        if (!mounted) return
+        setAvailableTags(res?.tags || {})
+      } catch (err) {
+        console.error('Failed to load workspace tags:', err)
+      }
+    }
+    if (activeProjectId) loadTags()
+    return () => { mounted = false }
+  }, [activeProjectId, getProjectById])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -65,14 +97,13 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
     setSaving(true)
     setError('')
     try {
-      // Format fields into display paragraph and AI context on submit (no Gemini)
       const displayDescription = isEditing
-        ? desc  // when editing, keep description as-is
-        : formatTaskForDisplay({ title: trimmedTitle, description: desc, expectedOutput, dependencies, technologies })
+        ? desc
+        : formatTaskForDisplay({ title: trimmedTitle, description: desc, expectedOutput, dependencies })
 
       const aiContext = isEditing
-        ? undefined
-        : formatTaskForAI({ title: trimmedTitle, description: desc, expectedOutput, dependencies, technologies })
+        ? (task?.ai_context || undefined)
+        : formatTaskForAI({ title: trimmedTitle, description: desc, expectedOutput, dependencies, tags: selectedTags })
 
       const payload = isEditing
         ? {
@@ -81,6 +112,8 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
             ...(assignee ? { assigned_to: assignee } : {}),
             ...(dueDate ? { due_date: dueDate } : {}),
             priority,
+            tags: selectedTags,
+            ...(aiContext ? { ai_context: aiContext } : {}),
           }
         : {
             title: trimmedTitle,
@@ -89,6 +122,7 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
             assigned_to: assignee,
             due_date: dueDate,
             priority,
+            tags: selectedTags,
           }
 
       if (isEditing) {
@@ -115,99 +149,53 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
             <span className="material-symbols-outlined">close</span>
           </button>
         </div>
+
         <form className="flex flex-col gap-3" onSubmit={handleSubmit}>
           <div className="flex flex-col gap-2">
             <label className="text-sm font-medium text-[#464555]" htmlFor="task-title">Task Title</label>
-            <input className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors" id="task-title" placeholder="e.g., Review Literature Drafts" type="text" value={title} onChange={e => setTitle(e.target.value)} required />
+            <input id="task-title" className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors" placeholder="e.g., Review Literature Drafts" type="text" value={title} onChange={e => setTitle(e.target.value)} required />
           </div>
 
           <div className="flex flex-col gap-2">
             <label className="text-sm font-medium text-[#464555]" htmlFor="task-desc">Description</label>
-            <textarea
-              className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors resize-none"
-              id="task-desc"
-              placeholder="What needs to be done?"
-              rows={2}
-              value={desc}
-              onChange={e => setDesc(e.target.value)}
-            />
-
-            {/* Context fields — only shown when creating, hidden when editing */}
-            {!isEditing && (
-              <div className="flex flex-col gap-2 pt-1">
-                <div className="flex flex-col gap-1">
-                  <label className="text-xs font-medium text-[#515f74]">Expected Output <span className="font-normal text-[#777587]">(optional)</span></label>
-                  <input
-                    type="text"
-                    value={expectedOutput}
-                    onChange={(e) => setExpectedOutput(e.target.value)}
-                    placeholder="What does 'done' look like?"
-                    className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors"
-                  />
-                </div>
-
-                <div className="flex flex-col gap-1">
-                  <label className="text-xs font-medium text-[#515f74]">Dependencies <span className="font-normal text-[#777587]">(optional)</span></label>
-                  <input
-                    type="text"
-                    value={dependencies}
-                    onChange={(e) => setDependencies(e.target.value)}
-                    placeholder="What does this need before it can start?"
-                    className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors"
-                  />
-                </div>
-
-                <div className="flex flex-col gap-1">
-                  <label className="text-xs font-medium text-[#515f74]">Tech / Tools <span className="font-normal text-[#777587]">(optional)</span></label>
-                  <input
-                    type="text"
-                    value={technologies}
-                    onChange={(e) => setTechnologies(e.target.value)}
-                    placeholder="Languages, libraries, or services?"
-                    className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors"
-                  />
-                </div>
-
-                <p className="text-xs text-[#777587] flex items-center gap-1">
-                  <span className="material-symbols-outlined text-sm">auto_awesome</span>
-                  These details are auto-formatted for AI context when you create the task.
-                </p>
-              </div>
-            )}
+            <textarea id="task-desc" className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors resize-none" placeholder="What needs to be done?" rows={3} value={desc} onChange={e => setDesc(e.target.value)} />
           </div>
 
-          <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium text-[#464555]">Assign To</label>
-            <div className="relative">
-              <button type="button" onClick={() => setShowAssigneeDropdown(!showAssigneeDropdown)} className="w-full flex items-center justify-between rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] outline-none transition-colors">
-                {selectedMember ? (
-                  <div className="flex items-center gap-2">
-                    <div className="w-6 h-6 rounded-full bg-[#4f46e5] text-white flex items-center justify-center text-xs font-bold">{selectedMember.initials}</div>
-                    <span>{selectedMember.name}</span>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col gap-2" ref={assigneeRef}>
+              <label className="text-sm font-medium text-[#464555]">Assign To</label>
+              <div className="relative">
+                <button type="button" onClick={() => setShowAssigneeDropdown(prev => !prev)} className="w-full flex items-center justify-between rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] outline-none transition-colors">
+                  {selectedMember ? (
+                    <div className="flex items-center gap-2">
+                      <div className="w-6 h-6 rounded-full bg-[#4f46e5] text-white flex items-center justify-center text-xs font-bold">{selectedMember.initials}</div>
+                      <span>{selectedMember.name}</span>
+                    </div>
+                  ) : (
+                    <span className="text-[#777587]">Select a member</span>
+                  )}
+                  <span className="material-symbols-outlined text-[#464555]">arrow_drop_down</span>
+                </button>
+                {showAssigneeDropdown && (
+                  <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-[#c7c4d8] rounded-lg shadow-lg z-10 max-h-48 overflow-y-auto">
+                    {teamMembers.map(m => (
+                      <button key={m.id} type="button" onClick={() => { setAssignee(m.id); setShowAssigneeDropdown(false) }} className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-[#f2f3ff] transition-colors text-left">
+                        <div className="w-6 h-6 rounded-full bg-[#4f46e5] text-white flex items-center justify-center text-xs font-bold">{m.initials}</div>
+                        <span className="text-sm text-[#131b2e]">{m.name}</span>
+                      </button>
+                    ))}
                   </div>
-                ) : (
-                  <span className="text-[#777587]">Select a member</span>
                 )}
-                <span className="material-symbols-outlined text-[#464555]">arrow_drop_down</span>
-              </button>
-              {showAssigneeDropdown && (
-                <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-[#c7c4d8] rounded-lg shadow-lg z-10 max-h-48 overflow-y-auto">
-                  {teamMembers.map(m => (
-                    <button key={m.id} type="button" onClick={() => { setAssignee(m.id); setShowAssigneeDropdown(false) }} className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-[#f2f3ff] transition-colors text-left">
-                      <div className="w-6 h-6 rounded-full bg-[#4f46e5] text-white flex items-center justify-center text-xs font-bold">{m.initials}</div>
-                      <span className="text-sm text-[#131b2e]">{m.name}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <label className="text-sm font-medium text-[#464555]" htmlFor="task-due">Due Date</label>
+              <input id="task-due" className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors" type="date" value={dueDate} onChange={e => setDueDate(e.target.value)} />
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <div className="flex flex-col gap-2">
-              <label className="text-sm font-medium text-[#464555]" htmlFor="task-due">Due Date</label>
-              <input className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors" id="task-due" type="date" value={dueDate} onChange={e => setDueDate(e.target.value)} />
-            </div>
             <div className="flex flex-col gap-2">
               <label className="text-sm font-medium text-[#464555]">Priority</label>
               <select value={priority} onChange={e => setPriority(e.target.value)} className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors">
@@ -216,6 +204,45 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
                 <option value="high">High</option>
               </select>
             </div>
+
+            <div className="flex flex-col gap-2">
+              <label className="text-sm font-medium text-[#464555]">Tags <span className="text-xs font-normal text-[#777587]">(optional)</span></label>
+              <div className="flex flex-wrap gap-2">
+                {Object.keys(availableTags).length === 0 ? (
+                  <p className="text-xs text-[#777587]">No tags available for this project type.</p>
+                ) : (
+                  Object.keys(availableTags).map(tagKey => {
+                    const display = tagKey.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
+                    const selected = selectedTags.includes(tagKey)
+                    return (
+                      <button key={tagKey} type="button" onClick={() => setSelectedTags(prev => selected ? prev.filter(t => t !== tagKey) : [...prev, tagKey])} className={`px-3 py-1 rounded-full text-sm transition-colors ${selected ? 'bg-[#3525cd] text-white' : 'bg-white border border-[#c7c4d8] text-[#464555]'}`}>
+                        {display}
+                      </button>
+                    )
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-2">
+            <button type="button" onClick={() => setAiExpanded(prev => !prev)} className="text-sm text-[#3525cd] flex items-center gap-2">
+              <span className={`material-symbols-outlined transition-transform ${aiExpanded ? 'rotate-180' : ''}`}>expand_more</span>
+              Add more context for AI (optional)
+            </button>
+            {aiExpanded && (
+              <div className="mt-3 border border-[#e9e7f6] bg-[#faf8ff] rounded-lg p-3">
+                <div className="flex flex-col gap-2">
+                  <label className="text-xs font-medium text-[#515f74]">Expected Output <span className="font-normal text-[#777587]">(optional)</span></label>
+                  <input type="text" value={expectedOutput} onChange={e => setExpectedOutput(e.target.value)} placeholder="What does 'done' look like?" className="w-full bg-white border border-[#c7c4d8] rounded-lg px-3 py-2 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors" />
+                </div>
+
+                <div className="flex flex-col gap-2 mt-3">
+                  <label className="text-xs font-medium text-[#515f74]">Prerequisites <span className="font-normal text-[#777587]">(optional)</span></label>
+                  <input type="text" value={dependencies} onChange={e => setDependencies(e.target.value)} placeholder="What must be done first?" className="w-full bg-white border border-[#c7c4d8] rounded-lg px-3 py-2 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors" />
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-col gap-3 mt-2">

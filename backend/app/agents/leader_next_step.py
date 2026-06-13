@@ -15,7 +15,7 @@ from typing import Optional
 from app.core.ai_utils import safe_generate_json, safe_generate_text
 from app.core.gemini import flash_config, pro_config, FLASH_MODEL
 from app.core.supabase import db
-from app.core.agent_context import build_shared_context
+from app.core.agent_context import build_shared_context, format_workspace_context
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +80,9 @@ Project: {project.get('name')}
 Deadline: {project.get('deadline')}
 Progress: {done}/{total} tasks ({pct}% complete)
 Days remaining: {project.get('days_remaining', 'Unknown')}
+
+PROJECT WORKSPACE CONTEXT:
+{format_workspace_context(project.get('workspace', {}))}
 
 TEAM CAPACITY:
 {members_text}
@@ -153,6 +156,7 @@ async def run_leader_next_step_agent(project_id: str) -> Optional[str]:
             "name": ctx.project.get("name"),
             "deadline": ctx.project.get("deadline"),
             "days_remaining": ctx.project.get("days_remaining"),
+            "workspace": ctx.workspace,
         }
         
         prompt = _build_prompt(

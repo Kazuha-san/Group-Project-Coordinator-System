@@ -32,12 +32,30 @@ class SharedProjectContext:
     memory_context: str     # formatted string for Gemini prompts
     external_snapshot: dict # github_snapshot or drive_snapshot content
     snapshot_type: str      # 'github' | 'drive' | 'none'
+    workspace: dict         # workspace row for project
     
     # Derived stats (computed in build(), not by agents)
     done_count: int
     total_count: int
     progress_pct: float
     overdue_tasks: list     # tasks past due date and not done
+
+
+def format_workspace_context(workspace: dict) -> str:
+    """Render the project workspace (tech stack, deliverables, constraints, dependencies)
+    as a readable text block for inclusion in Gemini prompts."""
+    if not workspace:
+        return "No workspace context defined."
+    lines = []
+    if workspace.get("deliverables"):
+        lines.append("What we're building: " + ", ".join(workspace["deliverables"]))
+    if workspace.get("tech_stack"):
+        lines.append("Tech stack: " + ", ".join(workspace["tech_stack"]))
+    if workspace.get("dependencies"):
+        lines.append("Dependencies: " + ", ".join(workspace["dependencies"]))
+    if workspace.get("constraints"):
+        lines.append("Constraints: " + ", ".join(workspace["constraints"]))
+    return "\n".join(lines) if lines else "No workspace context defined."
 
 
 async def build_shared_context(
@@ -64,6 +82,7 @@ async def build_shared_context(
     fetch_github   = fetch_all or "github"   in fields
     fetch_drive    = fetch_all or "drive"    in fields
     fetch_memory   = fetch_all or "memory"   in fields
+    fetch_workspace= fetch_all or "workspace" in fields
     
     # Always fetch project row (required for everything)
     project_res = db.table("projects").select(
@@ -90,7 +109,7 @@ async def build_shared_context(
     if fetch_tasks:
         tasks_res = db.table("tasks").select(
             "id, title, description, status, due_date, assigned_to, "
-            "created_at, priority, project_id"
+            "created_at, priority, project_id, tags, ai_context"
         ).eq("project_id", project_id).execute()
         tasks = tasks_res.data or []
     
@@ -145,6 +164,14 @@ async def build_shared_context(
             memory.get('realtime', {}), 
             memory.get('periodic', {})
         )
+
+    # Fetch workspace row if needed
+    workspace = {}
+    if fetch_workspace:
+        workspace_res = db.table("project_workspaces").select(
+            "tech_stack, dependencies, constraints, deliverables, notes"
+        ).eq("project_id", project_id).maybe_single().execute()
+        workspace = workspace_res.data or {}
     
     # Fetch external snapshot if needed (GitHub or Drive)
     external_snapshot: Dict[str, Any] = {}
@@ -204,6 +231,7 @@ async def build_shared_context(
                             "assigned_to": assigned_to,
                             "assignee": assignee_name,
                             "days_overdue": days_overdue,
+                            "tags": t.get("tags") or [],
                         })
                 except Exception:
                     continue
@@ -260,6 +288,7 @@ async def build_shared_context(
         member_names=member_names,
         open_conflicts=open_conflicts,
         connectors=connectors,
+        workspace=workspace,
         project_type=project.get("project_type", "software"),
         memory_context=memory_context,
         external_snapshot=external_snapshot,

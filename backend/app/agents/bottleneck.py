@@ -19,7 +19,7 @@ from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 from app.core.notifications import send_notification_to_leader
-from app.core.agent_context import build_shared_context
+from app.core.agent_context import build_shared_context, format_workspace_context
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ def _build_prompt(project: dict, members: List[dict], overdue_tasks: List[dict],
         for m in members
     )
     tasks_text = "\n".join(
-        f'- "{t.get("title")}" assigned to {t.get("assignee")}, {t.get("days_overdue")} days overdue'
+        f'- "{t.get("title")}" [{", ".join(t.get("tags") or [])}] assigned to {t.get("assignee")}, {t.get("days_overdue")} days overdue'
         for t in overdue_tasks
     ) if overdue_tasks else "- No overdue tasks"
     conflicts_text = "\n".join(
@@ -101,6 +101,9 @@ def _build_prompt(project: dict, members: List[dict], overdue_tasks: List[dict],
     return f"""
 PROJECT MEMORY (What has happened so far):
 {project.get('memory_context', 'No history yet.')}
+
+PROJECT WORKSPACE CONTEXT:
+{format_workspace_context(project.get('workspace', {}))}
 
 Given this project state, identify the top bottlenecks and explain why each is a risk.
 
@@ -162,6 +165,7 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
         "deadline": ctx.project.get("deadline"),
         "memory_context": ctx.memory_context,
         "project": ctx.project,  # Pass full project for any additional fields
+        "workspace": ctx.workspace,
     }
 
     # Build external_data for prompt

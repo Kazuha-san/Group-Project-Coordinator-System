@@ -178,6 +178,12 @@ export const projectApi = {
       body: JSON.stringify(projectData),
     })
   },
+  async updateConnectors(projectId, connectors) {
+    return request(`/api/projects/${projectId}/connectors`, {
+      method: 'PATCH',
+      body: JSON.stringify({ connectors }),
+    })
+  },
 }
 
 // ─────────────────────────────────────────────
@@ -599,5 +605,32 @@ export const inviteApi = {
 export const healthApi = {
   async getSnapshot(projectId, force = false) {
     return request(`/api/agents/health/${projectId}${force ? '?force=true' : ''}`)
+  },
+}
+
+// ─────────────────────────────────────────────
+// WORKSPACE
+// ─────────────────────────────────────────────
+export const workspaceApi = {
+  async get(projectId) {
+    return request(`/api/workspace/${projectId}`)
+  },
+  async update(projectId, data) {
+    return request(`/api/workspace/${projectId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    })
+  },
+  async getNotes(projectId) {
+    return request(`/api/workspace/${projectId}/notes`)
+  },
+  async updateNotes(projectId, personal_notes) {
+    return request(`/api/workspace/${projectId}/notes`, {
+      method: 'PATCH',
+      body: JSON.stringify({ personal_notes }),
+    })
+  },
+  async getTags(projectType) {
+    return request(`/api/workspace/tags/${projectType}`)
   },
 }
