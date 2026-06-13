@@ -668,13 +668,6 @@ export default function TaskManagement() {
                       </div>
                     )}
 
-                    {card.last_rejection_reason && (
-                      <div className="mt-3 rounded bg-[#fef2f2] border border-[#fecaca] p-2 flex items-start gap-2">
-                        <span className="material-symbols-outlined text-[#ba1a1a] text-sm flex-shrink-0">error</span>
-                        <p className="text-xs text-[#991b1b]">{card.last_rejection_reason}</p>
-                      </div>
-                    )}
-
                     {card.status === 'in_review' && (card.completion_description || card.proof_of_work) && (
                       <div className="mt-3 rounded bg-[#fef3c7] border border-[#fcd34d] p-2">
                         <p className="text-xs font-semibold text-[#a16207] mb-1">Submitted for Review:</p>

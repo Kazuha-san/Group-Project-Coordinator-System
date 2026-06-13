@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
-import TaskCompletionReportModal from '@/components/common/TaskCompletionReportModal'
 import TaskBuddy from './TaskBuddy'
 import TaskAssistantPanel from '@/components/ai/TaskAssistantPanel'
 import { DndContext, PointerSensor, KeyboardSensor, useSensor, useSensors } from '@dnd-kit/core'
@@ -242,7 +241,6 @@ export default function AssignedTasks() {
   const [taskTodoMap, setTaskTodoMap] = useState(() => readLocalJson(TASK_TODOS_KEY, {}))
   const [taskNotesMap, setTaskNotesMap] = useState(() => readLocalJson(TASK_NOTES_KEY, {}))
   const [deleteMode, setDeleteMode] = useState(false)
-  const [showCompletionModal, setShowCompletionModal] = useState(false)
   const [showReviewSubmitModal, setShowReviewSubmitModal] = useState(false)
   const [reviewSubmitDescription, setReviewSubmitDescription] = useState('')
   const [reviewSubmitProof, setReviewSubmitProof] = useState('')
@@ -279,11 +277,22 @@ export default function AssignedTasks() {
     return formatTaskDescriptionForDisplay(desc)
   }
 
-  const openTaskModal = useCallback((task) => {
+  const openTaskModal = useCallback(async (task) => {
     setSelectedTask(task)
     setDeleteMode(false)
     autoProgressSyncedRef.current[task.id] = Number(task.progress || 0)
-  }, [taskTodoMap])
+
+    // Auto-transition todo tasks to in_progress on open
+    if (task.status === 'todo') {
+      try {
+        const updatedTask = await taskApi.updateStatus(task.id, 'in_progress')
+        setSelectedTask(updatedTask)
+      } catch (err) {
+        console.warn('Failed to auto-transition task to in_progress:', err)
+        // Still open the modal with original status if transition fails
+      }
+    }
+  }, [])
 
   const selectedTaskTodos = useMemo(() => {
     if (!selectedTask?.id) return []
@@ -403,9 +412,6 @@ export default function AssignedTasks() {
       setReviewSubmitDescription('')
       setReviewSubmitProof('')
       setShowReviewSubmitModal(true)
-    } else if (status === 'todo') {
-      // Show completion modal for todo tasks
-      setShowCompletionModal(true)
     } else if (isTaskInReview(selectedTask)) {
       showToast('This task is awaiting review', 'info')
     }
@@ -787,20 +793,6 @@ export default function AssignedTasks() {
               </section>
             </div>
           </div>
-        )}
-
-        {showCompletionModal && selectedTask && (
-          <TaskCompletionReportModal
-            isOpen={showCompletionModal}
-            onClose={() => setShowCompletionModal(false)}
-            projectId={projectId}
-            taskId={selectedTask.id}
-            onSubmitted={() => {
-              updateTaskProgress(selectedTask.id, 100)
-              setShowCompletionModal(false)
-              setSelectedTask(null)
-            }}
-          />
         )}
 
         {showReviewSubmitModal && selectedTask && (

@@ -323,6 +323,20 @@ export const teamApi = {
     })
   },
 
+  async updateMemberRolesSkills(projectId, members) {
+    return request(`/api/projects/${projectId}/members/roles-skills`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        members: members.map(m => ({
+          user_id: m.id,
+          role_badge: m.role_badge || '',
+          skill_description: m.skill_description || '',
+          can_review: m.can_review ?? undefined,
+        })),
+      }),
+    })
+  },
+
   async leave(projectId) {
     return request(`/api/projects/${projectId}/leave`, {
       method: 'DELETE',
@@ -682,5 +696,14 @@ export const workspaceApi = {
   },
   async getTags(projectType) {
     return request(`/api/workspace/tags/${projectType}`)
+  },
+}
+
+// ─────────────────────────────────────────────
+// REVIEW PERMISSIONS
+// ─────────────────────────────────────────────
+export const reviewApi = {
+  async grantReview(projectId, userId, canReview) {
+    return taskApi.grantReviewPermission(projectId, userId, canReview)
   },
 }

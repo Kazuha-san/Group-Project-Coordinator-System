@@ -10,6 +10,7 @@ import ConnectorMonitorPage from '@/pages/connectors/ConnectorMonitorPage'
 import TeamConflictPage from '@/pages/team/TeamConflictPage'
 import ConflictDetailsPage from '@/pages/leader/ConflictDetailsPage'
 import TeamBroadcastPage from '@/pages/team/TeamBroadcastPage'
+import ReviewPanel from '@/pages/leader/ReviewPanel'
 
 const teamNavItems = [
   { path: 'overview', icon: 'dashboard', label: 'Personal Overview' },
@@ -33,6 +34,7 @@ export default function TeamDashboard() {
   
   const project = getProjectById(projectId)
   const projectName = project ? project.name : 'Project'
+  const canReview = project?.can_review || false
 
   // Determine which connectors are available
   const hasGithub = !!project?.connectors?.github || !!project?.github_repo_url || !!project?.githubUrl
@@ -44,7 +46,12 @@ export default function TeamDashboard() {
     return true
   })
 
-  const navItems = filteredNavItems.map(item => ({ ...item, path: `${basePath}/${item.path}` }))
+  // Add Review Panel nav item for admins
+  const navItemsWithReview = canReview
+    ? [...filteredNavItems.slice(0, 2), { path: 'review', icon: 'rate_review', label: 'Review Panel' }, ...filteredNavItems.slice(2)]
+    : filteredNavItems
+
+  const navItems = navItemsWithReview.map(item => ({ ...item, path: `${basePath}/${item.path}` }))
 
   const isLeader = project && currentUser && project.leader_id === currentUser.id
   
@@ -68,6 +75,8 @@ export default function TeamDashboard() {
       <Routes>
         <Route path="overview" element={<TeamOverview />} />
         <Route path="workspace" element={<TeamWorkspacePage />} />
+        {canReview && <Route path="review" element={<ReviewPanel />} />}
+        {canReview && <Route path="review/:taskId" element={<ReviewPanel />} />}
         <Route path="announcements" element={<TeamBroadcastPage />} />
         <Route path="tasks" element={<AssignedTasks />} />
         <Route path="timeline" element={<TimelineView />} />

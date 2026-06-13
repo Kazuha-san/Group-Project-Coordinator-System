@@ -266,11 +266,14 @@ async def update_task_status(
     # State machine: in_review → done is BLOCKED via this endpoint.
     # done is only reachable via the review approval endpoint (POST /review/approve).
     # Also block: done → anything (tasks can't be un-done via status endpoint).
+    # Block: todo → done and in_progress → done (must go through in_review first)
     BLOCKED_TRANSITIONS = {
         ("in_review", "done"),   # must go through review approval
         ("done", "todo"),
         ("done", "in_progress"),
         ("done", "in_review"),
+        ("todo", "done"),        # must go through in_progress first
+        ("in_progress", "done"), # must go through in_review first
     }
     if (current_status, body.status) in BLOCKED_TRANSITIONS:
         raise HTTPException(

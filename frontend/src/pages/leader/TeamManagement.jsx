@@ -2,8 +2,50 @@ import { useEffect, useRef, useState, useMemo } from 'react'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { teamApi, userApi, inviteApi } from '@/services/api'
-import { supabase } from '@/lib/supabase'
+import { invalidateCache } from '@/lib/cache'
 import useClickOutside from '@/hooks/useClickOutside'
+
+const ROLE_BADGE_OPTIONS = [
+  'Frontend Developer',
+  'Backend Developer',
+  'UI/UX Designer',
+  'QA Tester',
+  'Project Manager',
+  'Researcher',
+  'DevOps',
+]
+
+function getProjectRole(member) {
+  if (member.role === 'leader') return 'Leader';
+  if (member.role === 'admin') return 'Admin';
+  if (member.can_review) return 'Admin';
+  return 'Member';
+}
+
+const DB_ROLE_BADGES = new Set(['Member', 'Leader'])
+
+function getJobTitle(member) {
+  const badge = member.role_badge || ''
+  if (ROLE_BADGE_OPTIONS.includes(badge)) return badge
+  if (badge && !DB_ROLE_BADGES.has(badge)) return badge
+
+  const skill = member.skill_description || ''
+  const dashMatch = skill.match(/^(.+?)\s*-\s*/)
+  if (dashMatch) {
+    const title = dashMatch[1].trim()
+    if (title) return title
+  }
+  if (ROLE_BADGE_OPTIONS.includes(skill.trim())) return skill.trim()
+  return ROLE_BADGE_OPTIONS[0]
+}
+
+function getSkillOnly(skillDescription, jobTitle) {
+  const skill = skillDescription || ''
+  const prefix = `${jobTitle} - `
+  if (skill.startsWith(prefix)) return skill.slice(prefix.length)
+  if (skill.trim() === jobTitle) return ''
+  return skill
+}
 
 function MemberActionsMenu({ member, teamMembers, onMakeLeader, onRemove, onTransferRole }) {
   const [open, setOpen] = useState(false)
@@ -216,12 +258,17 @@ export default function TeamManagement() {
   const openEditRoles = useMemo(() => {
     if (teamMembers.length === 0) return null
     return () => {
-      setRoleData(teamMembers.map(m => ({
-        id: m.id,
-        name: m.name || 'Unknown',
-        role_badge: m.role_badge || (m.role === 'leader' ? 'Leader' : 'Member'),
-        skill_description: m.skill_description || '',
-      })))
+      setRoleData(teamMembers.map(m => {
+        const jobTitle = getJobTitle(m)
+        return {
+          id: m.id,
+          name: m.name || 'Unknown',
+          role: getProjectRole(m),
+          role_badge: jobTitle,
+          skill_description: getSkillOnly(m.skill_description, jobTitle),
+          can_review: m.can_review || false,
+        }
+      }))
       setShowEditRoles(true)
     }
   }, [teamMembers])
@@ -232,32 +279,36 @@ export default function TeamManagement() {
     ))
   }
 
-  const saveRoleChanges = async () => {
-    if (!projectId) return
-    setSavingRoles(true)
-    try {
-      // Update each member with their role_badge and skill_description
-      for (const member of roleData) {
-        const { error } = await supabase
-          .from('project_members')
-          .update({
-            role_badge: member.role_badge,
-            skill_description: member.skill_description,
-          })
-          .eq('project_id', projectId)
-          .eq('user_id', member.id)
-        
-        if (error) throw error
-      }
-      showToast('Roles and skills updated successfully!', 'success')
-      setShowEditRoles(false)
-    } catch (err) {
-      console.error('Failed to update roles:', err)
-      showToast('Failed to update roles. Please try again.', 'error')
-    } finally {
-      setSavingRoles(false)
-    }
+  const handleProjectRoleChange = (memberId, value) => {
+    if (value === 'Leader') return
+    setRoleData(prev => prev.map(m =>
+      m.id === memberId ? { ...m, role: value, can_review: value === 'Admin' } : m
+    ))
   }
+
+  const saveRoleChanges = async () => {
+    if (!projectId) return;
+    setSavingRoles(true);
+    try {
+      // Ensure role strings are lowercase as required by the DB schema
+      const payload = roleData.map(r => ({
+        ...r,
+        role: typeof r.role === 'string' ? r.role.toLowerCase() : r.role,
+      }));
+      await teamApi.updateMemberRolesSkills(projectId, payload);
+      // Invalidate cached members to ensure fresh data
+      invalidateCache(`nexus_members_${projectId}`);
+      showToast('Roles and skills updated successfully!', 'success');
+      setShowEditRoles(false);
+      // Refresh members list after successful save
+      await fetchMembers(projectId);
+    } catch (err) {
+      console.error('Failed to update roles:', err);
+      showToast('Failed to update roles. Please try again.', 'error');
+    } finally {
+      setSavingRoles(false);
+    }
+  };
 
   return (
     <div className="p-8 max-w-7xl mx-auto animate-fade-in">
@@ -306,9 +357,15 @@ export default function TeamManagement() {
                 </div>
               </div>
               <div className="col-span-3 flex items-center">
-                <span className={`inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold ${isLeader ? 'bg-[#a44100] text-[#ffd2be]' : 'bg-[#dae2fd] text-[#464555]'}`}>
-                  {isLeader ? 'Leader' : 'Member'}
-                </span>
+                {(() => {
+                  const displayRole = getProjectRole(m);
+                  const roleStyles = displayRole === 'Leader' ? 'bg-[#a44100] text-[#ffd2be]' : displayRole === 'Admin' ? 'bg-[#ffefc5] text-[#b45309]' : 'bg-[#dae2fd] text-[#464555]';
+                  return (
+                    <span className={`inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold ${roleStyles}`}>
+                      {displayRole}
+                    </span>
+                  );
+                })()}
               </div>
               <div className="col-span-3 flex justify-end gap-2">
                 {isLeader ? (
@@ -440,14 +497,58 @@ export default function TeamManagement() {
                         
                         <div className="space-y-3">
                           <div>
-                            <label className="block text-xs font-bold text-[#515f74] mb-1.5">Role Badge</label>
-                            <input
-                              type="text"
-                              value={member.role_badge}
-                              onChange={(e) => updateRoleData(member.id, 'role_badge', e.target.value)}
+                            <label className="block text-xs font-bold text-[#515f74] mb-1.5">Project Role</label>
+                            {member.role === 'Leader' ? (
+                              <span className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold bg-[#a44100] text-[#ffd2be]">
+                                Leader
+                              </span>
+                            ) : (
+                              <>
+                                <select
+                                  value={member.role}
+                                  onChange={(e) => handleProjectRoleChange(member.id, e.target.value)}
+                                  className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors"
+                                >
+                                  <option value="Member">Member</option>
+                                  <option value="Admin">Admin</option>
+                                  <option value="Leader" disabled>Leader</option>
+                                </select>
+                              </>
+                            )}
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-bold text-[#515f74] mb-1.5">Job Title</label>
+                            <select
+                              value={ROLE_BADGE_OPTIONS.includes(member.role_badge) ? member.role_badge : 'Other'}
+                              onChange={(e) => {
+                                const value = e.target.value
+                                if (value === 'Other') {
+                                  updateRoleData(
+                                    member.id,
+                                    'role_badge',
+                                    ROLE_BADGE_OPTIONS.includes(member.role_badge) ? '' : member.role_badge
+                                  )
+                                } else {
+                                  updateRoleData(member.id, 'role_badge', value)
+                                }
+                              }}
                               className="w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors"
-                              placeholder="e.g., Frontend Developer, Researcher"
-                            />
+                            >
+                              {ROLE_BADGE_OPTIONS.map(option => (
+                                <option key={option} value={option}>{option}</option>
+                              ))}
+                              <option value="Other">Other</option>
+                            </select>
+                            {!ROLE_BADGE_OPTIONS.includes(member.role_badge) && (
+                              <input
+                                type="text"
+                                value={member.role_badge}
+                                onChange={(e) => updateRoleData(member.id, 'role_badge', e.target.value)}
+                                placeholder="Enter custom role badge"
+                                className="mt-2 w-full bg-white border border-[#c7c4d8] rounded-lg px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors"
+                              />
+                            )}
                           </div>
                           
                           <div>

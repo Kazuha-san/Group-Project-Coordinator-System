@@ -5,6 +5,7 @@ Routes:
     POST   /api/projects/create
     POST   /api/projects/{project_id}/members/add
     PATCH  /api/projects/{project_id}/members/transfer-leader
+    PATCH  /api/projects/{project_id}/members/roles-skills
     DELETE /api/projects/{project_id}/members/{user_id}
 """
 
@@ -251,6 +252,21 @@ class TransferLeaderRequest(BaseModel):
     current_leader_id: str
 
 
+class MemberRoleProfileUpdate(BaseModel):
+    user_id: str
+    role_badge: str = ""
+    skill_description: str = ""
+    can_review: bool | None = None
+
+
+_JOB_TITLE_SEP = " - "
+_DB_ROLE_BADGES = frozenset({"Member", "Leader"})
+
+
+class UpdateMemberRolesRequest(BaseModel):
+    members: list[MemberRoleProfileUpdate]
+
+
 class UpdateConnectorsRequest(BaseModel):
     connectors: dict = Field(default_factory=dict)
 
@@ -304,7 +320,7 @@ async def get_user_projects(request: Request, current_user: dict = Depends(get_c
     # 2. Fetch full project data with members
     projects_res = (
         db.table("projects")
-        .select("*, project_members(role, users(id, name, avatar_url))")
+        .select("*, project_members(role, can_review, users(id, name, avatar_url))")
         .in_("id", project_ids)
         .order("created_at", desc=True)
         .execute()
@@ -323,7 +339,7 @@ async def get_project(request: Request, project_id: str, current_user: dict = De
     """Fetch a single project with all its members."""
     proj_res = (
         db.table("projects")
-        .select("*, project_members(role, joined_at, users(id, name, email, avatar_url, github_username))")
+        .select("*, project_members(role, can_review, role_badge, skill_description, joined_at, users(id, name, email, avatar_url, github_username))")
         .eq("id", project_id)
         .limit(1)
         .execute()
@@ -645,7 +661,7 @@ async def add_member(request: Request, project_id: str, body: AddMemberRequest, 
     # 4. Return updated project with members
     proj_res = (
         db.table("projects")
-        .select("*, project_members(role, joined_at, users(id, name, email, avatar_url, github_username))")
+        .select("*, project_members(role, can_review, role_badge, skill_description, joined_at, users(id, name, email, avatar_url, github_username))")
         .eq("id", project_id)
         .limit(1)
         .execute()
@@ -691,6 +707,63 @@ async def transfer_leader(request: Request, project_id: str, body: TransferLeade
     ).execute()
 
     return {"success": True, "new_leader_id": body.new_leader_id}
+
+
+@router.patch("/{project_id}/members/roles-skills")
+@limiter.limit("20/minute")
+async def update_member_roles_skills(
+    request: Request,
+    project_id: str,
+    body: UpdateMemberRolesRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Update role badges and skill descriptions for project members. Leader only."""
+
+    requester = (
+        db.table("project_members")
+        .select("role")
+        .eq("project_id", project_id)
+        .eq("user_id", current_user["user_id"])
+        .limit(1)
+        .execute()
+    )
+    requester_row = _first_row(requester)
+    if not requester_row or requester_row.get("role") != "leader":
+        raise HTTPException(status_code=403, detail="Only the project leader can update member roles and skills")
+
+    for member in body.members:
+        membership = (
+            db.table("project_members")
+            .select("role")
+            .eq("project_id", project_id)
+            .eq("user_id", member.user_id)
+            .limit(1)
+            .execute()
+        )
+        membership_row = _first_row(membership)
+        if not membership_row:
+            continue
+
+        project_role = membership_row.get("role") or "member"
+        db_role_badge = "Leader" if project_role == "leader" else "Member"
+
+        submitted_badge = member.role_badge.strip()
+        skill = member.skill_description.strip()
+        if submitted_badge and submitted_badge not in _DB_ROLE_BADGES:
+            skill = f"{submitted_badge}{_JOB_TITLE_SEP}{skill}" if skill else submitted_badge
+
+        update_payload = {
+            "role_badge": db_role_badge,
+            "skill_description": skill,
+        }
+        if member.can_review is not None and project_role != "leader":
+            update_payload["can_review"] = member.can_review
+
+        db.table("project_members").update(update_payload).eq(
+            "project_id", project_id
+        ).eq("user_id", member.user_id).execute()
+
+    return {"success": True, "updated": len(body.members)}
 
 
 @router.delete("/{project_id}/members/{user_id}")

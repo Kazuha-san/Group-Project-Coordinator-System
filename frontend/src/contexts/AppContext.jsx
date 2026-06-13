@@ -58,6 +58,10 @@ function normalizeProject(project, fallbackUser) {
   const progress = totalTasks > 0 ? Math.round((doneTasks / totalTasks) * 100) : (project.progress ?? 0)
   const ownerName = ownerUser.name || ownerUser.email || 'Unnamed'
 
+  // Get current user's can_review from project_members
+  const myMember = projectMembers.find(m => m.users?.id === fallbackUser?.id)
+  const can_review = myMember?.can_review ?? false
+
   const connectors = {
     ...(project.connectors || {}),
   }
@@ -88,6 +92,7 @@ function normalizeProject(project, fallbackUser) {
     tasksCompleted: doneTasks,
     totalTasks,
     progress,
+    can_review,
   }
 }
 
@@ -641,6 +646,9 @@ function AppProvider({ children }) {
       const membersData = projectMembers.map(member => ({
         ...(member.users || {}),
         role: member.role,
+        can_review: member.can_review ?? false,
+        role_badge: member.role_badge || '',
+        skill_description: member.skill_description || '',
         joined_at: member.joined_at,
       }))
       setMembers(membersData)
