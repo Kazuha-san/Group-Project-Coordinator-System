@@ -6,7 +6,6 @@ import CreateProjectWizard from '@/components/common/CreateProjectWizard'
 import UserDropdown from '@/components/common/UserDropdown'
 import Notifications from '@/components/common/Notifications'
 import InboxPanel from '@/components/common/InboxPanel'
-import AIAssistantPulse from '@/components/common/AIAssistantPulse'
 import useClickOutside from '@/hooks/useClickOutside'
 
 function ProjectCard({ project, onClick, onDelete, onLeave }) {
@@ -200,8 +199,6 @@ export default function ProjectView() {
           </div>
         </div>
       </div>
-
-      <AIAssistantPulse />
 
       {showCreate && <CreateProjectWizard onClose={() => setShowCreate(false)} />}
       <InboxPanel isOpen={isInboxOpen} onClose={() => setIsInboxOpen(false)} />
