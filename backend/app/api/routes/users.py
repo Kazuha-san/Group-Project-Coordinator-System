@@ -175,8 +175,7 @@ class UpdateProfileRequest(BaseModel):
     name: Optional[str] = None
     avatar_url: Optional[str] = None
     github_username: Optional[str] = None
-    nickname: Optional[str] = None
-    skills: Optional[str] = None          # replaces bio; used as AI agent context fallback
+    skills: Optional[str] = None
     email_digest: Optional[bool] = None
     task_alerts: Optional[bool] = None
     conflict_alerts: Optional[bool] = None
@@ -307,8 +306,6 @@ def update_my_profile(
         update_data["avatar_url"] = body.avatar_url.strip()
     if body.github_username is not None:
         update_data["github_username"] = body.github_username.strip()
-    if body.nickname is not None:
-        update_data["nickname"] = body.nickname.strip()
     if body.skills is not None:
         update_data["skills"] = body.skills.strip()
     if body.email_digest is not None:

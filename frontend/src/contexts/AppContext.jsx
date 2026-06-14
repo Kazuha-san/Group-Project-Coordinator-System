@@ -141,7 +141,7 @@ function AppProvider({ children }) {
         ...prev,
         ...updates,
         created_at: prev.created_at,
-        ...(updates.name ? { username: updates.name } : {}),
+        bio: updates.skills || prev.bio,
       }) : prev)
       return res
     } catch (err) {
@@ -1103,6 +1103,28 @@ function AppProvider({ children }) {
   }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchProjectDashboard, fetchMemberProgress, refreshUnreadWhispers, fetchInbox])
 
   // ─── Auth Session Logic ─────────────────────────────────
+  const refreshUserRole = useCallback(async (projectId) => {
+    if (!projectId || !user?.id || !session?.access_token) return
+    try {
+      const { data } = await supabase
+        .from('project_members')
+        .select('role, role_badge')
+        .eq('project_id', projectId)
+        .eq('user_id', user.id)
+        .maybeSingle()
+
+      if (data) {
+        setUser(prev => prev ? ({
+          ...prev,
+          role: data.role,
+          role_badge: data.role_badge || prev.role_badge,
+        }) : prev)
+      }
+    } catch (err) {
+      console.error('Failed to refresh user role:', err)
+    }
+  }, [user?.id, session?.access_token])
+
   const syncUserProfile = async (sessionInstance) => {
     try {
       const syncKey = `${sessionInstance?.user?.id || ''}:${sessionInstance?.access_token || ''}`
@@ -1654,7 +1676,7 @@ function AppProvider({ children }) {
   // ─── Context Value ──────────────────────────────────────
   const value = {
     // Auth
-    user, setUser, isLoggedIn, authLoading, sessionResolved, needsAccountSetup, setupEmail,
+    user, setUser, refreshUserRole, isLoggedIn, authLoading, sessionResolved, needsAccountSetup, setupEmail,
     login, oauthLogin, logout, signup,
     isGithubLinked, linkGithub,
     // Profile

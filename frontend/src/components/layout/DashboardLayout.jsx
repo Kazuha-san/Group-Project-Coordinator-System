@@ -5,6 +5,7 @@ import Notifications from '@/components/common/Notifications'
 import CreateProjectWizard from '@/components/common/CreateProjectWizard'
 import WhisperPanel from '@/components/common/WhisperPanel'
 import InboxPanel from '@/components/common/InboxPanel'
+import TokenWidget from '@/components/common/TokenWidget'
 import { useApp } from '@/contexts/AppContext'
 
 export default function DashboardLayout({ children, title = 'Nexus', navItems = [], projectName = '', headerActions = null }) {
@@ -43,7 +44,7 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
       )}
 
       {/* Sidebar */}
-      <aside className={`fixed left-0 top-0 h-full ${collapsed ? 'w-[72px]' : 'w-[280px]'} bg-white border-r border-[#c7c4d8] flex flex-col py-6 z-40 transition-all duration-300
+      <aside className={`fixed left-0 top-0 h-full ${collapsed ? 'w-[72px]' : 'w-[280px]'} bg-white border-r border-[#c7c4d8] flex flex-col pt-6 pb-2 z-40 transition-all duration-300
         ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0`}>
         {/* Logo */}
         <div className={`${collapsed ? 'justify-center px-0' : 'px-6'} mb-6 flex items-center gap-3`}>
@@ -95,14 +96,24 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
 
         {/* User Footer */}
         <div className="px-4 pt-4 border-t border-[#c7c4d8] mt-auto">
-          <div className="flex items-center gap-3 p-2 rounded-lg hover:bg-[#eaedff] cursor-pointer" onClick={() => navigate('/profile')}>
-            <div className="w-10 h-10 rounded-full bg-[#4f46e5] text-white flex items-center justify-center font-bold text-sm">{safeUser.initials}</div>
-            {!collapsed && (
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-[#131b2e] truncate">{safeUser.name}</p>
-                <p className="text-xs text-[#464555] truncate">{safeUser.role}</p>
+          <div className="rounded-lg hover:bg-[#eaedff] cursor-pointer" onClick={() => navigate('/profile')}>
+            <div className={`flex items-center ${collapsed ? 'justify-center' : 'gap-3 p-2'} w-full`}>
+              <div className="w-10 h-10 rounded-full bg-[#4f46e5] text-white flex items-center justify-center font-bold text-sm">
+                {safeUser.initials}
               </div>
-            )}
+              {!collapsed && (
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold text-[#131b2e] truncate">{safeUser.name}</p>
+                  <p className="text-xs text-[#464555] truncate">
+                    {safeUser.role_badge || safeUser.role || 'Member'}
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="my-3 -mx-4 border-t border-[#94a3b8]" />
+          <div className="flex justify-start">
+            <TokenWidget projectId={projectId} collapsed={collapsed} />
           </div>
         </div>
       </aside>

@@ -504,6 +504,10 @@ export const aiApi = {
       timeoutMs: AI_STREAM_TIMEOUT_MS,
     })
   },
+  async getTokenBalance(projectId) {
+    return request(`/api/agents/tokens/${projectId}`)
+  },
+
     async generateSteps(projectId, userId, options = {}) {
       if (isAtDailyLimit(projectId)) {
         throw new Error('Daily call limit reached for today.')

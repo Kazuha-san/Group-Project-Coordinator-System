@@ -35,6 +35,16 @@
   --color-on-error: #ffffff;
   --color-on-error-container: #93000a;
 
+  --color-success: #1a6b3c;
+  --color-success-container: #d3f4e2;
+  --color-on-success: #ffffff;
+  --color-on-success-container: #00391c;
+
+  --color-warning: #7c5200;
+  --color-warning-container: #ffdeaa;
+  --color-on-warning: #ffffff;
+  --color-on-warning-container: #5c3b00;
+
   --color-background: #faf8ff;
   --color-on-background: #131b2e;
   --color-surface: #faf8ff;

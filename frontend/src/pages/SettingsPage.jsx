@@ -1,14 +1,18 @@
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useApp } from '../contexts/AppContext'
+import { useToast } from '../contexts/ToastContext'
+import { supabase } from '../lib/supabase'
 
 export default function SettingsPage() {
   const navigate = useNavigate()
+  const { showToast } = useToast()
   const [activeTab, setActiveTab] = useState('general')
   const [showSavedMsg, setShowSavedMsg] = useState(false)
   const isProd = !!(import.meta && import.meta.env && import.meta.env.PROD)
   const [avatarStr, setAvatarStr] = useState('AS')
   const [avatarUrl, setAvatarUrl] = useState('')
+  const [avatarUploading, setAvatarUploading] = useState(false)
   const fileInputRef = useRef(null)
 
   const [connState, setConnState] = useState({ github: true, drive: false })
@@ -37,6 +41,7 @@ export default function SettingsPage() {
   
   const [pwMsg, setPwMsg] = useState({ text: '', type: '', show: false });
   const [hasChanges, setHasChanges] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   // Get user data and helper functions from AppContext
   const { user, updateProfile, changePassword } = useApp();
   // Initialize editable fields with user data
@@ -105,12 +110,12 @@ export default function SettingsPage() {
   }
 
   const handleSave = async () => {
+    setIsSaving(true)
     try {
       if (activeTab === 'general') {
         await updateProfile({
             name: username,
             avatar_url: avatarUrl,
-            nickname: nickname || username,
             skills,
             github_username: githubUsername,
           })
@@ -124,11 +129,16 @@ export default function SettingsPage() {
         })
       }
       setShowSavedMsg(true)
+      showToast('Profile updated successfully!', 'success')
       setTimeout(() => setShowSavedMsg(false), 2500)
     } catch (err) {
       console.error('Save failed:', err)
-      setPwMsg({ text: 'Save failed.', type: 'error', show: true })
+      const errorMsg = err.message || 'Failed to save profile'
+      showToast(errorMsg, 'error')
+      setPwMsg({ text: errorMsg, type: 'error', show: true })
       setTimeout(() => setPwMsg(prev => ({ ...prev, show: false })), 3000)
+    } finally {
+      setIsSaving(false)
     }
   }
 
@@ -138,10 +148,37 @@ export default function SettingsPage() {
     setAvatarStr(i.toUpperCase())
   }
 
-  const handleAvatarUpload = (e) => {
-    if (!e.target.files || !e.target.files[0]) return
-    const url = URL.createObjectURL(e.target.files[0])
-    setAvatarUrl(url)
+  const handleAvatarUpload = async (e) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    // Validate file type (image/jpeg, image/png, image/webp)
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp']
+    if (!allowedTypes.includes(file.type)) {
+      showToast('Only JPG, PNG, or WebP images are allowed.', 'error')
+      return
+    }
+
+    // Validate file size (<= 2MB)
+    if (file.size > 2 * 1024 * 1024) {
+      showToast('Image must be 2 MB or smaller.', 'error')
+      return
+    }
+
+    setAvatarUploading(true)
+    try {
+      const path = `avatars/${user.id}/${Date.now()}-${file.name}`
+      const { error } = await supabase.storage.from('avatars').upload(path, file, { upsert: true })
+      if (error) throw error
+
+      const { data } = supabase.storage.from('avatars').getPublicUrl(path)
+      setAvatarUrl(data.publicUrl)
+    } catch (err) {
+      console.error('Avatar upload failed:', err)
+      showToast('Failed to upload avatar. Please try again.', 'error')
+    } finally {
+      setAvatarUploading(false)
+    }
   }
 
   const toggleConn = (key) => setConnState(prev => ({ ...prev, [key]: !prev[key] }))
@@ -248,6 +285,27 @@ export default function SettingsPage() {
         .pw-toggle { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); background: none; border: none; cursor: pointer; color: #515f74; padding: 2px; display: flex; align-items: center; }
         .pw-toggle .material-symbols-outlined { font-size: 18px; }
         .divider { height: 1px; background: #c7c4d8; margin: 20px 0; }
+        .avatar-spinner {
+          position: absolute;
+          inset: 0;
+          background: rgba(0, 0, 0, 0.5);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          border-radius: 50%;
+          z-index: 10;
+        }
+        .spinner {
+          width: 24px;
+          height: 24px;
+          border: 3px solid rgba(255, 255, 255, 0.3);
+          border-top-color: #ffffff;
+          border-radius: 50%;
+          animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+          to { transform: rotate(360deg); }
+        }
       `}</style>
 
       <div className="settings-page">
@@ -267,15 +325,14 @@ export default function SettingsPage() {
               <button className={`nav-btn ${activeTab === 'connectors' ? 'active' : ''}`} onClick={() => switchTab('connectors')}>
                 <span className="material-symbols-outlined">lock</span>Passwords & sign-in
               </button>
-              <button
-                className={`nav-btn ${activeTab === 'privacy' ? 'active' : ''}`}
-                disabled={isProd}
-                aria-disabled={isProd}
-                tabIndex={isProd ? -1 : 0}
-                onClick={() => { if (!isProd) switchTab('privacy') }}
-              >
-                <span className="material-symbols-outlined">lock</span>Privacy
-              </button>
+              {!isProd && (
+                <button
+                  className={`nav-btn ${activeTab === 'privacy' ? 'active' : ''}`}
+                  onClick={() => switchTab('privacy')}
+                >
+                  <span className="material-symbols-outlined">lock</span>Privacy
+                </button>
+              )}
             </nav>
 
             <div style={{ flex: 1, minWidth: 0 }}>
@@ -284,13 +341,21 @@ export default function SettingsPage() {
                 <div className="settings-card">
                   <p className="sec-head">Profile picture</p>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 20 }}>
-                    <div className="avatar" onClick={() => fileInputRef.current?.click()} title="Click to change photo" style={{ backgroundImage: avatarUrl ? `url(${avatarUrl})` : 'none' }}>
+                    <div className="avatar" onClick={() => !avatarUploading && fileInputRef.current?.click()} title={avatarUploading ? "Uploading..." : "Click to change photo"} style={{ backgroundImage: avatarUrl ? `url(${avatarUrl})` : 'none' }}>
                       {!avatarUrl && avatarStr}
-                      <div className="avatar-overlay"><span className="material-symbols-outlined" style={{ fontSize: 24, color: '#fff' }}>photo_camera</span></div>
+                      {avatarUploading ? (
+                        <div className="avatar-spinner">
+                          <div className="spinner"></div>
+                        </div>
+                      ) : (
+                        <div className="avatar-overlay"><span className="material-symbols-outlined" style={{ fontSize: 24, color: '#fff' }}>photo_camera</span></div>
+                      )}
                     </div>
                     <input type="file" ref={fileInputRef} accept="image/*" style={{ display: 'none' }} onChange={handleAvatarUpload} />
                     <div>
-                      <button className="btn-secondary" onClick={() => fileInputRef.current?.click()}>Upload photo</button>
+                      <button className="btn-secondary" onClick={() => fileInputRef.current?.click()} disabled={avatarUploading}>
+                        {avatarUploading ? 'Uploading...' : 'Upload photo'}
+                      </button>
                       <p className="hint" style={{ marginTop: 6 }}>JPG or PNG, max 2 MB.</p>
                     </div>
                   </div>
@@ -328,7 +393,7 @@ export default function SettingsPage() {
 
                   {hasChanges && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 20, paddingTop: 16, borderTop: '1px solid #c7c4d8' }}>
-                      <button className="btn-primary" onClick={handleSave}>Save changes</button>
+                      <button className="btn-primary" onClick={handleSave} disabled={isSaving}>{isSaving ? 'Saving...' : 'Save changes'}</button>
                       {showSavedMsg && (
                         <span style={{ fontSize: 12, color: '#16A34A', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: 4 }}>
                           <span className="material-symbols-outlined" style={{ fontSize: 16 }}>check</span> Saved

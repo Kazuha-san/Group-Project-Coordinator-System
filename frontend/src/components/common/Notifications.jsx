@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useRef, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { createPortal } from 'react-dom'
 import { useApp } from '@/contexts/AppContext'
 
 const FILTERS = [
@@ -49,6 +50,31 @@ export default function Notifications() {
     unreadNotificationCount,
     unreadInboxCount,
   } = useApp()
+
+  const triggerRef = useRef(null)
+  const [coords, setCoords] = useState({ top: 0, right: 0 })
+
+  const updatePosition = useCallback(() => {
+    if (triggerRef.current) {
+      const rect = triggerRef.current.getBoundingClientRect()
+      setCoords({
+        top: rect.bottom + 8,
+        right: window.innerWidth - rect.right,
+      })
+    }
+  }, [])
+
+  useEffect(() => {
+    if (open) {
+      updatePosition()
+      window.addEventListener('resize', updatePosition)
+      window.addEventListener('scroll', updatePosition, true)
+    }
+    return () => {
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', updatePosition, true)
+    }
+  }, [open, updatePosition])
 
   const inviteNotifications = useMemo(() => {
     return (inboxInvites || []).map(invite => ({
@@ -100,6 +126,7 @@ export default function Notifications() {
   return (
     <div className="relative">
       <button
+        ref={triggerRef}
         onClick={openPanel}
         className="relative grid h-10 w-10 place-items-center rounded-full text-[#464555] transition-colors hover:bg-[#eaedff]"
         aria-label="Notifications"
@@ -112,10 +139,17 @@ export default function Notifications() {
         )}
       </button>
 
-      {open && (
+      {open && createPortal(
         <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 top-12 z-50 w-[min(92vw,380px)] overflow-hidden rounded-lg border border-[#c7c4d8] bg-white shadow-xl">
+          <div className="fixed inset-0 z-[9999]" onClick={() => setOpen(false)} />
+          <div
+            style={{
+              position: 'fixed',
+              top: `${coords.top}px`,
+              right: `${coords.right}px`,
+            }}
+            className="w-[min(92vw,380px)] overflow-hidden rounded-lg border border-[#c7c4d8] bg-white shadow-xl z-[10000]"
+          >
             <div className="flex items-center justify-between gap-3 border-b border-[#edf0f7] px-4 py-3">
               <h3 className="text-sm font-bold text-[#131b2e]">Notifications</h3>
               <button
@@ -187,7 +221,8 @@ export default function Notifications() {
               </div>
             )}
           </div>
-        </>
+        </>,
+        document.body
       )}
     </div>
   )

@@ -177,8 +177,6 @@ async def get_bottlenecks(request: Request, project_id: str, current_user: dict 
 @limiter.limit("6/minute")
 async def get_leader_next_step(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
     """Generate AI-powered next step recommendation for the project leader."""
-    check_and_deduct(current_user["user_id"], "leader_next_step", "leader")
-    
     try:
         task_count_res = db.table("tasks").select("id", count="exact").eq("project_id", project_id).execute()
         task_count = task_count_res.count or 0

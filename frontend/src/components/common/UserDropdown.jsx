@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useRef, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import { useApp } from '@/contexts/AppContext'
@@ -17,25 +17,60 @@ export default function UserDropdown({ user }) {
   const username = safeUser.username || 'developer'
   const email = safeUser.email || 'no-email@example.com'
 
+  const triggerRef = useRef(null)
+  const [coords, setCoords] = useState({ top: 0, right: 0 })
+
+  const updatePosition = useCallback(() => {
+    if (triggerRef.current) {
+      const rect = triggerRef.current.getBoundingClientRect()
+      setCoords({
+        top: rect.bottom + 8,
+        right: window.innerWidth - rect.right,
+      })
+    }
+  }, [])
+
+  useEffect(() => {
+    if (open) {
+      updatePosition()
+      window.addEventListener('resize', updatePosition)
+      window.addEventListener('scroll', updatePosition, true)
+    }
+    return () => {
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', updatePosition, true)
+    }
+  }, [open, updatePosition])
+
   return (
     <div className="relative">
       <div
+        ref={triggerRef}
         className={`w-9 h-9 rounded-full bg-gradient-to-br from-[#4f46e5] to-[#7c3aed] text-white flex items-center justify-center text-sm font-bold cursor-pointer border-2 transition-colors select-none ${open ? 'border-[#4f46e5] ring-4 ring-[#4f46e5]/10' : 'border-transparent'}`}
         onClick={() => setOpen(!open)}
       >
         {initials}
       </div>
 
-      {open && (
+      {open && createPortal(
         <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute top-12 right-0 w-60 bg-white rounded-2xl border border-[#e2e8f0] shadow-xl z-50 overflow-hidden animate-fade-in">
+          <div className="fixed inset-0 z-[9999]" onClick={() => setOpen(false)} />
+          <div
+            style={{
+              position: 'fixed',
+              top: `${coords.top}px`,
+              right: `${coords.right}px`,
+            }}
+            className="w-60 bg-white rounded-2xl border border-[#e2e8f0] shadow-xl z-[10000] overflow-hidden animate-fade-in"
+          >
             <div className="p-4 border-b border-[#f1f5f9]">
               <div className="flex items-center gap-3 mb-3">
                 <div className="w-11 h-11 rounded-full bg-gradient-to-br from-[#4f46e5] to-[#7c3aed] text-white flex items-center justify-center font-bold text-base shrink-0">{initials}</div>
                 <div>
                   <div className="text-sm font-semibold text-[#1e293b]">{name}</div>
-                  <div className="text-xs text-[#94a3b8] mt-0.5">{role}</div>
+                  <div className="text-xs text-[#94a3b8] mt-0.5">
+                    {safeUser.role_badge || safeUser.role || 'Member'}
+                  </div>
                 </div>
               </div>
 
@@ -82,8 +117,8 @@ export default function UserDropdown({ user }) {
               </button>
             </div>
           </div>
-
-        </>
+        </>,
+        document.body
       )}
 
       {showLogoutConfirm && createPortal(

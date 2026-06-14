@@ -127,7 +127,7 @@ function MemberActionsMenu({ member, teamMembers, onMakeLeader, onRemove, onTran
 }
 
 export default function TeamManagement() {
-  const { members: teamMembers, removeMember, fetchMembers, user: currentUser } = useApp()
+  const { members: teamMembers, removeMember, fetchMembers, user: currentUser, refreshUserRole } = useApp()
   const { showToast } = useToast()
   const [showInvite, setShowInvite] = useState(false)
   const [inviteEmail, setInviteEmail] = useState('')
@@ -214,6 +214,7 @@ export default function TeamManagement() {
     try {
       await teamApi.transferLeader(projectId, memberId, currentUser.id)
       showToast('Leadership transferred!', 'success')
+      await refreshUserRole(projectId)
     } catch {
       showToast('Failed to transfer leadership.', 'error')
     }
@@ -222,6 +223,7 @@ export default function TeamManagement() {
   const handleMakeLeader = async (memberId) => {
     try {
       await handleTransferRole(memberId)
+      await refreshUserRole(projectId)
     } catch {
       showToast('Failed to make member a leader.', 'error')
     }
@@ -302,6 +304,7 @@ export default function TeamManagement() {
       setShowEditRoles(false);
       // Refresh members list after successful save
       await fetchMembers(projectId);
+      await refreshUserRole(projectId);
     } catch (err) {
       console.error('Failed to update roles:', err);
       showToast('Failed to update roles. Please try again.', 'error');
