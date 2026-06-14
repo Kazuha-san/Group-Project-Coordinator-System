@@ -14,8 +14,9 @@ import uuid
 from datetime import date, datetime, timedelta
 from typing import List
 
-from app.core.ai_utils import async_generate
+from app.core.ai_utils import async_generate, extract_json
 from app.core.gemini import flash_config, FLASH_MODEL
+from app.core.groq_client import groq_generate_json, GROQ_FAST_MODEL
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 
@@ -246,7 +247,7 @@ async def generate_full_timeline(project: dict, tasks: List[dict], members: List
     """
     try:
         response_text = await _ask(prompt)
-        data = json.loads(response_text)
+        data = extract_json(response_text)
         # Ensure required top‑level keys exist, otherwise fallback
         required_keys = {
             "timeline_analysis",
@@ -311,7 +312,12 @@ Do not invent external deliverables. Base the timeline on the tasks and dates ab
 """
 
     try:
-        parsed = json.loads(await _ask(prompt))
+        parsed = await groq_generate_json(
+            model=GROQ_FAST_MODEL,
+            system="Always respond with valid JSON only.",
+            user=prompt,
+            fallback=[]
+        )
         if isinstance(parsed, list) and parsed:
             return parsed
     except Exception as exc:
@@ -505,7 +511,12 @@ Rules:
 - Keep each summary short and record-like.
 """
     try:
-        parsed = json.loads(await _ask(prompt))
+        parsed = await groq_generate_json(
+            model=GROQ_FAST_MODEL,
+            system="Always respond with valid JSON only.",
+            user=prompt,
+            fallback={"achieved": []}
+        )
         achieved = parsed.get("achieved", []) if isinstance(parsed, dict) else []
         if isinstance(achieved, list) and achieved:
             return _merge_achieved_milestones(achieved, fallback)

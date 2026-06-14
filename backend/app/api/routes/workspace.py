@@ -113,8 +113,9 @@ async def update_workspace(
         raise HTTPException(status_code=404, detail="Project not found")
 
     if project.get("leader_id") != current_user["user_id"]:
-        member_res = db.table("project_members").select("can_review").eq("project_id", project_id).eq("user_id", current_user["user_id"]).maybe_single().execute()
-        if not (member_res.data or {}).get("can_review"):
+        member_res = db.table("project_members").select("role, can_review").eq("project_id", project_id).eq("user_id", current_user["user_id"]).maybe_single().execute()
+        member_data = member_res.data or {}
+        if not (member_data.get("role") == "admin" or member_data.get("can_review")):
             raise HTTPException(status_code=403, detail="Only the project leader or an admin can update the workspace")
 
     update_payload = request.dict(exclude_none=True)

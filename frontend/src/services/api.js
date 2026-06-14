@@ -329,9 +329,10 @@ export const teamApi = {
       body: JSON.stringify({
         members: members.map(m => ({
           user_id: m.id,
+          role: m.role ? m.role.toLowerCase() : 'member',
           role_badge: m.role_badge || '',
           skill_description: m.skill_description || '',
-          can_review: m.can_review ?? undefined,
+          can_review: m.can_review !== undefined ? m.can_review : null,
         })),
       }),
     })

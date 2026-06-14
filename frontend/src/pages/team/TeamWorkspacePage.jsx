@@ -112,7 +112,7 @@ export default function TeamWorkspacePage() {
   const [savingSection, setSavingSection] = useState({})
 
   const project = getProjectById(activeProjectId)
-  const canAdmin = project?.can_review || false
+  const canAdmin = project?.isAdmin || false
 
   useEffect(() => {
     let mounted = true

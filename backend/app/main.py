@@ -46,21 +46,22 @@ async def lifespan(app: FastAPI):
     # Scheduler is optional for production; control via SCHEDULER_ENABLED env var
     if SCHEDULER_ENABLED:
         if not scheduler.running:
-            scheduler.add_job(poll_all_projects, "interval", hours=24, id="github_poll_all_projects", replace_existing=True)
-            # Drive snapshot polling once per day
-            scheduler.add_job(drive_poll_all_projects, "interval", hours=24, id="drive_poll_all_projects", replace_existing=True)
-            # Run bottleneck analysis once per day across projects
-            from app.core.scheduler import poll_project_bottlenecks, poll_project_deadlines, poll_project_summaries, rebuild_all_project_memories, poll_project_health
-            scheduler.add_job(rebuild_all_project_memories, "interval", hours=24, id="memory_rebuild_all_projects", replace_existing=True)
-            scheduler.add_job(poll_project_bottlenecks, "interval", hours=24, id="bottleneck_poll_all_projects", replace_existing=True)
-            # Refresh shared project timelines once per day
-            scheduler.add_job(poll_project_deadlines, "interval", hours=24, id="deadline_poll_all_projects", replace_existing=True)
-            # Run daily summaries once per day
-            scheduler.add_job(poll_project_summaries, "interval", hours=24, id="summary_poll_all_projects", replace_existing=True)
-            # Run health analysis once per day
-            scheduler.add_job(poll_project_health, "interval", hours=24, id="health_poll_all_projects", replace_existing=True)
-            from app.core.scheduler import verify_pending_completions
-            scheduler.add_job(verify_pending_completions, "interval", hours=24, id="verify_pending_completions", replace_existing=True)
+            from apscheduler.triggers.cron import CronTrigger
+            from app.core.scheduler import (
+                poll_project_bottlenecks, poll_project_deadlines, 
+                poll_project_summaries, rebuild_all_project_memories, 
+                poll_project_health, verify_pending_completions,
+                refresh_all_tokens
+            )
+            scheduler.add_job(rebuild_all_project_memories,  CronTrigger(hour=0,  minute=0), id="memory_rebuild")
+            scheduler.add_job(poll_all_projects,              CronTrigger(hour=2,  minute=0), id="github_drive_poll")
+            scheduler.add_job(drive_poll_all_projects,        CronTrigger(hour=2,  minute=30), id="drive_poll")
+            scheduler.add_job(poll_project_health,            CronTrigger(hour=6,  minute=0), id="health_poll")
+            scheduler.add_job(poll_project_bottlenecks,       CronTrigger(hour=10, minute=0), id="bottleneck_poll")
+            scheduler.add_job(poll_project_deadlines,         CronTrigger(hour=14, minute=0), id="deadline_poll")
+            scheduler.add_job(poll_project_summaries,         CronTrigger(hour=18, minute=0), id="summary_poll")
+            scheduler.add_job(verify_pending_completions,     CronTrigger(hour=22, minute=0), id="verify_completions")
+            scheduler.add_job(refresh_all_tokens, CronTrigger(day_of_week="mon", hour=0, minute=0), id="weekly_token_refresh")
             scheduler.start()
     try:
         yield

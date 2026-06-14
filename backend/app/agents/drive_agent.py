@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from app.core.gemini import client, flash_config, FLASH_MODEL
+from app.core.groq_client import groq_generate_json, GROQ_FAST_MODEL
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.drive import extract_folder_id, list_folder_files, export_file
@@ -130,37 +131,18 @@ async def _extract_insights(file_name: str, content: str) -> Dict[str, List[str]
     }
 
     try:
-        response = await client.aio.models.generate_content(
-            model=FLASH_MODEL,
-            contents=prompt,
-            config=flash_config,
+        result = await groq_generate_json(
+            model=GROQ_FAST_MODEL,
+            system="You are a document analysis assistant. Always respond with valid JSON only.",
+            user=prompt,
+            fallback=empty
         )
-        raw = getattr(response, "text", "") or ""
-        cleaned = _strip_fences(raw)
-
-        # Try direct JSON parse
-        try:
-            data = json.loads(cleaned)
-            if isinstance(data, dict):
-                return {k: data.get(k, []) for k in empty}
-        except json.JSONDecodeError:
-            pass
-
-        # Fallback: extract first {...} block
-        m = re.search(r"\{.*\}", cleaned, re.DOTALL)
-        if m:
-            try:
-                data = json.loads(m.group(0))
-                if isinstance(data, dict):
-                    return {k: data.get(k, []) for k in empty}
-            except Exception:
-                pass
-
-        logger.warning("Could not parse Gemini JSON for file '%s'", file_name)
+        if isinstance(result, dict):
+            return {k: result.get(k, []) for k in empty}
         return empty
 
     except Exception as exc:
-        logger.warning("Gemini extraction failed for '%s': %s", file_name, exc)
+        logger.warning("Groq extraction failed for '%s': %s", file_name, exc)
         return empty
 
 

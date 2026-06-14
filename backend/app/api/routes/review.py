@@ -32,11 +32,11 @@ def _get_project(project_id: str) -> dict:
     return res.data or {}
 
 def _is_reviewer(user_id: str, project_id: str, leader_id: str) -> bool:
-    """Returns True if user is leader OR has can_review=true in this project."""
     if user_id == leader_id:
         return True
-    res = db.table("project_members").select("can_review").eq("project_id", project_id).eq("user_id", user_id).maybe_single().execute()
-    return bool((res.data or {}).get("can_review"))
+    res = db.table("project_members").select("role, can_review").eq("project_id", project_id).eq("user_id", user_id).maybe_single().execute()
+    data = res.data or {}
+    return data.get("role") == "admin" or bool(data.get("can_review"))
 
 def _get_latest_pending_completion(task_id: str) -> dict:
     res = (

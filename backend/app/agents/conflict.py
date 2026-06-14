@@ -11,6 +11,7 @@ import json
 import logging
 import re
 from typing import Any
+from datetime import datetime, timezone
 
 from app.core.ai_utils import safe_generate_json
 from app.core.gemini import flash_config, FLASH_MODEL
@@ -117,6 +118,17 @@ async def analyze_conflict(conflict: dict, project_context: dict, thread_context
         for m in messages[-5:]
     ) or '  - No thread messages yet'
 
+    ai_state = conflict.get("ai_state", {}) or {}
+    previous_suggestions = ai_state.get("previous_suggestions", [])
+    thread_length_at_last_analysis = ai_state.get("thread_length_at_last_analysis", 0)
+    new_messages_since_last = max(0, len(messages) - thread_length_at_last_analysis)
+    
+    analysis_instruction = (
+        "Assess whether the previous suggestions are still relevant, have been partially acted on, or need to be revised based on the new messages. If the conflict has escalated or de-escalated, reflect that in your updated suggestions."
+        if previous_suggestions else
+        "This is the first analysis. Provide your initial neutral assessment."
+    )
+
     prompt = f"""
     You are a neutral project mediator analyzing a conflict in a student software team.
     
@@ -137,6 +149,13 @@ async def analyze_conflict(conflict: dict, project_context: dict, thread_context
     - Recent bottlenecks flagged: {bottleneck_text}
 
     Conversation thread (if any): {thread_text}
+
+    PREVIOUS AI SUGGESTIONS (from last analysis):
+    {previous_suggestions or "None — this is the first analysis."}
+
+    WHAT HAS CHANGED SINCE LAST ANALYSIS:
+    {new_messages_since_last} new message(s) added to the thread.
+    {analysis_instruction}
 
     Generate:
     1. A neutral_summary: 2-3 sentences restating the situation objectively without assigning blame
@@ -169,6 +188,18 @@ async def analyze_conflict(conflict: dict, project_context: dict, thread_context
         "neutral_summary": parsed.get("neutral_summary", ""),
         "suggestions": parsed.get("suggestions", []),
     }
+
+    try:
+        db.table("conflicts").update({
+            "ai_state": {
+                "previous_suggestions": result.get("suggestions", []),
+                "previous_summary": result.get("neutral_summary", ""),
+                "thread_length_at_last_analysis": len(messages),
+                "last_analyzed_at": datetime.now(timezone.utc).isoformat()
+            }
+        }).eq("id", conflict["id"]).execute()
+    except Exception as exc:
+        logger.error("Failed to update conflict ai_state: %s", exc)
 
     # 2) Update periodic context with analysis outcomes
     try:

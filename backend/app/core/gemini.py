@@ -64,6 +64,14 @@ flash_config = types.GenerateContentConfig(
     )
 )
 
+plain_text_config = types.GenerateContentConfig(
+    temperature=0.6,
+    max_output_tokens=4096,
+    system_instruction=(
+        "You are a helpful project assistant. Respond in plain text unless the prompt specifies otherwise."
+    )
+)
+
 # Gemini 2.0 Flash fallback — used by: Step Generator (needs better reasoning)
 pro_config = types.GenerateContentConfig(
     temperature=0.6,      # Slightly higher for more natural step suggestions

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
@@ -340,3 +340,15 @@ async def verify_pending_completions() -> None:
         except Exception as exc:
             logger.warning("verify_pending_completions: failed to process report %s: %s", report.get("id"), exc)
             continue
+
+
+async def refresh_all_tokens() -> None:
+    """Reset token balances to weekly budget for all users every Monday."""
+    from app.core.supabase import db
+    try:
+        db.table("user_ai_tokens").update({
+            "tokens_remaining": db.raw("weekly_budget"),
+            "last_refreshed_at": datetime.now(timezone.utc).isoformat()
+        }).lt("last_refreshed_at", (datetime.now(timezone.utc) - timedelta(days=6)).isoformat()).execute()
+    except Exception as e:
+        logging.getLogger(__name__).warning(f"refresh_all_tokens failed: {e}")

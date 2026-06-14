@@ -20,6 +20,7 @@ from app.core.scheduler import (
 )
 from app.core.supabase import db
 from app.core.project_utils import normalize_project_connectors
+from app.core.tokens import check_and_deduct, check_cooldown, update_cooldown
 import os
 from fastapi import Header
 
@@ -176,6 +177,8 @@ async def get_bottlenecks(request: Request, project_id: str, current_user: dict 
 @limiter.limit("6/minute")
 async def get_leader_next_step(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
     """Generate AI-powered next step recommendation for the project leader."""
+    check_and_deduct(current_user["user_id"], "leader_next_step", "leader")
+    
     try:
         task_count_res = db.table("tasks").select("id", count="exact").eq("project_id", project_id).execute()
         task_count = task_count_res.count or 0
@@ -216,6 +219,17 @@ async def stream_steps(
 ):
     if user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="You can only stream steps for yourself")
+
+    role_res = db.table("project_members").select("role").eq("project_id", project_id).eq("user_id", user_id).execute()
+    role = role_res.data[0]["role"] if role_res.data else "developer"
+    
+    request_mode = mode or request.query_params.get("mode", "buddy_checkin")
+    if request_mode == "buddy_checkin":
+        check_cooldown(user_id, "buddy_checkin")
+        check_and_deduct(user_id, "buddy_checkin", role)
+        update_cooldown(user_id, "buddy_checkin", project_id)
+    elif request_mode == "member_steps":
+        check_and_deduct(user_id, "member_steps", role)
 
     async def streamer():
         try:
@@ -258,6 +272,17 @@ async def generate_steps(
     if user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="You can only generate steps for yourself")
 
+    role_res = db.table("project_members").select("role").eq("project_id", project_id).eq("user_id", user_id).execute()
+    role = role_res.data[0]["role"] if role_res.data else "developer"
+    
+    request_mode = mode or request.query_params.get("mode", "buddy_checkin")
+    if request_mode == "buddy_checkin":
+        check_cooldown(user_id, "buddy_checkin")
+        check_and_deduct(user_id, "buddy_checkin", role)
+        update_cooldown(user_id, "buddy_checkin", project_id)
+    elif request_mode == "member_steps":
+        check_and_deduct(user_id, "member_steps", role)
+
     try:
         result = await asyncio.wait_for(
             generate_steps_for_member(
@@ -299,6 +324,10 @@ async def generate_context_to_todos(
     """Generate cleaned todo list from pasted context for a specific task."""
     if user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="You can only generate steps for yourself")
+
+    role_res = db.table("project_members").select("role").eq("project_id", project_id).eq("user_id", user_id).execute()
+    role = role_res.data[0]["role"] if role_res.data else "developer"
+    check_and_deduct(user_id, "context_to_todos", role)
 
     try:
         body = await request.json()
@@ -515,3 +544,23 @@ async def get_member_progress(
         raise HTTPException(status_code=504, detail="Member progress calculation timed out. Please try again in a moment.")
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+@router.get("/tokens/{project_id}")
+async def get_token_balance(project_id: str, current_user: dict = Depends(get_current_user)):
+    from app.core.tokens import get_or_create_wallet, AGENT_COSTS
+    user_id = current_user["user_id"]
+    role_row = db.table("project_members").select("role").eq("project_id", project_id).eq("user_id", user_id).maybe_single().execute()
+    role = (role_row.data or {}).get("role", "member")
+    wallet = get_or_create_wallet(user_id, role)
+    return {
+        "tokens_remaining": wallet["tokens_remaining"],
+        "weekly_budget": wallet["weekly_budget"],
+        "last_refreshed_at": wallet["last_refreshed_at"],
+        "costs": AGENT_COSTS
+    }
+
+@router.get("/insights/{project_id}")
+async def get_insights_bundle(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
+    from app.core.insights_bundle import get_or_build_bundle
+    bundle = await get_or_build_bundle(project_id)
+    return bundle

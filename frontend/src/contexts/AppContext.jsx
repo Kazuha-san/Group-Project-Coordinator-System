@@ -61,6 +61,7 @@ function normalizeProject(project, fallbackUser) {
   // Get current user's can_review from project_members
   const myMember = projectMembers.find(m => m.users?.id === fallbackUser?.id)
   const can_review = myMember?.can_review ?? false
+  const isAdmin = myMember?.role === 'admin' || can_review
 
   const connectors = {
     ...(project.connectors || {}),
@@ -93,6 +94,7 @@ function normalizeProject(project, fallbackUser) {
     totalTasks,
     progress,
     can_review,
+    isAdmin,
   }
 }
 

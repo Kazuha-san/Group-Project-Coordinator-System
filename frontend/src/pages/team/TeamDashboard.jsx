@@ -34,7 +34,7 @@ export default function TeamDashboard() {
   
   const project = getProjectById(projectId)
   const projectName = project ? project.name : 'Project'
-  const canReview = project?.can_review || false
+  const canReview = project?.isAdmin || false
 
   // Determine which connectors are available
   const hasGithub = !!project?.connectors?.github || !!project?.github_repo_url || !!project?.githubUrl

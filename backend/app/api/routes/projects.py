@@ -254,13 +254,14 @@ class TransferLeaderRequest(BaseModel):
 
 class MemberRoleProfileUpdate(BaseModel):
     user_id: str
+    role: str = "member"          # NEW — "member" or "admin"
     role_badge: str = ""
     skill_description: str = ""
     can_review: bool | None = None
 
 
 _JOB_TITLE_SEP = " - "
-_DB_ROLE_BADGES = frozenset({"Member", "Leader"})
+_DB_ROLE_BADGES = frozenset({"Member", "Leader", "Admin"})
 
 
 class UpdateMemberRolesRequest(BaseModel):
@@ -489,6 +490,15 @@ async def create_project(request: Request, body: CreateProjectRequest, current_u
     """Create a new project, validate connectors, and add the creator as leader."""
 
     leader_id = current_user["user_id"]
+    
+    if ENV == "production":
+        existing_led = db.table("projects").select("id", count="exact").eq("leader_id", leader_id).execute()
+        led_count = getattr(existing_led, "count", None) or len(existing_led.data or [])
+        if led_count >= 1:
+            raise HTTPException(
+                status_code=403,
+                detail="You can only lead one project at a time. Delete your existing project to create a new one."
+            )
 
     # 1. Validate GitHub repo URL if provided
     if body.connectors.get("github"):
@@ -745,7 +755,19 @@ async def update_member_roles_skills(
             continue
 
         project_role = membership_row.get("role") or "member"
-        db_role_badge = "Leader" if project_role == "leader" else "Member"
+
+        # Don't allow changing the leader's role
+        if project_role == "leader":
+            continue
+
+        # Determine the new DB role — only "member" or "admin" are settable
+        requested_role = member.role.lower().strip()
+        new_db_role = "admin" if requested_role == "admin" else "member"
+
+        # Auto-derive can_review from role if not explicitly set
+        new_can_review = member.can_review if member.can_review is not None else (new_db_role == "admin")
+
+        db_role_badge = "Admin" if new_db_role == "admin" else "Member"
 
         submitted_badge = member.role_badge.strip()
         skill = member.skill_description.strip()
@@ -753,11 +775,11 @@ async def update_member_roles_skills(
             skill = f"{submitted_badge}{_JOB_TITLE_SEP}{skill}" if skill else submitted_badge
 
         update_payload = {
+            "role": new_db_role,
             "role_badge": db_role_badge,
             "skill_description": skill,
+            "can_review": new_can_review,
         }
-        if member.can_review is not None and project_role != "leader":
-            update_payload["can_review"] = member.can_review
 
         db.table("project_members").update(update_payload).eq(
             "project_id", project_id
