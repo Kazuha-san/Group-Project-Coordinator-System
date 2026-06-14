@@ -126,7 +126,7 @@ CRITICAL ANALYSIS NEEDED:
 
 YOU MUST IDENTIFY BOTTLENECKS. A project at {pct}% progress is BEHIND SCHEDULE. With {total - done} tasks remaining{f" and only {days_remaining} days left" if days_remaining else ""}, this is a SERIOUS deadline risk.
 
-Return a JSON array of the top 3 to 5 bottlenecks. Each item must have:
+Return a JSON object with a single key "bottlenecks" containing an array of the top 3 to 5 bottlenecks. Each item must have:
 - id: "bn_1", "bn_2", etc.
 - title: under 8 words, specific to this project (not generic)
 - description: exactly 2 sentences — first sentence states the specific problem with names/numbers, second sentence explains why it puts the deadline at risk
@@ -270,21 +270,6 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
     except Exception as exc:
         logger.warning("Failed to update periodic memory: %s", exc)
 
-    # Store findings in periodic memory before returning
-    # NOTE: this duplicates the block above (also calls update_periodic_context
-    # with the same data) - left as-is to avoid changing behavior, just hardened.
-    try:
-        # Determine highest severity among bottlenecks
-        severity_order = ['low', 'medium', 'high']
-        severities = [str(b.get('severity') or 'low').lower() for b in bottlenecks]
-        valid_severities = [s for s in severities if s in severity_order]
-        max_sev = max(valid_severities, key=severity_order.index) if valid_severities else 'low'
-        await update_periodic_context(project_id, 'bottleneck', {
-            'findings': [b.get('description', b.get('title', '')) for b in bottlenecks],
-            'severity': max_sev,
-        })
-    except Exception as exc:
-        logging.getLogger(__name__).warning("Failed to update periodic context for bottleneck: %s", exc)
     return bottlenecks
 
 

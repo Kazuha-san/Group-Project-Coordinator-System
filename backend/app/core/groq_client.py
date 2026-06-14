@@ -13,7 +13,7 @@ groq_client = AsyncGroq(api_key=os.environ.get("GROQ_API_KEY"))
 
 GROQ_FAST_MODEL = "llama-3.1-8b-instant"
 GROQ_STRONG_MODEL = "llama-3.3-70b-versatile"
-GROQ_BACKUP_MODEL = "openai/gpt-oss-120b"
+GROQ_BACKUP_MODEL = "mixtral-8x7b-32768"
 
 
 async def groq_generate_json_with_backup(

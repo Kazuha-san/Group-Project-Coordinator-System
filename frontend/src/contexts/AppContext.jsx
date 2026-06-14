@@ -1203,16 +1203,7 @@ function AppProvider({ children }) {
     }
     // Always fetch inbox when navigating anywhere
     fetchInbox()
-  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchProjectDashboard, fetchMemberProgress, refreshUnreadWhispers, fetchInbox, fetchInsightsBundle])
-
-  // ─── Auto-fetch insights bundle on project selection change ─────────
-  useEffect(() => {
-    if (activeProjectId && !insightsBundle) {
-      fetchInsightsBundle(activeProjectId, false).catch(err => {
-        console.error('Auto-fetch insights failed:', err)
-      })
-    }
-  }, [activeProjectId, insightsBundle, fetchInsightsBundle])
+  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchProjectDashboard, refreshUnreadWhispers, fetchInbox, fetchInsightsBundle])
 
   // ─── Auth Session Logic ─────────────────────────────────
   const refreshUserRole = useCallback(async (projectId) => {

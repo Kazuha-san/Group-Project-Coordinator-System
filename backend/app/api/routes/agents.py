@@ -561,8 +561,12 @@ async def get_token_balance(project_id: str, current_user: dict = Depends(get_cu
     }
 
 @router.get("/insights/{project_id}")
-@limiter.limit("10/hour")
+@limiter.limit("30/hour")
 async def get_insights_bundle(request: Request, project_id: str, current_user: dict = Depends(get_current_user), force: bool = Query(False)):
-    from app.core.insights_bundle import get_or_build_bundle
+    from app.core.insights_bundle import get_or_build_bundle, can_force_rebuild
+    # Gate force-rebuilds: max 2 per project per hour (checked via Supabase)
+    if force:
+        if not can_force_rebuild(project_id):
+            raise HTTPException(status_code=429, detail="Insights were recently rebuilt. Please wait before forcing a refresh.")
     bundle = await get_or_build_bundle(project_id, force=force)
     return bundle

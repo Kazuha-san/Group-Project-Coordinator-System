@@ -75,6 +75,18 @@ def _parse_datetime(dt_str: str) -> Optional[datetime]:
         return None
 
 
+def can_force_rebuild(project_id: str, max_per_hour: int = 2) -> bool:
+    """Allow at most max_per_hour forced rebuilds per project per hour."""
+    one_hour_ago = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    response = db.table("ai_outputs") \
+        .select("id") \
+        .eq("project_id", project_id) \
+        .eq("type", "insights_bundle") \
+        .gte("created_at", one_hour_ago) \
+        .execute()
+    return len(response.data or []) < max_per_hour
+
+
 def get_cached_bundle(project_id: str) -> dict | None:
     response = db.table("ai_outputs") \
         .select("*") \
@@ -151,9 +163,12 @@ async def build_and_store_bundle(project_id: str) -> dict:
             return None
         return res
         
+    # Wrap bottleneck result in {"bottlenecks": [...]} format for frontend compatibility
+    bottleneck_wrapped = {"bottlenecks": safe_result(bottleneck_result)} if isinstance(bottleneck_result, list) else safe_result(bottleneck_result)
+    
     bundle = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "bottleneck": safe_result(bottleneck_result),
+        "bottleneck": bottleneck_wrapped,
         "health": safe_result(health_result),
         "timeline": safe_result(deadline_result),
         "summary": safe_result(summary_result),
