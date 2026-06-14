@@ -6,6 +6,7 @@ export default function SettingsPage() {
   const navigate = useNavigate()
   const [activeTab, setActiveTab] = useState('general')
   const [showSavedMsg, setShowSavedMsg] = useState(false)
+  const isProd = !!(import.meta && import.meta.env && import.meta.env.PROD)
   const [avatarStr, setAvatarStr] = useState('AS')
   const [avatarUrl, setAvatarUrl] = useState('')
   const fileInputRef = useRef(null)
@@ -85,6 +86,11 @@ export default function SettingsPage() {
       original.githubUsername !== current.githubUsername
     )
   }, [avatarUrl, username, nickname, skills, githubUsername, user]);
+
+  // Prevent the privacy tab from being active in production
+  useEffect(() => {
+    if (isProd && activeTab === 'privacy') setActiveTab('general')
+  }, [isProd, activeTab])
   
   const [showPw, setShowPw] = useState({ cur: false, new: false, conf: false })
 
@@ -92,7 +98,11 @@ export default function SettingsPage() {
     ? new Date(user.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
     : ''
 
-  const switchTab = (id) => setActiveTab(id)
+  const switchTab = (id) => {
+    // Prevent opening the privacy tab in production
+    if (isProd && id === 'privacy') return
+    setActiveTab(id)
+  }
 
   const handleSave = async () => {
     try {
@@ -185,6 +195,7 @@ export default function SettingsPage() {
         .settings-card { background: #ffffff; border: 1px solid #c7c4d8; border-radius: 12px; padding: 1.5rem; }
         .nav-btn { width: 100%; text-align: left; display: flex; align-items: center; gap: 9px; padding: 8px 12px; border-radius: 8px; font-size: 13px; font-weight: 500; color: #464555; cursor: pointer; background: none; border: none; transition: background .15s, color .15s; }
         .nav-btn:hover { background: #faf8ff; color: #131b2e; }
+        .nav-btn[disabled] { cursor: not-allowed; opacity: 0.6; }
         .nav-btn.active { background: #e2dfff; color: #3525cd; }
         .nav-btn .material-symbols-outlined { font-size: 18px; flex-shrink: 0; }
         
@@ -200,10 +211,6 @@ export default function SettingsPage() {
         .toggle-thumb { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .2s; }
         .toggle-track.on .toggle-thumb { transform: translateX(18px); }
         
-        .conn-card { display: flex; align-items: center; gap: 12px; padding: 14px 16px; background: #faf8ff; border: 1px solid #c7c4d8; border-radius: 12px; }
-        .conn-icon { width: 38px; height: 38px; border-radius: 8px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 20px; }
-        .conn-icon.on { background: #e2dfff; color: #3525cd; }
-        .conn-icon.off { background: #ffffff; border: 1px solid #c7c4d8; color: #515f74; }
         
         .btn-primary { background: #3525cd; color: #fff; border: none; border-radius: 8px; padding: 7px 16px; font-size: 12px; font-weight: 500; cursor: pointer; transition: background .15s; flex-shrink: 0; }
         .btn-primary:hover { background: #281a9e; }
@@ -224,8 +231,7 @@ export default function SettingsPage() {
         .avatar-overlay { position: absolute; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity .15s; border-radius: 50%; }
         .avatar:hover .avatar-overlay { opacity: 1; }
         
-        .badge-connected { background: #e2e7ff; color: #3525cd; font-size: 11px; font-weight: bold; padding: 2px 8px; border-radius: 9999px; }
-        .badge-disconnected { background: #f2f3ff; color: #515f74; font-size: 11px; font-weight: bold; padding: 2px 8px; border-radius: 9999px; }
+        /* Connector cards removed — styles kept out to avoid unused CSS */
         
         .swatch { width: 24px; height: 24px; border-radius: 50%; cursor: pointer; flex-shrink: 0; transition: transform .12s; }
         .swatch:hover { transform: scale(1.15); }
@@ -259,9 +265,15 @@ export default function SettingsPage() {
                 <span className="material-symbols-outlined">palette</span>Appearance
               </button>
               <button className={`nav-btn ${activeTab === 'connectors' ? 'active' : ''}`} onClick={() => switchTab('connectors')}>
-                <span className="material-symbols-outlined">api</span>Connectors
+                <span className="material-symbols-outlined">lock</span>Passwords & sign-in
               </button>
-              <button className={`nav-btn ${activeTab === 'privacy' ? 'active' : ''}`} onClick={() => switchTab('privacy')}>
+              <button
+                className={`nav-btn ${activeTab === 'privacy' ? 'active' : ''}`}
+                disabled={isProd}
+                aria-disabled={isProd}
+                tabIndex={isProd ? -1 : 0}
+                onClick={() => { if (!isProd) switchTab('privacy') }}
+              >
                 <span className="material-symbols-outlined">lock</span>Privacy
               </button>
             </nav>
@@ -324,6 +336,31 @@ export default function SettingsPage() {
                       )}
                     </div>
                   )}
+
+                  {/* <p className="sec-head">Layout</p> */}
+                  {/*
+                  <div className="toggle-row">
+                    <div>
+                      <p style={{ fontSize: 13, fontWeight: 'bold', color: '#131b2e' }}>Compact sidebar</p>
+                      <p className="hint">Collapse sidebar labels, show icons only.</p>
+                    </div>
+                    <div className={`toggle-track ${toggles.compactSidebar ? 'on' : ''}`} onClick={() => toggleSetting('compactSidebar')}><div className="toggle-thumb"></div></div>
+                  </div>
+                  <div className="toggle-row">
+                    <div>
+                      <p style={{ fontSize: 13, fontWeight: 'bold', color: '#131b2e' }}>Show task IDs on Kanban cards</p>
+                      <p className="hint">Displays the internal task identifier on each card.</p>
+                    </div>
+                    <div className={`toggle-track ${toggles.showTaskIds ? 'on' : ''}`} onClick={() => toggleSetting('showTaskIds')}><div className="toggle-thumb"></div></div>
+                  </div>
+                  <div className="toggle-row">
+                    <div>
+                      <p style={{ fontSize: 13, fontWeight: 'bold', color: '#131b2e' }}>Animate AI typing effect</p>
+                      <p className="hint">Stream AI agent responses as they're generated.</p>
+                    </div>
+                    <div className={`toggle-track ${toggles.animateAi ? 'on' : ''}`} onClick={() => toggleSetting('animateAi')}><div className="toggle-thumb"></div></div>
+                  </div>
+                  */}
                 </div>
               )}
 
@@ -346,13 +383,6 @@ export default function SettingsPage() {
                         <p style={{ fontSize: 11, color: '#777587' }}>Easy on eyes</p>
                       </div>
                     </div>
-                    <div className={`theme-card ${theme === 'system' ? 'selected' : ''}`} onClick={() => setTheme('system')}>
-                      <span className="material-symbols-outlined">devices</span>
-                      <div>
-                        <p style={{ fontSize: 13, fontWeight: 'bold', color: '#131b2e' }}>System</p>
-                        <p style={{ fontSize: 11, color: '#777587' }}>Follows OS</p>
-                      </div>
-                    </div>
                   </div>
 
                   <p className="sec-head">Accent colour</p>
@@ -362,7 +392,7 @@ export default function SettingsPage() {
                     <div className={`swatch ${accent === 'violet' ? 'selected' : ''}`} style={{ background: '#7C3AED' }} onClick={() => setAccent('violet')} title="Violet"></div>
                     <div className={`swatch ${accent === 'sky' ? 'selected' : ''}`} style={{ background: '#0284C7' }} onClick={() => setAccent('sky')} title="Sky"></div>
                     <div className={`swatch ${accent === 'teal' ? 'selected' : ''}`} style={{ background: '#0D9488' }} onClick={() => setAccent('teal')} title="Teal"></div>
-                    <div className={`swatch ${accent === 'rose' ? 'selected' : ''}`} style={{ background: '#E11D48' }} onClick={() => setAccent('rose')} title="Rose"></div>
+                    {/* Rose swatch removed */}
                   </div>
 
                   <p className="sec-head">Typography</p>
@@ -377,68 +407,69 @@ export default function SettingsPage() {
                       </select>
                     </div>
                   </div>
-
-                  <p className="sec-head">Layout</p>
-                  <div className="toggle-row">
-                    <div>
-                      <p style={{ fontSize: 13, fontWeight: 'bold', color: '#131b2e' }}>Compact sidebar</p>
-                      <p className="hint">Collapse sidebar labels, show icons only.</p>
-                    </div>
-                    <div className={`toggle-track ${toggles.compactSidebar ? 'on' : ''}`} onClick={() => toggleSetting('compactSidebar')}><div className="toggle-thumb"></div></div>
-                  </div>
-                  <div className="toggle-row">
-                    <div>
-                      <p style={{ fontSize: 13, fontWeight: 'bold', color: '#131b2e' }}>Show task IDs on Kanban cards</p>
-                      <p className="hint">Displays the internal task identifier on each card.</p>
-                    </div>
-                    <div className={`toggle-track ${toggles.showTaskIds ? 'on' : ''}`} onClick={() => toggleSetting('showTaskIds')}><div className="toggle-thumb"></div></div>
-                  </div>
-                  <div className="toggle-row">
-                    <div>
-                      <p style={{ fontSize: 13, fontWeight: 'bold', color: '#131b2e' }}>Animate AI typing effect</p>
-                      <p className="hint">Stream AI agent responses as they're generated.</p>
-                    </div>
-                    <div className={`toggle-track ${toggles.animateAi ? 'on' : ''}`} onClick={() => toggleSetting('animateAi')}><div className="toggle-thumb"></div></div>
-                  </div>
                 </div>
               )}
 
               {/* ── CONNECTORS ── */}
               {activeTab === 'connectors' && (
                 <div className="settings-card">
-                  <p style={{ fontSize: 13, color: '#464555', marginBottom: 20 }}>Connect external services to power GitHub monitoring and team collaboration.</p>
+                  <p className="sec-head">Passwords & sign-in</p>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 20 }}>
+                    <button className="btn-primary" onClick={() => setShowPasswordModal(true)}>Update password</button>
 
-                  <p className="sec-head">Developer tools</p>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 24 }}>
-                    <div className="conn-card">
-                      <div className={`conn-icon ${connState.github ? 'on' : 'off'}`}>
-                        <span className="material-symbols-outlined">code</span>
-                      </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 }}>
-                          <p style={{ fontSize: 13, fontWeight: 'bold', color: '#131b2e' }}>GitHub</p>
-                          <span className={connState.github ? 'badge-connected' : 'badge-disconnected'}>{connState.github ? 'Connected' : 'Not connected'}</span>
+                    {showPasswordModal && (
+                      <div className="modal-backdrop" onClick={() => setShowPasswordModal(false)}>
+                        <div className="modal" onClick={e => e.stopPropagation()}>
+                          <h2>Update password</h2>
+                          <div className="pw-field">
+                            <label className="label">Current password</label>
+                            <input type={showPw.cur ? 'text' : 'password'} placeholder="Enter current password" value={pwData.cur} onChange={e => setPwData(p => ({ ...p, cur: e.target.value }))} />
+                            <button className="pw-toggle" onClick={() => setShowPw(p => ({ ...p, cur: !p.cur }))}>
+                              <span className="material-symbols-outlined">{showPw.cur ? 'visibility_off' : 'visibility'}</span>
+                            </button>
+                          </div>
+                          <div className="pw-field">
+                            <label className="label">New password</label>
+                            <input type={showPw.new ? 'text' : 'password'} placeholder="At least 8 characters" value={pwData.new} onChange={e => setPwData(p => ({ ...p, new: e.target.value }))} />
+                            <button className="pw-toggle" onClick={() => setShowPw(p => ({ ...p, new: !p.new }))}>
+                              <span className="material-symbols-outlined">{showPw.new ? 'visibility_off' : 'visibility'}</span>
+                            </button>
+                          </div>
+                          <div className="pw-field">
+                            <label className="label">Confirm new password</label>
+                            <input type={showPw.conf ? 'text' : 'password'} placeholder="Repeat new password" value={pwData.conf} onChange={e => setPwData(p => ({ ...p, conf: e.target.value }))} />
+                            <button className="pw-toggle" onClick={() => setShowPw(p => ({ ...p, conf: !p.conf }))}>
+                              <span className="material-symbols-outlined">{showPw.conf ? 'visibility_off' : 'visibility'}</span>
+                            </button>
+                          </div>
+                          <div className="button-row">
+                            <button className="btn-primary" onClick={handlePwChange}>Save</button>
+                            <button className="btn-secondary" onClick={() => setShowPasswordModal(false)}>Cancel</button>
+                          </div>
+                          {pwMsg.show && (
+                            <p style={{ color: pwMsg.type === 'error' ? '#DC2626' : '#16A34A', fontWeight: 'bold' }}>{pwMsg.text}</p>
+                          )}
                         </div>
-                        <p className="hint">Commit tracking, PR monitoring, contributor stats, documentation health.</p>
                       </div>
-                      <button className={connState.github ? 'btn-danger' : 'btn-primary'} onClick={() => toggleConn('github')}>{connState.github ? 'Disconnect' : 'Connect'}</button>
-                    </div>
+                    )}
                   </div>
 
-                  <p className="sec-head">Google workspace</p>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    <div className="conn-card">
-                      <div className={`conn-icon ${connState.drive ? 'on' : 'off'}`}>
-                        <span className="material-symbols-outlined">folder</span>
+                  <div className="toggle-row" style={{ borderBottom: 'none', marginTop: 4 }}>
+                    <div>
+                      <p style={{ fontSize: 13, fontWeight: 'bold', color: '#131b2e' }}>Two-factor authentication</p>
+                      <p className="hint">Add an extra layer of security to your account.</p>
+                    </div>
+                    <div className={`toggle-track ${toggles.twoFactor ? 'on' : ''}`} onClick={() => toggleSetting('twoFactor')}><div className="toggle-thumb"></div></div>
+                  </div>
+
+                  <div style={{ marginTop: 24, paddingTop: 18, borderTop: '1px solid #FECACA' }}>
+                    <p style={{ fontSize: 11, fontWeight: 'bold', color: '#DC2626', textTransform: 'uppercase', letterSpacing: '.07em', marginBottom: 12 }}>Danger zone</p>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
+                      <div>
+                        <p style={{ fontSize: 13, fontWeight: 'bold', color: '#131b2e' }}>Delete account</p>
+                        <p className="hint">Permanently remove your account and all associated data. This cannot be undone.</p>
                       </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 }}>
-                          <p style={{ fontSize: 13, fontWeight: 'bold', color: '#131b2e' }}>Google Drive</p>
-                          <span className={connState.drive ? 'badge-connected' : 'badge-disconnected'}>{connState.drive ? 'Connected' : 'Not connected'}</span>
-                        </div>
-                        <p className="hint">Attach project documents and share resources with your team.</p>
-                      </div>
-                      <button className={connState.drive ? 'btn-danger' : 'btn-primary'} onClick={() => toggleConn('drive')}>{connState.drive ? 'Disconnect' : 'Connect'}</button>
+                      <button className="btn-danger" onClick={confirmDelete}>Delete account</button>
                     </div>
                   </div>
                 </div>
@@ -447,7 +478,8 @@ export default function SettingsPage() {
               {/* ── PRIVACY ── */}
               {activeTab === 'privacy' && (
                 <div className="settings-card">
-                  <p style={{ fontSize: 13, color: '#464555', marginBottom: 20 }}>Control what teammates can see and how AI features use your data.</p>
+                  <p style={{ fontSize: 13, color: '#464555', marginBottom: 6 }}>Control what teammates can see and how AI features use your data.</p>
+                  <p className="hint" style={{ fontSize: 11, marginBottom: 14 }}>{isProd ? 'Under development (disabled in production)' : 'Under development'}</p>
 
                   <p className="sec-head">Visibility</p>
                   <div className="toggle-row">
@@ -521,65 +553,6 @@ export default function SettingsPage() {
                   </div>
 
                   <div className="divider"></div>
-                  <p className="sec-head">Password &amp; protection</p>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 20 }}>
-                    <button className="btn-primary" onClick={() => setShowPasswordModal(true)}>Update password</button>
-
-                    {showPasswordModal && (
-                      <div className="modal-backdrop" onClick={() => setShowPasswordModal(false)}>
-                        <div className="modal" onClick={e => e.stopPropagation()}>
-                          <h2>Update password</h2>
-                          <div className="pw-field">
-                            <label className="label">Current password</label>
-                            <input type={showPw.cur ? 'text' : 'password'} placeholder="Enter current password" value={pwData.cur} onChange={e => setPwData(p => ({ ...p, cur: e.target.value }))} />
-                            <button className="pw-toggle" onClick={() => setShowPw(p => ({ ...p, cur: !p.cur }))}>
-                              <span className="material-symbols-outlined">{showPw.cur ? 'visibility_off' : 'visibility'}</span>
-                            </button>
-                          </div>
-                          <div className="pw-field">
-                            <label className="label">New password</label>
-                            <input type={showPw.new ? 'text' : 'password'} placeholder="At least 8 characters" value={pwData.new} onChange={e => setPwData(p => ({ ...p, new: e.target.value }))} />
-                            <button className="pw-toggle" onClick={() => setShowPw(p => ({ ...p, new: !p.new }))}>
-                              <span className="material-symbols-outlined">{showPw.new ? 'visibility_off' : 'visibility'}</span>
-                            </button>
-                          </div>
-                          <div className="pw-field">
-                            <label className="label">Confirm new password</label>
-                            <input type={showPw.conf ? 'text' : 'password'} placeholder="Repeat new password" value={pwData.conf} onChange={e => setPwData(p => ({ ...p, conf: e.target.value }))} />
-                            <button className="pw-toggle" onClick={() => setShowPw(p => ({ ...p, conf: !p.conf }))}>
-                              <span className="material-symbols-outlined">{showPw.conf ? 'visibility_off' : 'visibility'}</span>
-                            </button>
-                          </div>
-                          <div className="button-row">
-                            <button className="btn-primary" onClick={handlePwChange}>Save</button>
-                            <button className="btn-secondary" onClick={() => setShowPasswordModal(false)}>Cancel</button>
-                          </div>
-                          {pwMsg.show && (
-                            <p style={{ color: pwMsg.type === 'error' ? '#DC2626' : '#16A34A', fontWeight: 'bold' }}>{pwMsg.text}</p>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="toggle-row" style={{ borderBottom: 'none', marginTop: 4 }}>
-                    <div>
-                      <p style={{ fontSize: 13, fontWeight: 'bold', color: '#131b2e' }}>Two-factor authentication</p>
-                      <p className="hint">Add an extra layer of security to your account.</p>
-                    </div>
-                    <div className={`toggle-track ${toggles.twoFactor ? 'on' : ''}`} onClick={() => toggleSetting('twoFactor')}><div className="toggle-thumb"></div></div>
-                  </div>
-
-                  <div style={{ marginTop: 24, paddingTop: 18, borderTop: '1px solid #FECACA' }}>
-                    <p style={{ fontSize: 11, fontWeight: 'bold', color: '#DC2626', textTransform: 'uppercase', letterSpacing: '.07em', marginBottom: 12 }}>Danger zone</p>
-                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
-                      <div>
-                        <p style={{ fontSize: 13, fontWeight: 'bold', color: '#131b2e' }}>Delete account</p>
-                        <p className="hint">Permanently remove your account and all associated data. This cannot be undone.</p>
-                      </div>
-                      <button className="btn-danger" onClick={confirmDelete}>Delete account</button>
-                    </div>
-                  </div>
                 </div>
               )}
             </div>
