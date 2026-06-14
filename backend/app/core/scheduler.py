@@ -352,3 +352,31 @@ async def refresh_all_tokens() -> None:
         }).lt("last_refreshed_at", (datetime.now(timezone.utc) - timedelta(days=6)).isoformat()).execute()
     except Exception as e:
         logging.getLogger(__name__).warning(f"refresh_all_tokens failed: {e}")
+
+
+async def poll_all_insight_bundles() -> None:
+    """Refresh the insights bundle for every project (scheduled job).
+    
+    This job runs every 12 hours. It respects the staleness logic in get_or_build_bundle:
+    if project data hasn't changed, the cached bundle lasts the full 12h;
+    if something changed, it refreshes at most every 30 minutes.
+    """
+    from app.core.insights_bundle import get_or_build_bundle
+
+    try:
+        result = db.table("projects").select("id").execute()
+        projects = result.data or []
+    except Exception as exc:
+        logging.getLogger(__name__).warning("poll_all_insight_bundles: failed to fetch projects: %s", exc)
+        return
+
+    import logging
+    log = logging.getLogger(__name__)
+    for project in projects:
+        project_id = project["id"]
+        try:
+            await get_or_build_bundle(project_id, force=False)
+            log.debug("poll_all_insight_bundles: refreshed bundle for project %s", project_id)
+        except Exception as exc:
+            log.warning("poll_all_insight_bundles: failed for project %s: %s", project_id, exc)
+            continue

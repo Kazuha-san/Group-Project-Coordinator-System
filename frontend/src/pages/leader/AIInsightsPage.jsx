@@ -2,9 +2,10 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
-import { aiApi, healthApi } from '@/services/api'
+import { healthApi } from '@/services/api'
 import { getCache, setCache } from '@/lib/cache'
 import { isTaskComplete } from '@/lib/taskStatus'
+import { isCoolingDown, setCooldown, timeRemaining, formatCooldown } from '@/lib/cooldown'
 import {
   ResponsiveContainer,
   AreaChart, Area,
@@ -13,8 +14,11 @@ import {
 } from 'recharts'
 
 // ─────────────────────────────────────────────
-// Helpers
+// Constants
 // ─────────────────────────────────────────────
+
+// ─────────────────────────────────────────────
+// Helpers
 
 function getHealthStatus(overallProgress, expectedProgress, openConflicts) {
   if (openConflicts > 0 || (expectedProgress && overallProgress < expectedProgress - 20)) return 'critical'
@@ -66,33 +70,6 @@ function getCachedReport(projectId) {
 
 function cacheReport(projectId, data) {
   setCache(`nexus_ai_report_${projectId}`, data, 24 * 60 * 60 * 1000)
-}
-
-// ─────────────────────────────────────────────
-// Summary parsers
-// ─────────────────────────────────────────────
-
-function parseLeaderNextStep(summary) {
-  if (!summary) return null
-  const match = summary.match(/Leader next step\s*\n([\s\S]*?)(?=\n[A-Z][a-zA-Z ]+\n|\n[A-Z][a-z]+ [a-z]|$)/i)
-  return match ? match[1].trim() : null
-}
-
-function parseProjectMemory(summary) {
-  if (!summary) return {}
-  const recentlyCompleted = []
-  const completedSection = summary.match(/Recently completed:\n([\s\S]*?)(?=\nProject health|\n[A-Z])/i)
-  if (completedSection) {
-    completedSection[1].split('\n').filter(l => l.trim().startsWith('-')).forEach(line => {
-      const m = line.match(/- '(.+?)' by (.+)/)
-      if (m) recentlyCompleted.push({ task: m[1], member: m[2] })
-    })
-  }
-  return {
-    recentlyCompleted,
-    lastEvent:      summary.match(/Last event: (.+)/)?.[1]?.trim()      || null,
-    lastBottleneck: summary.match(/Last bottleneck analysis found: (.+)/)?.[1]?.trim() || null,
-  }
 }
 
 function formatAIText(value) {
@@ -800,25 +777,16 @@ function WorkItemCharts({ kanbanColumns }) {
 }
 
 // ─────────────────────────────────────────────
-// Main
 // ─────────────────────────────────────────────
-
-const POLL_BOTTLENECK = 10 * 60 * 1000
-const POLL_SUMMARY    = 20 * 60 * 1000
+// AIInsightsPage - consumes shared insightsBundle from AppContext
+// ─────────────────────────────────────────────
 
 export default function AIInsightsPage() {
   const { projectId } = useParams()
   const { showToast }  = useToast()
-  const { getProjectById, dashboardStats, conflictList, kanbanColumns } = useApp()
-
-  const [bottleneckData,     setBottleneckData]     = useState(null)
-  const [leaderNextStepData, setLeaderNextStepData] = useState(null)
-
-  const [loadingBottleneck,     setLoadingBottleneck]     = useState(true)
-  const [loadingLeaderNextStep, setLoadingLeaderNextStep] = useState(true)
-  const [error, setError] = useState(false)
-
-  const [lastUpdated, setLastUpdated] = useState({})
+  const { getProjectById, dashboardStats, conflictList, kanbanColumns,
+    insightsBundle, insightsLoading, insightsError, insightsLastFetched, fetchInsightsBundle
+  } = useApp()
 
   const project   = getProjectById(projectId)
   const conflicts = conflictList || []
@@ -833,74 +801,51 @@ export default function AIInsightsPage() {
     statusCounts:     dashboardStats?.statusCounts     || {},
   }
 
-  const fetchBottleneck = useCallback(async (force = false) => {
-    if (!projectId) return
-    setError(false)
-    const cacheKey = `nexus_bottlenecks_${projectId}`
-    const cached = !force && getCache(cacheKey)
-    if (cached) { setBottleneckData(cached); setLoadingBottleneck(false); return }
-    setLoadingBottleneck(true)
-    try {
-      const result = await aiApi.getBottlenecks(projectId)
-      setCache(cacheKey, result, POLL_BOTTLENECK)
-      setBottleneckData(result)
-      setLastUpdated(p => ({ ...p, bottleneck: new Date() }))
-    } catch (err) {
-      console.error('Bottlenecks error:', err)
-      setError(true)
-      setBottleneckData({ service_unavailable: true })
-    } finally { setLoadingBottleneck(false) }
-  }, [projectId])
-
-  const fetchLeaderNextStep = useCallback(async (force = false) => {
-    if (!projectId) return
-    setError(false)
-    const cacheKey = `nexus_leader_next_step_${projectId}`
-    const cached = !force && getCache(cacheKey)
-    if (cached) { setLeaderNextStepData(cached); setLoadingLeaderNextStep(false); return }
-    setLoadingLeaderNextStep(true)
-    try {
-      const result = await aiApi.getLeaderNextStep(projectId)
-      setCache(cacheKey, result, POLL_SUMMARY)
-      setLeaderNextStepData(result)
-      setLastUpdated(p => ({ ...p, leaderNextStep: new Date() }))
-    } catch (err) {
-      console.error('Leader next step error:', err)
-      setError(true)
-      setLeaderNextStepData({ next_step: null })
-    } finally { setLoadingLeaderNextStep(false) }
-  }, [projectId])
-
-  useEffect(() => {
-    if (!projectId) return
-    fetchBottleneck(); fetchLeaderNextStep()
-    const bnInt  = setInterval(() => fetchBottleneck(true),  POLL_BOTTLENECK)
-    const lnsInt = setInterval(() => fetchLeaderNextStep(true), POLL_SUMMARY)
-    return () => { clearInterval(bnInt); clearInterval(lnsInt) }
-  }, [projectId, fetchBottleneck, fetchLeaderNextStep])
-
   const healthStatus = getHealthStatus(
     dashboard.overallProgress, dashboard.expectedProgress,
     conflicts.filter(c => c.status === 'open').length
   )
 
-  const reportData = {
-    healthStatus,
-    dashboard,
-    bottlenecks:           bottleneckData?.bottlenecks        || [],
-    bottleneckUnavailable: bottleneckData?.service_unavailable || false,
-    conflicts,
-    projectName:  project?.name       || 'Project',
-    deadline:     project?.deadline   || null,
-    projectStart: project?.created_at || null,
-  }
+  // Extract bottleneck and leader_next_step from bundle
+  const bottleneckData = insightsBundle?.bottleneck
+  const leaderNextStepRaw = insightsBundle?.leader_next_step
 
-  const loading = loadingBottleneck && loadingLeaderNextStep
+  // Map to existing UI expectations
+  const bottlenecks = bottleneckData?.bottlenecks || []
+  const bottleneckUnavailable = (bottleneckData?.service_unavailable === true) || (bottleneckData?.status === 'unavailable')
 
-  const handleRefresh = () => {
-    fetchBottleneck(true); fetchLeaderNextStep(true)
-    showToast('Refreshing all sections...', 'success')
-  }
+  // Leader next step - pass directly, no regex parsing needed anymore
+  const leaderNextStep = leaderNextStepRaw || null
+
+  // Loading: show skeleton only on initial load (bundle is null AND loading is true)
+  const loading = insightsBundle === null && insightsLoading
+
+  // Refresh button cooldown (30 minutes for manual refresh)
+  const [cooldownRemaining, setCooldownRemaining] = useState(0)
+  const refreshCooldownRemaining = cooldownRemaining
+  const refreshAvailable = refreshCooldownRemaining <= 0
+
+  // Update cooldown every second
+  useEffect(() => {
+    if (!projectId) return
+    const updateCooldown = () => setCooldownRemaining(timeRemaining('summary', projectId))
+    updateCooldown()
+    const interval = window.setInterval(updateCooldown, 1000)
+    return () => window.clearInterval(interval)
+  }, [projectId])
+
+  const handleRefresh = useCallback(() => {
+    if (!projectId) return
+    fetchInsightsBundle(projectId, true)
+    setCooldown('summary', projectId)
+    setCooldownRemaining(timeRemaining('summary', projectId))
+    showToast('Refreshing insights...', 'success')
+  }, [projectId, fetchInsightsBundle, showToast])
+
+  // Get last updated from insightsLastFetched
+  const relativeTime = insightsLastFetched
+    ? insightsLastFetched.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+    : 'Loading...'
 
   if (!projectId) return (
     <div className="p-8 flex items-center justify-center">
@@ -908,12 +853,7 @@ export default function AIInsightsPage() {
     </div>
   )
 
-  const badge      = getHealthBadge(reportData?.healthStatus || 'on_track')
-  const leaderNextStep = leaderNextStepData?.next_step
-  const lastAny = Object.values(lastUpdated).sort((a, b) => b - a)[0]
-  const relativeTime = lastAny
-    ? lastAny.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-    : 'Loading...'
+  const badge = getHealthBadge(healthStatus)
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6">
@@ -926,7 +866,7 @@ export default function AIInsightsPage() {
             <h2 className="text-2xl font-bold text-[#131b2e]">AI Project Report</h2>
           </div>
           <div className="flex items-center gap-3 flex-wrap">
-            <span className="text-sm text-[#515f74]">Last updated {relativeTime} · Sections auto-refresh independently</span>
+            <span className="text-sm text-[#515f74]">Last updated {relativeTime}</span>
             <span className="px-3 py-1 rounded-full text-xs font-bold" style={{ backgroundColor: badge.bg, color: badge.text }}>
               {badge.label}
             </span>
@@ -934,16 +874,17 @@ export default function AIInsightsPage() {
         </div>
         <button
           onClick={handleRefresh}
-          disabled={loading}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm transition-all
-            ${!loading ? 'bg-[#4f46e5] text-white hover:bg-[#4338ca] shadow-sm' : 'bg-[#c7c4d8] text-[#6b7280] cursor-not-allowed'}`}
+          disabled={!refreshAvailable}
+          title={!refreshAvailable ? `You can refresh again in ${formatCooldown(refreshCooldownRemaining)}` : 'Refresh insights'}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl font-semibold text-sm transition-all
+            ${refreshAvailable ? 'bg-[#4f46e5] text-white hover:bg-[#4338ca] shadow-sm' : 'bg-[#c7c4d8] text-[#6b7280] cursor-not-allowed'}`}
         >
           <span className="material-symbols-outlined text-[18px]">refresh</span>
-          Refresh All
+          {refreshAvailable ? 'Refresh Insights' : formatCooldown(refreshCooldownRemaining)}
         </button>
       </div>
 
-      {/* ── Loading skeleton ───────────────────── */}
+      {/* ── Loading skeleton (only on first load) ───────────────────── */}
       {loading ? (
         <div className="space-y-6">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -964,25 +905,25 @@ export default function AIInsightsPage() {
           <WorkItemCharts kanbanColumns={kanbanColumns} />
 
           {/* ── Leader Next Step ─────────────────── */}
-          {leaderNextStep && <LeaderNextStepCard leaderNextStep={leaderNextStep} loading={loadingLeaderNextStep} />}
+          {leaderNextStep && <LeaderNextStepCard leaderNextStep={leaderNextStep} loading={false} />}
 
           {/* ── Conflicts & Bottleneck ───────────── */}
           <div className="space-y-6">
             <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-              <ConflictPulse conflicts={reportData?.conflicts} />
+              <ConflictPulse conflicts={conflicts} />
             </div>
 
             <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
               <div className="flex items-center gap-2 mb-4">
                 <h3 className="text-base font-semibold text-[#131b2e]">Bottleneck Analysis</h3>
-                {loadingBottleneck && <span className="text-xs text-[#4f46e5] animate-pulse">Refreshing...</span>}
-                {!loadingBottleneck && lastUpdated.bottleneck && (
-                  <span className="text-xs text-[#6b7280]">Updated {lastUpdated.bottleneck.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
+                {insightsLoading && <span className="text-xs text-[#4f46e5] animate-pulse">Refreshing...</span>}
+                {insightsLastFetched && (
+                  <span className="text-xs text-[#6b7280]">Updated {insightsLastFetched.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
                 )}
               </div>
               <BottleneckReport
-                bottlenecks={reportData?.bottlenecks}
-                serviceUnavailable={reportData?.bottleneckUnavailable}
+                bottlenecks={bottlenecks}
+                serviceUnavailable={bottleneckUnavailable}
                 message={bottleneckData?.message}
               />
             </div>
@@ -991,9 +932,10 @@ export default function AIInsightsPage() {
         </div>
       )}
 
-      {error && (
+      {/* Error message only if bundle is null and error is true */}
+      {insightsError && insightsBundle === null && (
         <div className="bg-[#fef2f2] border border-[#fecaca] rounded-lg p-4">
-          <p className="text-sm text-[#ba1a1a]">Could not load some data. This will appear after the next analysis run.</p>
+          <p className="text-sm text-[#ba1a1a]">Could not load insights. Please try refreshing.</p>
         </div>
       )}
 

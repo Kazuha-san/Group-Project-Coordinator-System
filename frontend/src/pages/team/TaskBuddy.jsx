@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useApp } from '@/contexts/AppContext'
-import { aiApi } from '@/services/api'
+import { aiApi, parseApiError } from '@/services/api'
 
 const TASK_TODOS_KEY = 'nexus_task_todos_v1'
 const BUDDY_CACHE_KEY = 'nexus_buddy_cache_v1'
@@ -76,7 +76,10 @@ export default function TaskBuddy({ projectId, userId }) {
         focus: focusText,
       })
 
-      if (!response.ok) throw new Error(await response.text())
+      if (!response.ok) {
+        const errorText = await parseApiError(response)
+        throw new Error(errorText)
+      }
 
       const reader = response.body?.getReader()
       if (!reader) throw new Error('No response body from AI service.')

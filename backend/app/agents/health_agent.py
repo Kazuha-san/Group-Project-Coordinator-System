@@ -16,7 +16,7 @@ from typing import Optional
 
 from app.core.ai_utils import safe_generate_json
 from app.core.gemini import flash_config, FLASH_MODEL
-from app.core.groq_client import groq_generate_json, GROQ_STRONG_MODEL
+from app.core.groq_client import groq_generate_json_with_backup, GROQ_STRONG_MODEL
 from app.core.supabase import db
 from app.core.agent_context import build_shared_context, format_workspace_context
 
@@ -140,8 +140,8 @@ async def run_health_agent(project_id: str) -> Optional[dict]:
 
         # Ask Gemini for richer analysis
         prompt = _build_health_prompt(ctx, actual_progress, expected_progress)
-        ai_result = await groq_generate_json(
-            model=GROQ_STRONG_MODEL,
+        ai_result = await groq_generate_json_with_backup(
+            primary_model=GROQ_STRONG_MODEL,
             system="You are an intelligent project management assistant. Always respond with valid JSON only.",
             user=prompt,
             fallback={

@@ -1,11 +1,79 @@
 import asyncio
 import uuid
 from datetime import datetime, timezone, timedelta
+from typing import Optional
 from app.core.supabase import db
 from app.agents.bottleneck import run_bottleneck_agent
 from app.agents.health_agent import run_health_agent
 from app.agents.deadline import run_deadline_agent
 from app.agents.summary import run_summary_agent
+from app.agents.leader_next_step import run_leader_next_step_agent
+
+
+def get_project_last_activity(project_id: str) -> Optional[datetime]:
+    """
+    Query the max(updated_at) or created_at across tasks, conflicts,
+    and conflict_messages for a given project_id.
+    Falls back gracefully if a table doesn't exist.
+    """
+    try:
+        # Try tasks table first (most likely to have updated_at)
+        result = (
+            db.table("tasks")
+            .select("max(updated_at) as max_updated, max(created_at) as max_created")
+            .eq("project_id", project_id)
+            .execute()
+        )
+        if result.data and result.data[0]:
+            row = result.data[0]
+            max_val = row.get("max_updated") or row.get("max_created")
+            if max_val:
+                return _parse_datetime(max_val)
+
+        # Try conflicts table
+        result = (
+            db.table("conflicts")
+            .select("max(updated_at) as max_updated, max(created_at) as max_created")
+            .eq("project_id", project_id)
+            .execute()
+        )
+        if result.data and result.data[0]:
+            row = result.data[0]
+            max_val = row.get("max_updated") or row.get("max_created")
+            if max_val:
+                return _parse_datetime(max_val)
+
+        # Try conflict_messages table
+        result = (
+            db.table("conflict_messages")
+            .select("max(created_at) as max_created")
+            .eq("project_id", project_id)
+            .execute()
+        )
+        if result.data and result.data[0]:
+            row = result.data[0]
+            max_val = row.get("max_created")
+            if max_val:
+                return _parse_datetime(max_val)
+
+    except Exception as e:
+        # Fall back gracefully if table doesn't exist or query fails
+        pass
+    
+    return None
+
+
+def _parse_datetime(dt_str: str) -> Optional[datetime]:
+    """Parse datetime string from Supabase."""
+    if not dt_str:
+        return None
+    try:
+        if dt_str.endswith('Z'):
+            dt_str = dt_str[:-1] + '+00:00'
+        return datetime.fromisoformat(dt_str)
+    except (ValueError, TypeError):
+        return None
+
 
 def get_cached_bundle(project_id: str) -> dict | None:
     response = db.table("ai_outputs") \
@@ -31,10 +99,18 @@ def get_cached_bundle(project_id: str) -> dict | None:
     now = datetime.now(timezone.utc)
     
     # Check if created_at is within last 12 hours
-    if (now - created_at) <= timedelta(hours=12):
-        return row.get("content")
-        
-    return None
+    if (now - created_at) > timedelta(hours=12):
+        return None
+    
+    # Additional stale check: if project data changed recently
+    project_last_activity = get_project_last_activity(project_id)
+    if project_last_activity is not None:
+        age = now - created_at
+        if project_last_activity > created_at and age > timedelta(minutes=30):
+            return None
+    
+    return row.get("content")
+
 
 async def _run_with_retry(coro_func, project_id: str, is_bottleneck=False, **kwargs):
     try:
@@ -62,14 +138,17 @@ async def build_and_store_bundle(project_id: str) -> dict:
         _run_with_retry(run_health_agent, project_id),
         _run_with_retry(run_deadline_agent, project_id),
         _run_with_retry(run_summary_agent, project_id, summary_type="leader"),
+        _run_with_retry(run_leader_next_step_agent, project_id),
         return_exceptions=True
     )
     
-    bottleneck_result, health_result, deadline_result, summary_result = results
+    bottleneck_result, health_result, deadline_result, summary_result, leader_next_step_result = results
     
     def safe_result(res):
         if isinstance(res, Exception):
             return {"status": "unavailable", "error": str(res)}
+        if res is None:
+            return None
         return res
         
     bundle = {
@@ -78,6 +157,7 @@ async def build_and_store_bundle(project_id: str) -> dict:
         "health": safe_result(health_result),
         "timeline": safe_result(deadline_result),
         "summary": safe_result(summary_result),
+        "leader_next_step": safe_result(leader_next_step_result),
     }
     
     db.table("ai_outputs").insert({
@@ -90,7 +170,11 @@ async def build_and_store_bundle(project_id: str) -> dict:
     
     return bundle
 
-async def get_or_build_bundle(project_id: str) -> dict:
+
+async def get_or_build_bundle(project_id: str, force: bool = False) -> dict:
+    if force:
+        return await build_and_store_bundle(project_id)
+    
     cached = get_cached_bundle(project_id)
     if cached is not None:
         return cached

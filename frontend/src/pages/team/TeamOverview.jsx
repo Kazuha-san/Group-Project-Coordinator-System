@@ -187,8 +187,9 @@ export default function TeamOverview() {
       const res = await aiApi.getSummary(projectId, { summaryType: 'member' })
       setTaskSummaries(res.task_summaries || [])
       showToast('Personal summary generated!', 'success')
-    } catch {
-      showToast('Failed to generate summary.', 'error')
+    } catch (err) {
+      const message = err?.message || 'Failed to generate summary.'
+      showToast(message, 'error')
     } finally {
       setLoadingSummary(false)
     }

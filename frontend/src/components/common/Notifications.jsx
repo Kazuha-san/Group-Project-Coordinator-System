@@ -44,11 +44,13 @@ export default function Notifications() {
     notificationList,
     inboxInvites,
     fetchNotifications,
+    fetchNotificationsWithForce,
     fetchInbox,
     markNotificationRead,
     markAllNotificationsRead,
     unreadNotificationCount,
     unreadInboxCount,
+    serverUnreadCount,
   } = useApp()
 
   const triggerRef = useRef(null)
@@ -106,10 +108,15 @@ export default function Notifications() {
     const nextOpen = !open
     setOpen(nextOpen)
     if (nextOpen) {
-      await Promise.all([
-        fetchNotifications({ limit: 50 }),
-        fetchInbox(),
-      ])
+      // Check if server unread count differs from cached list's unread count
+      const cachedUnreadCount = notificationList.filter(n => !n.read).length
+      if (serverUnreadCount > 0 && serverUnreadCount !== cachedUnreadCount) {
+        // Force a fresh fetch bypassing the 2-min cache to sync visible list with badge
+        await fetchNotificationsWithForce({ limit: 50, force: true })
+      } else {
+        await fetchNotifications({ limit: 50 })
+      }
+      await fetchInbox()
     }
   }
 

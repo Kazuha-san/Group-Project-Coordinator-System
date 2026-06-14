@@ -17,7 +17,7 @@ from datetime import date, datetime
 
 from app.core.ai_utils import safe_generate_json, safe_generate_text
 from app.core.gemini import flash_config, plain_text_config, FLASH_MODEL
-from app.core.groq_client import groq_generate_json, GROQ_FAST_MODEL, GROQ_STRONG_MODEL
+from app.core.groq_client import groq_generate_json_with_backup, GROQ_FAST_MODEL, GROQ_STRONG_MODEL
 from app.core.supabase import db
 from app.core.agent_context import build_shared_context, format_workspace_context
 
@@ -215,8 +215,8 @@ Return ONLY valid JSON with these fields:
 """
         
         # Step 5: Call Gemini
-        triage_result = await groq_generate_json(
-            model=GROQ_STRONG_MODEL,
+        triage_result = await groq_generate_json_with_backup(
+            primary_model=GROQ_STRONG_MODEL,
             system="You are an intelligent project management assistant. Always respond with valid JSON only.",
             user=prompt,
             fallback={
@@ -408,8 +408,8 @@ Summarise in 2-3 sentences what the person did. Also extract any URLs or links f
 Return JSON: {{"summary": str, "links": [str]}}
 """
         
-        result = await groq_generate_json(
-            model=GROQ_FAST_MODEL,
+        result = await groq_generate_json_with_backup(
+            primary_model=GROQ_FAST_MODEL,
             system="You are a helpful assistant for reviewing project submissions. Always respond with valid JSON only.",
             user=prompt,
             fallback={"summary": "", "links": []}

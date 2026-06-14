@@ -17,7 +17,7 @@ from typing import List
 
 from app.core.ai_utils import safe_generate_json, safe_generate_text
 from app.core.gemini import flash_config, plain_text_config, FLASH_MODEL
-from app.core.groq_client import groq_generate_json, GROQ_STRONG_MODEL
+from app.core.groq_client import groq_generate_json_with_backup, GROQ_STRONG_MODEL
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
@@ -649,8 +649,8 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
                 project_id,
             )
             return {"summary": "You have no assigned tasks in this project yet."}
-        task_summaries = await groq_generate_json(
-            model=GROQ_STRONG_MODEL,
+        task_summaries = await groq_generate_json_with_backup(
+            primary_model=GROQ_STRONG_MODEL,
             system="You are an intelligent project management assistant. Always respond with valid JSON only.",
             user=_build_member_summary_prompt(project, member, personal_tasks),
             fallback=_fallback_member_task_summaries(personal_tasks),

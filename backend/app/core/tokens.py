@@ -14,6 +14,7 @@ AGENT_COSTS = {
     "member_steps": 2.5,
     "context_to_todos": 2.0,
     "leader_next_step": 3.0,
+    "member_summary": 5.0,
 }
 
 AGENT_COOLDOWNS_SECONDS = {
@@ -45,8 +46,8 @@ def get_or_create_wallet(user_id: str, role: str) -> Dict[str, Any]:
         last_refreshed_str = last_refreshed_str[:-1] + '+00:00'
     last_refreshed = datetime.fromisoformat(last_refreshed_str)
     
-    # Check if last_refreshed_at is older than 7 days
-    if now - last_refreshed >= timedelta(days=7):
+    # Check if date has changed (daily refresh at midnight UTC)
+    if now.date() > last_refreshed.date():
         update_data = {
             "tokens_remaining": budget,
             "weekly_budget": budget,
@@ -66,7 +67,7 @@ def check_and_deduct(user_id: str, agent_name: str, role: str) -> None:
     if wallet["tokens_remaining"] < cost:
         raise HTTPException(
             status_code=402, 
-            detail="Insufficient AI tokens. Your weekly budget refreshes every Monday."
+            detail="Insufficient AI tokens. Your daily budget refreshes at midnight UTC."
         )
         
     new_remaining = wallet["tokens_remaining"] - cost

@@ -16,7 +16,7 @@ from typing import List
 
 from app.core.ai_utils import async_generate, extract_json
 from app.core.gemini import flash_config, FLASH_MODEL
-from app.core.groq_client import groq_generate_json, GROQ_FAST_MODEL
+from app.core.groq_client import groq_generate_json_with_backup, GROQ_FAST_MODEL
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 
@@ -312,8 +312,8 @@ Do not invent external deliverables. Base the timeline on the tasks and dates ab
 """
 
     try:
-        parsed = await groq_generate_json(
-            model=GROQ_FAST_MODEL,
+        parsed = await groq_generate_json_with_backup(
+            primary_model=GROQ_FAST_MODEL,
             system="Always respond with valid JSON only.",
             user=prompt,
             fallback=[]
@@ -511,8 +511,8 @@ Rules:
 - Keep each summary short and record-like.
 """
     try:
-        parsed = await groq_generate_json(
-            model=GROQ_FAST_MODEL,
+        parsed = await groq_generate_json_with_backup(
+            primary_model=GROQ_FAST_MODEL,
             system="Always respond with valid JSON only.",
             user=prompt,
             fallback={"achieved": []}

@@ -123,6 +123,7 @@ function AppProvider({ children }) {
   const [members, setMembers] = useState([])
   const [conflictList, setConflictList] = useState([])
   const [notificationList, setNotificationList] = useState([])
+  const [serverUnreadCount, setServerUnreadCount] = useState(0)
   const [unreadWhisperCount, setUnreadWhisperCount] = useState(0)
   const [githubSnapshot, setGithubSnapshot] = useState(null)
   const [driveSnapshot, setDriveSnapshot] = useState(null)
@@ -130,6 +131,15 @@ function AppProvider({ children }) {
   const [workspaceData, setWorkspaceData] = useState(null)
   const [memberProgress, setMemberProgress] = useState(null)
   const [isConnectorChatOpen, setIsConnectorChatOpen] = useState(false)
+
+  // ─── Insights Bundle State ────────────────────────────────────
+  const [insightsBundle, setInsightsBundle] = useState(null)
+  const [insightsLoading, setInsightsLoading] = useState(false)
+  const [insightsError, setInsightsError] = useState(false)
+  const [insightsLastFetched, setInsightsLastFetched] = useState(null)
+
+  // ─── Track active network promises to prevent duplicate fetches ───
+  const activeInsightsRequests = useRef({})
 
   // ─── Profile & GitHub Actions ────────────────────────────
   const linkGithub = useCallback(() => setIsGithubLinked(true), [])
@@ -941,6 +951,54 @@ function AppProvider({ children }) {
     }
   }, [])
 
+  const fetchInsightsBundle = useCallback(async (projectId, force = false) => {
+    if (!projectId || isDevBypassSession()) {
+      setInsightsBundle(null)
+      setInsightsLoading(false)
+      setInsightsError(false)
+      return null
+    }
+
+    // 1. If we already have the data cached in state and don't require a fresh pull
+    if (!force && insightsBundle && insightsBundle.project_id === projectId) {
+      return insightsBundle
+    }
+
+    // 2. DEDUPLICATION: If an identical network request is already flying, reuse it!
+    if (activeInsightsRequests.current[projectId]) {
+      return activeInsightsRequests.current[projectId]
+    }
+
+    setInsightsLoading(true)
+    setInsightsError(false)
+
+    // Create the fetching promise chain
+    const fetchPromise = (async () => {
+      try {
+        const data = await aiApi.getInsightsBundle(projectId, force)
+
+        // Append the target projectId so components can verify context matches
+        const bundleWithId = { ...data, project_id: projectId }
+
+        setInsightsBundle(bundleWithId)
+        setInsightsLastFetched(new Date())
+        return bundleWithId
+      } catch (err) {
+        console.error(`Failed to fetch insights bundle for project ${projectId}:`, err)
+        setInsightsError(true)
+        throw err
+      } finally {
+        // Clean up the running promise registry immediately when finished
+        delete activeInsightsRequests.current[projectId]
+        setInsightsLoading(false)
+      }
+    })()
+
+    // Register the ongoing request
+    activeInsightsRequests.current[projectId] = fetchPromise
+    return fetchPromise
+  }, [insightsBundle])
+
   // ─── Inbox Logic ────────────────────────────────────────
   const [inboxInvites, setInboxInvites] = useState([])
   const [inboxLoading, setInboxLoading] = useState(false)
@@ -1025,10 +1083,25 @@ function AppProvider({ children }) {
     setNotificationList(prev => [newNotif, ...prev])
   }, [])
 
-  const markAllNotificationsRead = useCallback(() => {
+  const markAllNotificationsRead = useCallback(async () => {
+    if (!session?.access_token) return
+    const oldList = [...notificationList]
+    const optimisticList = oldList.map(n => ({ ...n, read: true }))
+    setNotificationList(optimisticList)
     invalidateCache(`nexus_notifications_${user?.id}`)
-    setNotificationList(prev => prev.map(n => ({ ...n, read: true })))
-  }, [user?.id])
+    
+    try {
+      await fetch(`${apiBase}/api/notifications/read-all`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      })
+    } catch (err) {
+      console.error('Failed to mark all notifications read:', err)
+      // Revert optimistic update on failure
+      setNotificationList(oldList)
+      setCache(`nexus_notifications_${user?.id}`, oldList, 2 * 60 * 1000)
+    }
+  }, [session?.access_token, user?.id, notificationList])
 
   const fetchNotifications = useCallback(async ({ limit = 20, projectId } = {}) => {
     if (!session?.access_token) return
@@ -1085,6 +1158,33 @@ function AppProvider({ children }) {
     }
   }, [user?.id])
 
+  const refreshUnreadNotifications = useCallback(async () => {
+    if (!user?.id || isDevBypassSession() || !session?.access_token) {
+      setServerUnreadCount(0)
+      return 0
+    }
+    try {
+      const res = await fetch(`${apiBase}/api/notifications/unread-count`, {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      })
+      if (!res.ok) return 0
+      const data = await res.json()
+      setServerUnreadCount(data.count || 0)
+      return data.count || 0
+    } catch (err) {
+      console.error('Failed to fetch unread notification count:', err)
+      return 0
+    }
+  }, [user?.id, session?.access_token])
+
+  // Lightweight polling for notification unread badge (every 60s)
+  useEffect(() => {
+    if (!user?.id || isDevBypassSession()) return
+    const interval = setInterval(refreshUnreadNotifications, 60000)
+    refreshUnreadNotifications()
+    return () => clearInterval(interval)
+  }, [user?.id, refreshUnreadNotifications])
+
   // ─── Project Selection ──────────────────────────────────
   const selectProject = useCallback((projectId) => {
     setActiveProjectId(projectId)
@@ -1097,10 +1197,22 @@ function AppProvider({ children }) {
       fetchProjectDashboard(projectId)
       fetchMemberProgress(projectId)
       refreshUnreadWhispers(projectId)
+      // Fetch insights bundle once per project session
+      // Note: deduplication in fetchInsightsBundle prevents duplicate calls
+      fetchInsightsBundle(projectId, false)
     }
     // Always fetch inbox when navigating anywhere
     fetchInbox()
-  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchProjectDashboard, fetchMemberProgress, refreshUnreadWhispers, fetchInbox])
+  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchProjectDashboard, fetchMemberProgress, refreshUnreadWhispers, fetchInbox, fetchInsightsBundle])
+
+  // ─── Auto-fetch insights bundle on project selection change ─────────
+  useEffect(() => {
+    if (activeProjectId && !insightsBundle) {
+      fetchInsightsBundle(activeProjectId, false).catch(err => {
+        console.error('Auto-fetch insights failed:', err)
+      })
+    }
+  }, [activeProjectId, insightsBundle, fetchInsightsBundle])
 
   // ─── Auth Session Logic ─────────────────────────────────
   const refreshUserRole = useCallback(async (projectId) => {
@@ -1548,8 +1660,37 @@ function AppProvider({ children }) {
   }, [conflictList, kanbanColumns])
 
   const unreadNotificationCount = useMemo(() => {
-    return notificationList.filter(n => !n.read).length
-  }, [notificationList])
+    // Use server value directly for badge count, fallback to client-side if server count is 0
+    return serverUnreadCount > 0 ? serverUnreadCount : notificationList.filter(n => !n.read).length
+  }, [notificationList, serverUnreadCount])
+
+  const fetchNotificationsWithForce = useCallback(async ({ limit = 20, projectId, force = false } = {}) => {
+    if (!session?.access_token) return
+    const cacheKey = `nexus_notifications_${user?.id}`
+    if (!force) {
+      const cached = getCache(cacheKey)
+      if (cached) {
+        setNotificationList(cached)
+        return
+      }
+    }
+
+    try {
+      const params = new URLSearchParams({ limit: String(limit) })
+      if (projectId) params.set('project_id', projectId)
+      const res = await fetch(`${apiBase}/api/notifications?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      })
+      if (!res.ok) return
+      const data = await res.json()
+      setNotificationList(data || [])
+      if (!force) {
+        setCache(cacheKey, data || [], 2 * 60 * 1000)
+      }
+    } catch (err) {
+      console.error('Failed to fetch notifications:', err)
+    }
+  }, [session?.access_token, user?.id])
 
   const computedHeatmapData = useMemo(() => {
     const commits = githubSnapshot?.commits || []
@@ -1695,7 +1836,7 @@ function AppProvider({ children }) {
     conflictList, resolveConflict, updateConflictStatus, getConflictById, sendConflictMessage, fetchConflicts,
     // Notifications
     notificationList, addNotification, markAllNotificationsRead, unreadNotificationCount,
-    fetchNotifications, markNotificationRead,
+    fetchNotifications, markNotificationRead, fetchNotificationsWithForce, serverUnreadCount,
     // Inbox
     inboxInvites, fetchInbox, acceptInvite, ignoreInvite, unreadInboxCount, hasInboxItems,
     // Whispers
@@ -1719,6 +1860,8 @@ function AppProvider({ children }) {
     assignedTasksList,
     // Member Progress (new 4-score breakdown)
     memberProgress,
+    // Insights Bundle
+    insightsBundle, insightsLoading, insightsError, insightsLastFetched, fetchInsightsBundle,
     // Computed
     dashboardStats,
     fetchProjectDashboard, fetchMemberProgress,

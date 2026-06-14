@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from app.core.gemini import client, flash_config, FLASH_MODEL
-from app.core.groq_client import groq_generate_json, GROQ_FAST_MODEL
+from app.core.groq_client import groq_generate_json_with_backup, GROQ_FAST_MODEL
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.drive import extract_folder_id, list_folder_files, export_file
@@ -131,8 +131,8 @@ async def _extract_insights(file_name: str, content: str) -> Dict[str, List[str]
     }
 
     try:
-        result = await groq_generate_json(
-            model=GROQ_FAST_MODEL,
+        result = await groq_generate_json_with_backup(
+            primary_model=GROQ_FAST_MODEL,
             system="You are a document analysis assistant. Always respond with valid JSON only.",
             user=prompt,
             fallback=empty

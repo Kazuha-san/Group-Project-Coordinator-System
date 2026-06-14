@@ -10,7 +10,7 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react'
-import { aiApi, getToken, API_BASE_URL } from '@/services/api'
+import { aiApi, getToken, API_BASE_URL, parseApiError } from '@/services/api'
 import { getDailyRemaining } from '@/lib/dailyLimit'
 
 // ─── helpers ────────────────────────────────────────────────────────────────
@@ -152,7 +152,10 @@ function GenerateStepsMode({ projectId, userId, selectedTask, onTodosGenerated, 
         }
       )
 
-      if (!res.ok) throw new Error(`Request failed: ${res.status}`)
+      if (!res.ok) {
+        const errorText = await parseApiError(res)
+        throw new Error(errorText)
+      }
 
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
@@ -332,7 +335,10 @@ function ContextToStepsMode({ projectId, userId, selectedTask, onTodosGenerated,
         }
       )
 
-      if (!response.ok) throw new Error(await response.text())
+      if (!response.ok) {
+        const errorText = await parseApiError(response)
+        throw new Error(errorText)
+      }
 
       const data = await response.json()
       if (data.service_unavailable) throw new Error('Gemini is temporarily overloaded. Try again in a moment.')

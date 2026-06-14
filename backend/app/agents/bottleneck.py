@@ -15,7 +15,7 @@ import uuid
 
 from app.core.ai_utils import safe_generate_json
 from app.core.gemini import flash_config, FLASH_MODEL
-from app.core.groq_client import groq_generate_json, GROQ_STRONG_MODEL
+from app.core.groq_client import groq_generate_json_with_backup, GROQ_STRONG_MODEL
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
@@ -197,8 +197,8 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
 
     # Call Gemini using the centralized ai_utils wrapper
     logger.info("Sending prompt to Groq for bottleneck analysis")
-    bottlenecks = await groq_generate_json(
-        model=GROQ_STRONG_MODEL,
+    bottlenecks = await groq_generate_json_with_backup(
+        primary_model=GROQ_STRONG_MODEL,
         system="You are an intelligent project management assistant. Always respond with valid JSON only.",
         user=prompt,
         fallback=[]

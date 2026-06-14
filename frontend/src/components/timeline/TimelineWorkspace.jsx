@@ -1,13 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
-import { aiApi } from '@/services/api'
 import { isCoolingDown, setCooldown, timeRemaining, formatCooldown } from '@/lib/cooldown'
 import { getDailyRemaining } from '@/lib/dailyLimit'
-import { getCache, setCache } from '@/lib/cache'
 
-const REFRESH_INTERVAL_MS = 12 * 60 * 60 * 1000
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
 function parseDate(value) {
@@ -19,6 +16,74 @@ function parseDate(value) {
 function formatDate(value, options = { month: 'short', day: 'numeric' }) {
   const parsed = parseDate(value)
   return parsed ? parsed.toLocaleDateString('en-US', options) : 'No date'
+}
+
+// ─── Fallback Timeline Builder ─────────────────────────────────────────────────
+
+function buildFallbackTimeline(project, upcomingDeadlines) {
+  if (!project) return null
+  const today = new Date().toISOString().slice(0, 10)
+  const events = []
+  if (project.created_at) {
+    events.push({
+      id: 'project-start',
+      date: project.created_at.slice(0, 10),
+      type: 'project',
+      title: 'Project Started',
+      description: `${project.name || 'Project'} workspace was created.`,
+      status: 'done',
+    })
+  }
+  if (upcomingDeadlines) {
+    upcomingDeadlines.forEach((task) => {
+      if (task.due_date) {
+        events.push({
+          id: task.id,
+          date: task.due_date.slice(0, 10),
+          type: 'task',
+          title: task.title || 'Task due',
+          description: task.description || '',
+          status: task.status === 'done' ? 'done' : task.status === 'in_review' ? 'in_review' : task.status === 'in_progress' ? 'in_progress' : 'upcoming',
+          assignee: task.assignee || 'Unassigned',
+        })
+      }
+    })
+  }
+  if (project.deadline) {
+    events.push({
+      id: 'project-deadline',
+      date: project.deadline.slice(0, 10),
+      type: 'deadline',
+      title: 'Project Deadline',
+      description: `Final deadline for ${project.name || 'this project'}.`,
+      status: project.deadline < today ? 'overdue' : 'upcoming',
+    })
+  }
+  events.sort((a, b) => parseDate(a.date) - parseDate(b.date))
+  return {
+    project: {
+      id: project.id,
+      name: project.name,
+      description: project.description,
+      created_at: project.created_at,
+      deadline: project.deadline,
+    },
+    generated_at: new Date().toISOString() + 'Z',
+    refresh_interval_hours: 12,
+    timeline_events: events,
+    calendar_markers: events.map(e => ({
+      id: e.id,
+      date: e.date,
+      title: e.title,
+      type: e.type,
+      status: e.status,
+      assignee: e.assignee,
+    })),
+    achieved_milestones: [],
+    check: {
+      is_behind: false,
+    },
+  }
 }
 
 // ─── Calendar Marker Chip Styles ───────────────────────────────────────────────
@@ -41,63 +106,26 @@ function markerDotColor(type, status) {
 
 export default function TimelineWorkspace() {
   const { projectId } = useParams()
-  const { getProjectById, upcomingDeadlines } = useApp()
+  const { getProjectById, upcomingDeadlines, insightsBundle, insightsLoading, insightsError, fetchInsightsBundle } = useApp()
   const { showToast } = useToast()
   const project = getProjectById(projectId)
-  const [timelineData, setTimelineData] = useState(null)
-  const [loading, setLoading] = useState(false)
   const [monthOffset, setMonthOffset] = useState(0)
   const [cooldownRemaining, setCooldownRemaining] = useState(0)
   const [expandedDay, setExpandedDay] = useState(null)
   const dailyRemaining = projectId ? getDailyRemaining(projectId) : 0
 
-  const fetchTimeline = useCallback(async (silent = false, forceRefresh = false) => {
-    if (!projectId) return
-    if (!silent) setLoading(true)
-    const cacheKey = `nexus_deadline_${projectId}`
+  // Derive timelineData from insightsBundle.timeline (same shape as old getDeadline response)
+  const timelineData = insightsBundle?.timeline || null
 
-    try {
-      if (!forceRefresh) {
-        const cached = getCache(cacheKey)
-        if (cached) {
-          // Render cached data immediately
-          setTimelineData(cached)
-          // Trigger a background refresh so users don't need to manually hit Refresh
-          ;(async () => {
-            try {
-              const resBg = await aiApi.getDeadline(projectId)
-              setTimelineData(resBg)
-              setCache(cacheKey, resBg, REFRESH_INTERVAL_MS)
-            } catch (_) {
-              // silent background failures should not disturb the UI
-            }
-          })()
-          return cached
-        }
-      }
+  // Only show full loading if bundle is null AND loading is true; otherwise render last-known data
+  const loading = insightsBundle === null && insightsLoading
 
-      const res = await aiApi.getDeadline(projectId)
-      setTimelineData(res)
-      setCache(cacheKey, res, REFRESH_INTERVAL_MS)
-      return res
-    } catch {
-      const fallback = buildFallbackTimeline(project, upcomingDeadlines)
-      setTimelineData(fallback)
-      if (!silent) showToast('Failed to refresh timeline agent data.', 'error')
-      return fallback
-    } finally {
-      if (!silent) setLoading(false)
-    }
-  }, [projectId, project, upcomingDeadlines, showToast])
+  // Check if timeline data is unavailable (bundled with error shape)
+  const timelineUnavailable = timelineData?.status === 'unavailable' || timelineData?.error
 
   useEffect(() => {
     if (!projectId) return
-    fetchTimeline(true)
-  }, [projectId, fetchTimeline])
-
-  useEffect(() => {
-    if (!projectId) return
-    const updateCooldown = () => setCooldownRemaining(timeRemaining('deadline', projectId))
+    const updateCooldown = () => setCooldownRemaining(timeRemaining('summary', projectId))
     updateCooldown()
     const interval = window.setInterval(updateCooldown, 1000)
     return () => window.clearInterval(interval)
@@ -105,9 +133,10 @@ export default function TimelineWorkspace() {
 
   const handleRefreshTimeline = async () => {
     if (!projectId) return
-    setCooldown('deadline', projectId)
-    setCooldownRemaining(timeRemaining('deadline', projectId))
-    await fetchTimeline(false, true)
+    await fetchInsightsBundle(projectId, true)
+    setCooldown('summary', projectId)
+    setCooldownRemaining(timeRemaining('summary', projectId))
+    showToast('Refreshing timeline insights...', 'success')
   }
 
   const events = useMemo(() => {
@@ -164,6 +193,95 @@ export default function TimelineWorkspace() {
   const check = timelineData?.check
   const monthTitle = calendarDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
 
+  // Render loading state only on initial load; otherwise show last-known data or fallback
+  if (loading) {
+    return (
+      <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6 animate-fade-in">
+        <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+          <div>
+            <h2 className="text-3xl font-bold text-[#131b2e]">Project Timeline</h2>
+            <p className="text-base text-[#515f74] mt-1">Generating timeline insights...</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="material-symbols-outlined text-lg animate-spin">progress_activity</span>
+            <span className="text-sm font-semibold text-[#515f74]">Loading...</span>
+          </div>
+        </div>
+
+        <section className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm p-6 overflow-hidden">
+          <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between mb-8">
+            <div>
+              <h3 className="text-2xl font-semibold text-[#131b2e]">Flow Timeline Chart</h3>
+              <p className="text-sm text-[#515f74] mt-1">Generated from project dates, task due dates, and timeline milestones.</p>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-dashed border-[#c7c4d8] bg-[#faf8ff] p-6 text-sm text-[#515f74]">
+            Add task due dates to generate the project flow timeline.
+          </div>
+        </section>
+
+        <div className="flex flex-col gap-6">
+          <section className="flex-1 bg-white rounded-xl border border-[#c7c4d8] shadow-sm overflow-hidden">
+            <div className="flex flex-col gap-4 border-b border-[#e2e7ff] p-6 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="text-2xl font-semibold text-[#131b2e]">Loading Calendar...</h3>
+                <p className="text-sm text-[#515f74] mt-1">Calendar markers update from the timeline agent every 12 hours.</p>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    )
+  }
+
+  // Fallback: if bundle was explicitly marked unavailable, use local fallback
+  if (timelineUnavailable) {
+    const fallback = buildFallbackTimeline(project, upcomingDeadlines)
+    if (fallback) {
+      // Use fallback without triggering a re-render loop
+      return (
+        <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6 animate-fade-in">
+          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+            <div>
+              <h2 className="text-3xl font-bold text-[#131b2e]">Project Timeline</h2>
+              <p className="text-base text-[#515f74] mt-1">{project?.name || 'Current project'} timeline, task dates, and milestone record.</p>
+            </div>
+          </div>
+
+          <section className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm p-6 overflow-hidden">
+            <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between mb-8">
+              <div>
+                <h3 className="text-2xl font-semibold text-[#131b2e]">Flow Timeline Chart</h3>
+                <p className="text-sm text-[#515f74] mt-1">Generated from project dates, task due dates, and timeline milestones.</p>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-dashed border-[#c7c4d8] bg-[#faf8ff] p-6 text-sm text-[#515f74]">
+              Add task due dates to generate the project flow timeline.
+            </div>
+          </section>
+
+          <div className="flex flex-col gap-6">
+            <section className="flex-1 bg-white rounded-xl border border-[#c7c4d8] shadow-sm overflow-hidden">
+              <div className="flex flex-col gap-4 border-b border-[#e2e7ff] p-6 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h3 className="text-2xl font-semibold text-[#131b2e]">{monthTitle}</h3>
+                  <p className="text-sm text-[#515f74] mt-1">Calendar markers update from the timeline agent every 12 hours.</p>
+                </div>
+                <div className="flex items-center gap-2 rounded-lg border border-[#c7c4d8] bg-[#f2f3ff] p-1">
+                  <button onClick={() => setMonthOffset(prev => prev - 1)} className="p-2 hover:bg-[#eaedff] rounded-md transition-colors" aria-label="Previous month"><span className="material-symbols-outlined text-sm">chevron_left</span></button>
+                  <span className="px-4 py-2 text-sm font-semibold text-[#131b2e]">{monthTitle}</span>
+                  <button onClick={() => setMonthOffset(prev => prev + 1)} className="p-2 hover:bg-[#eaedff] rounded-md transition-colors" aria-label="Next month"><span className="material-symbols-outlined text-sm">chevron_right</span></button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      )
+    }
+  }
+
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6 animate-fade-in">
       <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
@@ -173,7 +291,7 @@ export default function TimelineWorkspace() {
         </div>
         <button onClick={handleRefreshTimeline} disabled={loading || cooldownRemaining > 0 || dailyRemaining === 0} className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
           <span className={`material-symbols-outlined text-lg ${loading ? 'animate-spin' : ''}`}>{loading ? 'progress_activity' : 'sync'}</span>
-          {loading ? 'Refreshing...' : (cooldownRemaining > 0 ? formatCooldown(cooldownRemaining) : 'Refresh Timeline')}
+          {loading ? 'Refreshing...' : (cooldownRemaining > 0 ? formatCooldown(cooldownRemaining) : 'Refresh Insights')}
         </button>
       </div>
 

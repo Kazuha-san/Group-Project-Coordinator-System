@@ -51,7 +51,7 @@ async def lifespan(app: FastAPI):
                 poll_project_bottlenecks, poll_project_deadlines, 
                 poll_project_summaries, rebuild_all_project_memories, 
                 poll_project_health, verify_pending_completions,
-                refresh_all_tokens
+                refresh_all_tokens, poll_all_insight_bundles
             )
             scheduler.add_job(rebuild_all_project_memories,  CronTrigger(hour=0,  minute=0), id="memory_rebuild")
             scheduler.add_job(poll_all_projects,              CronTrigger(hour=2,  minute=0), id="github_drive_poll")
@@ -62,6 +62,7 @@ async def lifespan(app: FastAPI):
             scheduler.add_job(poll_project_summaries,         CronTrigger(hour=18, minute=0), id="summary_poll")
             scheduler.add_job(verify_pending_completions,     CronTrigger(hour=22, minute=0), id="verify_completions")
             scheduler.add_job(refresh_all_tokens, CronTrigger(day_of_week="mon", hour=0, minute=0), id="weekly_token_refresh")
+            scheduler.add_job(poll_all_insight_bundles,       CronTrigger(hour="*/12", minute=0), id="insights_bundle_poll")
             scheduler.start()
     try:
         yield

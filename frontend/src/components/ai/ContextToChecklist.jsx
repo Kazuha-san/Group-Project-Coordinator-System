@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react'
-import { aiApi, getToken } from '@/services/api'
+import { aiApi, getToken, parseApiError } from '@/services/api'
 import { getDailyRemaining } from '@/lib/dailyLimit'
 
 // ─── Context-to-Checklist Component ─────────────────────────────────────────────
@@ -69,7 +69,10 @@ export default function ContextToChecklist({ projectId, userId, selectedTask, on
         body: JSON.stringify({ raw_input: rawInput }),
       })
 
-      if (!response.ok) throw new Error(await response.text())
+      if (!response.ok) {
+        const errorText = await parseApiError(response)
+        throw new Error(errorText)
+      }
 
       const data = await response.json()
       const text = data.text || ''

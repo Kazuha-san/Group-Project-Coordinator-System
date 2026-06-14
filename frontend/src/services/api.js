@@ -61,6 +61,34 @@ export async function apiFetch(url, options = {}) {
   }
 }
 
+export async function parseApiError(response) {
+  const statusFallback = `Request failed: ${response.status}`
+  let text
+  try {
+    text = await response.text()
+  } catch (_) {
+    return statusFallback
+  }
+
+  if (!text) {
+    return statusFallback
+  }
+
+  try {
+    const data = JSON.parse(text)
+    if (data && typeof data === 'object') {
+      if (typeof data.detail === 'string') return data.detail
+      if (typeof data.message === 'string') return data.message
+      if (typeof data.error === 'string') return data.error
+      return JSON.stringify(data)
+    }
+  } catch (_) {
+    // not JSON
+  }
+
+  return text
+}
+
 function getRequestKey(path, options = {}) {
   const method = (options.method || 'GET').toUpperCase()
   return `${method}:${path}:${options.body || ''}`
@@ -473,6 +501,11 @@ export const aiApi = {
     }
     const response = await request(`/api/agents/leader-next-step/${projectId}`, { timeoutMs: 30000 })
     incrementDailyUsage(projectId)
+    return response
+  },
+
+  async getInsightsBundle(projectId, force = false) {
+    const response = await request(`/api/agents/insights/${projectId}${force ? '?force=true' : ''}`, { timeoutMs: 45000 })
     return response
   },
 

@@ -399,6 +399,9 @@ async def get_summary(
         if task_count == 0:
             return JSONResponse(content={"summary": "No tasks have been added to this project yet. Add tasks to generate a summary."})
 
+        if summary_type == "member":
+            check_and_deduct(current_user["user_id"], "member_summary", "member")
+
         result = await asyncio.wait_for(
             run_summary_agent(
                 project_id,
@@ -558,7 +561,8 @@ async def get_token_balance(project_id: str, current_user: dict = Depends(get_cu
     }
 
 @router.get("/insights/{project_id}")
-async def get_insights_bundle(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
+@limiter.limit("10/hour")
+async def get_insights_bundle(request: Request, project_id: str, current_user: dict = Depends(get_current_user), force: bool = Query(False)):
     from app.core.insights_bundle import get_or_build_bundle
-    bundle = await get_or_build_bundle(project_id)
+    bundle = await get_or_build_bundle(project_id, force=force)
     return bundle
