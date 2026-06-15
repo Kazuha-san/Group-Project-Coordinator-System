@@ -8,6 +8,8 @@ export default function UserDropdown({ user }) {
   const [open, setOpen] = useState(false)
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
+  const [showFeedback, setShowFeedback] = useState(false)
+  const FEEDBACK_FORM_URL = 'https://YOUR_GOOGLE_FORM_LINK_HERE'
   const navigate = useNavigate()
   const { logout } = useApp()
 
@@ -102,6 +104,18 @@ export default function UserDropdown({ user }) {
 
             <div className="h-px bg-[#f1f5f9] mx-3 my-1" />
 
+            <div className="px-3 pb-1">
+              <button
+                onClick={() => { setOpen(false); setShowFeedback(true) }}
+                className="w-full flex items-center gap-2.5 p-2 rounded-lg hover:bg-[#f8fafc] transition-colors group"
+              >
+                <div className="w-7 h-7 rounded-md bg-[#fef9c3] flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-[18px] text-[#ca8a04]">rate_review</span>
+                </div>
+                <span className="text-sm text-[#475569] group-hover:text-[#1e293b]">Give Feedback</span>
+              </button>
+            </div>
+
             <div className="px-3 pb-3 pt-1">
               <button
                 onClick={() => {
@@ -118,6 +132,51 @@ export default function UserDropdown({ user }) {
             </div>
           </div>
         </>,
+        document.body
+      )}
+
+      {showFeedback && createPortal(
+        <div
+          className="fixed inset-0 z-[9999] bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowFeedback(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-white border border-[#e2e8f0] shadow-2xl p-6"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#fef9c3] flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-[#ca8a04]">rate_review</span>
+                </div>
+                <div>
+                  <h3 className="text-base font-semibold text-[#1e293b]">Share your feedback</h3>
+                  <p className="text-xs text-[#94a3b8] mt-0.5">Takes less than 2 minutes</p>
+                </div>
+              </div>
+              <button onClick={() => setShowFeedback(false)} className="text-[#94a3b8] hover:text-[#475569] transition-colors">
+                <span className="material-symbols-outlined text-[20px]">close</span>
+              </button>
+            </div>
+
+            <p className="text-sm text-[#475569] mb-5 leading-relaxed">
+              We'd love to hear what's working, what's not, and what you'd like to see next. Your input directly shapes the next version.
+            </p>
+
+            <a
+              href={FEEDBACK_FORM_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-[#4f46e5] hover:bg-[#3525cd] text-white text-sm font-semibold rounded-xl transition-colors"
+              onClick={() => setShowFeedback(false)}
+            >
+              <span className="material-symbols-outlined text-[18px]">open_in_new</span>
+              Open Feedback Form
+            </a>
+
+            <p className="text-xs text-[#94a3b8] text-center mt-3">Opens in a new tab</p>
+          </div>
+        </div>,
         document.body
       )}
 
