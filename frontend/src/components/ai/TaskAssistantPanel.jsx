@@ -10,6 +10,7 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react'
+import { useApp } from '@/contexts/AppContext'
 import { aiApi, getToken, API_BASE_URL, parseApiError } from '@/services/api'
 
 // ─── helpers ────────────────────────────────────────────────────────────────

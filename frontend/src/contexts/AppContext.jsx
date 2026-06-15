@@ -1194,8 +1194,15 @@ function AppProvider({ children }) {
   // Lightweight polling for notification unread badge (every 60s)
   useEffect(() => {
     if (!user?.id || isDevBypassSession()) return
-    const interval = setInterval(refreshUnreadNotifications, 60000)
-    refreshUnreadNotifications()
+    const interval = setInterval(async () => {
+      const newCount = await refreshUnreadNotifications();
+      setServerUnreadCount(prev => (prev !== newCount ? newCount : prev));
+    }, 30000);
+    // Fire once immediately
+    (async () => {
+      const initCount = await refreshUnreadNotifications();
+      setServerUnreadCount(prev => (prev !== initCount ? initCount : prev));
+    })();
     return () => clearInterval(interval)
   }, [user?.id, refreshUnreadNotifications])
 

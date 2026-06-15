@@ -580,9 +580,6 @@ async def get_token_balance(project_id: str, current_user: dict = Depends(get_cu
     user_id = current_user["user_id"]
     role_row = db.table("project_members").select("role").eq("project_id", project_id).eq("user_id", user_id).maybe_single().execute()
     role = (role_row.data or {}).get("role", "member")
-    # Leaders have no token limits — return null so frontend hides the widget
-    if role == "leader":
-        return {"role": "leader", "usage": None}
     usage = get_usage(user_id)
     return {
         "role": role,

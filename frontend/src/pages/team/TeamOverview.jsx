@@ -130,7 +130,7 @@ export default function TeamOverview() {
   const [loadingSummary, setLoadingSummary]   = useState(false)
   const [cooldownLeft, setCooldownLeft]       = useState(0)
   const { tokenUsage } = useApp()
-  const dailyRemaining = tokenUsage?.usage?.buddy_checkin?.remaining ?? 0
+  const dailyRemaining = tokenUsage?.usage?.task_summary?.remaining ?? 0
 
   // ── Derived task stats ───────────────────────────────────────────────────
   const tasks     = assignedTasksList || []
@@ -167,7 +167,7 @@ export default function TeamOverview() {
   // ── Cooldown timer ───────────────────────────────────────────────────────
   useEffect(() => {
     if (!projectId) return
-    const update = () => setCooldownLeft(timeRemaining('summary', projectId))
+    const update = () => setCooldownLeft(timeRemaining('member_summary', projectId))
     update()
     const t = setInterval(update, 1000)
     return () => clearInterval(t)
@@ -181,8 +181,8 @@ export default function TeamOverview() {
       return
     }
     setLoadingSummary(true)
-    setCooldown('summary', projectId)
-    setCooldownLeft(timeRemaining('summary', projectId))
+    setCooldown('member_summary', projectId)
+    setCooldownLeft(timeRemaining('member_summary', projectId))
     try {
       const res = await aiApi.getSummary(projectId, { summaryType: 'member' })
       setTaskSummaries(res.task_summaries || [])

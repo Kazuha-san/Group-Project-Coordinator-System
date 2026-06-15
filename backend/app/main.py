@@ -118,7 +118,22 @@ app.add_middleware(
 
 # Attach SlowAPI limiter and exception handler to the app
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+# Custom RateLimitExceeded handler that returns CORS headers
+@app.exception_handler(RateLimitExceeded)
+async def custom_rate_limit_handler(request: Request, exc: RateLimitExceeded):
+    response = JSONResponse(
+        status_code=429,
+        content={"detail": "Too many requests. Please try again in a moment."},
+    )
+    origin = request.headers.get("origin")
+    if origin:
+        if "*" in allow_origins or origin in allow_origins:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Access-Control-Allow-Credentials"] = "true"
+    elif "*" in allow_origins:
+        response.headers["Access-Control-Allow-Origin"] = "*"
+    return response
 
 
 @app.exception_handler(Exception)

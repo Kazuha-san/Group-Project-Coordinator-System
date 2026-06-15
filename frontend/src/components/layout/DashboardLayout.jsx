@@ -9,7 +9,7 @@ import TokenWidget from '@/components/common/TokenWidget'
 import { useApp } from '@/contexts/AppContext'
 
 export default function DashboardLayout({ children, title = 'Nexus', navItems = [], projectName = '', headerActions = null }) {
-  const { user: currentUser, unreadWhisperCount, unreadInboxCount, fetchInbox } = useApp()
+  const { user: currentUser, unreadWhisperCount, unreadInboxCount, fetchInbox, tokenUsage } = useApp()
   const safeUser = currentUser || { initials: '??', name: 'Team Member', role: 'Member' }
   const navigate = useNavigate()
   const location = useLocation()
@@ -113,7 +113,7 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
           </div>
           <div className="my-3 -mx-4 border-t border-[#94a3b8]" />
           <div className="flex justify-start">
-            <TokenWidget projectId={projectId} collapsed={collapsed} />
+            <TokenWidget projectId={projectId} collapsed={collapsed} tokenUsage={tokenUsage} />
           </div>
         </div>
       </aside>

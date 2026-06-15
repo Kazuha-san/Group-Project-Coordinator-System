@@ -1,23 +1,24 @@
-import { useState, useRef, useCallback } from 'react'
+import React, { useState, useRef, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function getDotColor(tokenUsage) {
+  // Return light variant colors for the outline only
   if (!tokenUsage || tokenUsage.role !== 'member' || !tokenUsage.usage) {
-    return 'var(--color-success)'
+    return 'var(--color-success-light)'
   }
 
   const agents = tokenUsage.usage
   const remainingRatios = Object.values(agents).map(agent => agent.remaining / agent.limit)
-
   const minRatio = Math.min(...remainingRatios)
 
-  if (minRatio === 0) return 'var(--color-error)'
-  if (minRatio < 0.5) return 'var(--color-warning)'
-
-  return 'var(--color-success)'
+  if (minRatio === 0) return 'var(--color-error-light)'
+  if (minRatio < 0.5) return 'var(--color-warning-light)'
+  return 'var(--color-success-light)'
 }
+
+
 
 function getAgentLabel(agentKey) {
   const labels = {
@@ -117,34 +118,38 @@ function TokenPopover({ tokenUsage, coords, onClose }) {
  *   tokenUsage – object | null (from AppContext)
  *   collapsed  – bool (sidebar collapsed state)
  */
-export default function TokenWidget({ tokenUsage, collapsed }) {
-  const [open, setOpen] = useState(false)
-  const [coords, setCoords] = useState({ bottom: 0, left: 0 })
-  const triggerRef = useRef(null)
+function TokenWidget({ tokenUsage, collapsed }) {
+  const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState({ bottom: 0, left: 0 });
+  const triggerRef = useRef(null);
 
-  // ── Only render for members with usage data ──
-  if (!tokenUsage || tokenUsage.role !== 'member' || !tokenUsage.usage) {
-    return null
-  }
+  const isTeamView = window.location.pathname.includes('/team');
+  const simulatedRole = isTeamView ? 'member' : (tokenUsage?.role || 'member');
 
   // ── Compute popover position ──
   const handleOpen = useCallback(() => {
     if (triggerRef.current) {
-      const rect = triggerRef.current.getBoundingClientRect()
-      const width = 320
+      const rect = triggerRef.current.getBoundingClientRect();
+      const width = 320;
       const left = Math.min(
         Math.max(rect.left + rect.width / 2 - width / 2, 12),
         window.innerWidth - width - 12
-      )
+      );
       setCoords({
         bottom: window.innerHeight - rect.top + 12,
         left,
-      })
+      });
     }
-    setOpen(true)
-  }, [])
+    setOpen(true);
+  }, []);
 
-  const dotColor = getDotColor(tokenUsage)
+  // Memoised dot colour
+  const dotColor = useMemo(() => getDotColor(tokenUsage), [tokenUsage]);
+
+  // ── Only render for members with usage data ──
+  if (!tokenUsage || simulatedRole !== 'member' || !tokenUsage.usage) {
+    return null;
+  }
 
   return (
     <>
@@ -154,8 +159,8 @@ export default function TokenWidget({ tokenUsage, collapsed }) {
           onClick={handleOpen}
           title="AI Credits"
           aria-label="View AI credit balance"
-          className="w-5 h-5 rounded-full border-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3525cd]/40"
-          style={{ borderColor: dotColor, backgroundColor: dotColor }}
+          className="w-5 h-5 rounded-full border-4 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3525cd]/40"
+          style={{ borderColor: dotColor, backgroundColor: 'transparent' }}
         />
         {!collapsed && (
           <span className="text-xs font-semibold text-[#475569] whitespace-nowrap">AI Credits</span>
@@ -170,5 +175,7 @@ export default function TokenWidget({ tokenUsage, collapsed }) {
         />
       )}
     </>
-  )
+  );
 }
+
+export default React.memo(TokenWidget);

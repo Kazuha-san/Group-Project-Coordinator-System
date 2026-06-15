@@ -122,12 +122,15 @@ export default function TimelineWorkspace() {
   const timelineUnavailable = timelineData?.status === 'unavailable' || timelineData?.error
 
   useEffect(() => {
-    if (!projectId) return
-    const updateCooldown = () => setCooldownRemaining(timeRemaining('summary', projectId))
-    updateCooldown()
-    const interval = window.setInterval(updateCooldown, 1000)
-    return () => window.clearInterval(interval)
-  }, [projectId])
+    if (!projectId) return;
+    const updateCooldown = () => {
+      const newVal = timeRemaining('summary', projectId);
+      setCooldownRemaining(prev => (prev !== newVal ? newVal : prev));
+    };
+    updateCooldown();
+    const interval = window.setInterval(updateCooldown, 5000); // update every 5 seconds
+    return () => window.clearInterval(interval);
+  }, [projectId]);
 
   useEffect(() => {
     if (!projectId) return
@@ -136,10 +139,10 @@ export default function TimelineWorkspace() {
     const lastFetch = localStorage.getItem(lastKey)
     const shouldAutoRefresh = !lastFetch || (Date.now() - parseInt(lastFetch, 10)) >= TWENTY_FOUR_HOURS
     if (shouldAutoRefresh) {
-      handleRefreshTimeline()
+      fetchInsightsBundle(projectId, false).catch(() => {})
       localStorage.setItem(lastKey, Date.now().toString())
     }
-  }, [projectId])
+  }, [projectId, fetchInsightsBundle])
 
   const handleRefreshTimeline = async () => {
     if (!projectId) return

@@ -50,6 +50,10 @@ class ConflictMessageRequest(BaseModel):
     kind: Literal['message', 'resolution', 'accept', 'send_back'] = 'message'
 
 
+def _first_row(result) -> dict | None:
+    return result.data[0] if result.data else None
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -523,6 +527,17 @@ async def raise_conflict(body: RaiseConflictRequest, current_user: dict = Depend
             "generated_at": _utc_now_iso(),
             "error": str(exc),
         }
+        try:
+            db.table("ai_outputs").insert(
+                {
+                    "id": str(uuid.uuid4()),
+                    "project_id": body.project_id,
+                    "type": "summary",
+                    "content": ai_output_payload,
+                }
+            ).execute()
+        except Exception as db_exc:
+            print("Failed to save fallback AI output:", db_exc)
 
     leader = users.get(project.get("leader_id")) or {}
     raiser_name = (users.get(body.raised_by) or {}).get("name", "Unknown")

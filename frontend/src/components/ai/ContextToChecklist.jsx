@@ -1,4 +1,5 @@
 import { useState, useCallback } from 'react'
+import { useApp } from '@/contexts/AppContext'
 import { aiApi, getToken, parseApiError } from '@/services/api'
 
 // ─── Context-to-Checklist Component ─────────────────────────────────────────────

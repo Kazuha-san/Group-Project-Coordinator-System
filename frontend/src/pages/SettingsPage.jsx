@@ -323,7 +323,7 @@ export default function SettingsPage() {
                 <span className="material-symbols-outlined">palette</span>Appearance
               </button>
               <button className={`nav-btn ${activeTab === 'connectors' ? 'active' : ''}`} onClick={() => switchTab('connectors')}>
-                <span className="material-symbols-outlined">lock</span>Passwords & sign-in
+                <span className="material-symbols-outlined">lock</span>Security
               </button>
               {!isProd && (
                 <button
@@ -478,7 +478,7 @@ export default function SettingsPage() {
               {/* ── CONNECTORS ── */}
               {activeTab === 'connectors' && (
                 <div className="settings-card">
-                  <p className="sec-head">Passwords & sign-in</p>
+                  <p className="sec-head">Security</p>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 20 }}>
                     <button className="btn-primary" onClick={() => setShowPasswordModal(true)}>Update password</button>
 
