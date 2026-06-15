@@ -483,12 +483,21 @@ async def raise_conflict(body: RaiseConflictRequest, current_user: dict = Depend
     project_context = _get_project_context(body.project_id)
 
     # Start background AI analysis - fire and forget so the endpoint returns quickly
-    asyncio.create_task(_run_and_store_conflict_ai(
+    task = asyncio.create_task(_run_and_store_conflict_ai(
         conflict_id=conflict_id,
         conflict_for_ai=conflict_for_ai,
         project_context=project_context,
         project_id=body.project_id,
     ))
+    # Add done callback to capture exceptions in background task
+    def _handle_task_exception(t):
+        try:
+            t.result()
+        except Exception as exc:
+            logger = logging.getLogger(__name__)
+            import traceback
+            logger.error("CONFLICT AI BACKGROUND TASK FAILED: %s\n%s", exc, traceback.format_exc())
+    task.add_done_callback(_handle_task_exception)
 
     leader = users.get(project.get("leader_id")) or {}
     raiser_name = (users.get(body.raised_by) or {}).get("name", "Unknown")
