@@ -4,18 +4,17 @@ import { createPortal } from 'react-dom'
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function getDotColor(tokenUsage) {
-  // Return light variant colors for the outline only
   if (!tokenUsage || tokenUsage.role !== 'member' || !tokenUsage.usage) {
-    return 'var(--color-success-light)'
+    return '#1a6b3c' // dark green as fallback
   }
 
   const agents = tokenUsage.usage
   const remainingRatios = Object.values(agents).map(agent => agent.remaining / agent.limit)
   const minRatio = Math.min(...remainingRatios)
 
-  if (minRatio === 0) return 'var(--color-error-light)'
-  if (minRatio < 0.5) return 'var(--color-warning-light)'
-  return 'var(--color-success-light)'
+  if (minRatio === 0) return '#ffdad6' // light red (error container)
+  if (minRatio < 0.5) return '#ffdeaa' // light yellow (warning container)
+  return '#d3f4e2' // light green (success container)
 }
 
 
@@ -57,7 +56,6 @@ function TokenPopover({ tokenUsage, coords, onClose }) {
         <div className="px-4 pt-4 pb-3">
           <div className="flex items-center justify-between mb-3">
             <span className="text-sm font-semibold">Token Usage</span>
-            <span className="material-symbols-outlined text-[18px] text-[#64748b]">tune</span>
           </div>
 
           <div className="space-y-3">
@@ -66,12 +64,12 @@ function TokenPopover({ tokenUsage, coords, onClose }) {
               const pct = limit > 0 ? (used / limit) * 100 : 0
               const isDepleted = remaining === 0
               const barColor = isDepleted
-                ? 'var(--color-error)'
+                ? 'var(--color-error-container)'
                 : remaining > limit * 0.5
-                  ? 'var(--color-success)'
+                  ? 'var(--color-success-container)'
                   : remaining > limit * 0.2
-                    ? 'var(--color-warning)'
-                    : 'var(--color-error)'
+                    ? 'var(--color-warning-container)'
+                    : 'var(--color-error-container)'
 
               return (
                 <div key={key}>
