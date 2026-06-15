@@ -178,7 +178,7 @@ function GenerateStepsMode({ projectId, userId, selectedTask, onTodosGenerated, 
       setDone(true)
       
       // Refresh token usage after AI call
-      fetchTokenUsage(projectId).catch(() {})
+      fetchTokenUsage(projectId).catch(() => {})
     } catch (err) {
       if (err.name !== 'AbortError') {
         setError(err.message || 'Failed to generate suggestions.')
