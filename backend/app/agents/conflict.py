@@ -179,7 +179,7 @@ async def analyze_conflict(conflict: dict, project_context: dict, thread_context
     all_conflicts_data = all_conflicts.data or []
     patterns = analyze_conflict_patterns(all_conflicts_data)
     
-    parsed = await safe_generate_json(FLASH_MODEL, prompt, flash_config, fallback={})
+    parsed = await safe_generate_json(FLASH_MODEL, prompt, flash_config, fallback={}, timeout=55.0)
 
     if not isinstance(parsed, dict):
         parsed = {}
