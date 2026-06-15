@@ -129,7 +129,7 @@ export default function TeamOverview() {
   const [taskSummaries, setTaskSummaries]     = useState([])
   const [loadingSummary, setLoadingSummary]   = useState(false)
   const [cooldownLeft, setCooldownLeft]       = useState(0)
-  const { tokenUsage } = useApp()
+  const { tokenUsage, fetchTokenUsage } = useApp()
   const dailyRemaining = tokenUsage?.usage?.task_summary?.remaining ?? 0
 
   // ── Derived task stats ───────────────────────────────────────────────────
@@ -187,13 +187,16 @@ export default function TeamOverview() {
       const res = await aiApi.getSummary(projectId, { summaryType: 'member' })
       setTaskSummaries(res.task_summaries || [])
       showToast('Personal summary generated!', 'success')
+      
+      // Refresh token usage after AI call
+      fetchTokenUsage(projectId).catch(() => {})
     } catch (err) {
       const message = err?.message || 'Failed to generate summary.'
       showToast(message, 'error')
     } finally {
       setLoadingSummary(false)
     }
-  }, [projectId, loadingSummary, cooldownLeft, showToast])
+  }, [projectId, loadingSummary, cooldownLeft, showToast, fetchTokenUsage])
 
   // ─────────────────────────────────────────────────────────────────────────
   return (
