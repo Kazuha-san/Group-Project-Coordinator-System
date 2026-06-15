@@ -32,7 +32,7 @@ function writeCache(projectId, userId, message) {
 }
 
 export default function TaskBuddy({ projectId, userId }) {
-  const { kanbanColumns, user } = useApp()
+  const { kanbanColumns, user, fetchTokenUsage } = useApp()
 
   const taskTodoMap = useMemo(() => {
     try { return JSON.parse(localStorage.getItem(TASK_TODOS_KEY) || '{}') }
@@ -102,6 +102,9 @@ export default function TaskBuddy({ projectId, userId }) {
 
       setMessage(final)
       writeCache(projectId, userId, final)
+      
+      // Refresh token usage after AI call
+      fetchTokenUsage(projectId).catch(() => {})
     } catch (err) {
       setError(err.message || 'Could not generate a check-in right now.')
       setMessage(previousMessage)

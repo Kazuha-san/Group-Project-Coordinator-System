@@ -100,7 +100,7 @@ function NoTaskBanner() {
 
 // ─── MODE A — Generate Steps ─────────────────────────────────────────────────
 
-function GenerateStepsMode({ projectId, userId, selectedTask, onTodosGenerated, dailyRemaining }) {
+function GenerateStepsMode({ projectId, userId, selectedTask, onTodosGenerated, dailyRemaining, fetchTokenUsage }) {
   const [focus, setFocus] = useState('')
   const [streamText, setStreamText] = useState('')
   const [parsedSteps, setParsedSteps] = useState([])
@@ -176,6 +176,9 @@ function GenerateStepsMode({ projectId, userId, selectedTask, onTodosGenerated, 
         setParsedSteps(steps)
       }
       setDone(true)
+      
+      // Refresh token usage after AI call
+      fetchTokenUsage(projectId).catch(() {})
     } catch (err) {
       if (err.name !== 'AbortError') {
         setError(err.message || 'Failed to generate suggestions.')
@@ -291,7 +294,7 @@ function GenerateStepsMode({ projectId, userId, selectedTask, onTodosGenerated, 
 
 // ─── MODE B — Context to Steps ───────────────────────────────────────────────
 
-function ContextToStepsMode({ projectId, userId, selectedTask, onTodosGenerated, dailyRemaining }) {
+function ContextToStepsMode({ projectId, userId, selectedTask, onTodosGenerated, dailyRemaining, fetchTokenUsage }) {
   const [rawInput, setRawInput] = useState('')
   const [previewItems, setPreviewItems] = useState([])
   const [cleanedItems, setCleanedItems] = useState([])
@@ -348,12 +351,15 @@ function ContextToStepsMode({ projectId, userId, selectedTask, onTodosGenerated,
 
       setCleanedItems(steps)
       setShowCleaned(true)
+      
+      // Refresh token usage after AI call
+      fetchTokenUsage(projectId).catch(() => {})
     } catch (err) {
       setError(err.message || 'Could not clean the list with AI.')
     } finally {
       setLoading(false)
     }
-  }, [projectId, userId, selectedTask, previewItems, rawInput, dailyRemaining])
+  }, [projectId, userId, selectedTask, previewItems, rawInput, dailyRemaining, fetchTokenUsage])
 
   const handleAddItems = useCallback((items) => {
     if (!selectedTask?.id || items.length === 0) return
@@ -481,12 +487,12 @@ function ContextToStepsMode({ projectId, userId, selectedTask, onTodosGenerated,
 
 export default function TaskAssistantPanel({ projectId, userId, selectedTask, onTodosGenerated }) {
   const [mode, setMode] = useState('generate') // 'generate' | 'context'
-  const { tokenUsage } = useApp()
+  const { tokenUsage, fetchTokenUsage } = useApp()
   const stepRemaining = tokenUsage?.usage?.step_generator?.remaining ?? 0
   const contextRemaining = tokenUsage?.usage?.context_to_checklist?.remaining ?? 0
   const dailyRemaining = Math.min(stepRemaining, contextRemaining)
 
-  const sharedProps = { projectId, userId, selectedTask, onTodosGenerated, dailyRemaining }
+  const sharedProps = { projectId, userId, selectedTask, onTodosGenerated, dailyRemaining, fetchTokenUsage }
 
   return (
     <div className="space-y-0">
