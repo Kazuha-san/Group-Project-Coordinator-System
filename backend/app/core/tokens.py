@@ -34,13 +34,17 @@ def get_usage(user_id: str) -> Dict[str, Any]:
     Returns a dict: { agent_name: { used: int, limit: int, remaining: int } }
     """
     today = _today_key()
-    rows = (
-        db.table("user_ai_usage")
-        .select("*")
-        .eq("user_id", user_id)
-        .eq("date", today)
-        .execute()
-    ).data or []
+    try:
+        result = (
+            db.table("user_ai_usage")
+            .select("*")
+            .eq("user_id", user_id)
+            .eq("date", today)
+            .execute()
+        )
+        rows = result.data if result and result.data else []
+    except Exception:
+        rows = []
 
     by_agent = {r["agent_name"]: r["call_count"] for r in rows}
 
@@ -73,15 +77,19 @@ def check_and_increment(user_id: str, agent_name: str) -> None:
     today = _today_key()
 
     # Fetch current count
-    row = (
-        db.table("user_ai_usage")
-        .select("call_count")
-        .eq("user_id", user_id)
-        .eq("agent_name", agent_name)
-        .eq("date", today)
-        .maybe_single()
-        .execute()
-    ).data
+    try:
+        result = (
+            db.table("user_ai_usage")
+            .select("call_count")
+            .eq("user_id", user_id)
+            .eq("agent_name", agent_name)
+            .eq("date", today)
+            .maybe_single()
+            .execute()
+        )
+        row = result.data if result and result.data else None
+    except Exception:
+        row = None
 
     current = row["call_count"] if row else 0
 
@@ -112,14 +120,18 @@ def check_cooldown(user_id: str, agent_name: str) -> None:
         return
 
     cooldown = AGENT_COOLDOWNS_SECONDS[agent_name]
-    row = (
-        db.table("agent_cooldowns")
-        .select("*")
-        .eq("user_id", user_id)
-        .eq("agent_name", agent_name)
-        .maybe_single()
-        .execute()
-    ).data
+    try:
+        result = (
+            db.table("agent_cooldowns")
+            .select("*")
+            .eq("user_id", user_id)
+            .eq("agent_name", agent_name)
+            .maybe_single()
+            .execute()
+        )
+        row = result.data if result and result.data else None
+    except Exception:
+        row = None
 
     if row:
         last_called_str = row["last_called_at"]
