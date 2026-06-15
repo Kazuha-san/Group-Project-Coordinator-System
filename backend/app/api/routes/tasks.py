@@ -94,10 +94,25 @@ def _ensure_can_update_task(task: dict, project: dict, current_user: dict):
 
 # ── Routes ────────────────────────────────────────────────────────────────────
 
+def _ensure_project_member(project_id: str, user_id: str) -> None:
+    result = (
+        db.table("project_members")
+        .select("role")
+        .eq("project_id", project_id)
+        .eq("user_id", user_id)
+        .maybe_single()
+        .execute()
+    )
+    membership = result.data or {}
+    if not membership:
+        raise HTTPException(status_code=403, detail="You are not a member of this project")
+
+
 @router.get("/project/{project_id}")
 @limiter.limit("60/minute")
 async def get_project_tasks(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
     """Fetch all tasks for a given project."""
+    _ensure_project_member(project_id, current_user["user_id"])
     tasks_res = (
         db.table("tasks")
         .select("*, users(id, name, avatar_url)")
@@ -116,7 +131,31 @@ async def create_task(request: Request, body: CreateTaskRequest, current_user: d
     Insert a new task into Supabase (status='todo') and send a Gmail
     notification to the assigned user.
     """
-    # 1. Validate status values aren't needed — we always set 'todo' on create.
+    # 1. Check authorization: user must be leader OR admin OR have can_review=true
+    project_result = (
+        db.table("projects")
+        .select("leader_id")
+        .eq("id", body.project_id)
+        .maybe_single()
+        .execute()
+    )
+    project = project_result.data or {}
+    leader_id = project.get("leader_id")
+    
+    member_row = (
+        db.table("project_members")
+        .select("role, can_review")
+        .eq("project_id", body.project_id)
+        .eq("user_id", current_user["user_id"])
+        .maybe_single()
+        .execute()
+    )
+    member_data = member_row.data or {}
+    user_role = member_data.get("role")
+    user_can_review = member_data.get("can_review", False)
+    
+    if current_user["user_id"] != leader_id and user_role != "admin" and not user_can_review:
+        raise HTTPException(status_code=403, detail="Only the project leader or an authorized reviewer can create tasks")
 
     # 2. Insert task
     task_id = str(uuid.uuid4())

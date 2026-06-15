@@ -400,6 +400,18 @@ async def raise_conflict(body: RaiseConflictRequest, current_user: dict = Depend
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
+    # Verify user is a member of the project
+    membership = _first_row(
+        db.table("project_members")
+        .select("role")
+        .eq("project_id", body.project_id)
+        .eq("user_id", current_user["user_id"])
+        .limit(1)
+        .execute()
+    )
+    if not membership:
+        raise HTTPException(status_code=403, detail="You are not a member of this project")
+
     if body.raised_by != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="You can only raise conflicts as yourself")
 

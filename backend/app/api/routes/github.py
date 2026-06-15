@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import uuid
@@ -18,6 +19,8 @@ from github.GithubException import GithubException
 from app.core.auth import get_current_user
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -322,6 +325,7 @@ def _get_snapshot_response(project_id: str) -> dict:
 @router.get("/snapshot/{project_id}")
 @limiter.limit("30/minute")
 def get_snapshot(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
+    _ensure_project_member(project_id, current_user["user_id"])
     try:
         return _get_snapshot_response(project_id)
     except HTTPException:
@@ -334,6 +338,7 @@ def get_snapshot(request: Request, project_id: str, current_user: dict = Depends
 @router.post("/poll/{project_id}")
 @limiter.limit("3/minute")
 def poll_snapshot(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
+    _ensure_project_member(project_id, current_user["user_id"])
     try:
         return refresh_project_snapshot(project_id, force=True)
     except HTTPException:
@@ -341,3 +346,17 @@ def poll_snapshot(request: Request, project_id: str, current_user: dict = Depend
     except Exception as exc:
         logger.exception("Unexpected error polling GitHub snapshot for %s", project_id)
         raise HTTPException(status_code=502, detail=f"GitHub refresh failed: {exc}") from exc
+
+
+def _ensure_project_member(project_id: str, user_id: str) -> None:
+    result = (
+        db.table("project_members")
+        .select("role")
+        .eq("project_id", project_id)
+        .eq("user_id", user_id)
+        .maybe_single()
+        .execute()
+    )
+    membership = result.data or {}
+    if not membership:
+        raise HTTPException(status_code=403, detail="You are not a member of this project")

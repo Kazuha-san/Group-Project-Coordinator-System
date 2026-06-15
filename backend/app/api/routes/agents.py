@@ -59,6 +59,20 @@ def _is_gemini_overload(exc: Exception) -> bool:
     msg = str(exc).lower()
     return '503' in msg or 'unavailable' in msg or 'high demand' in msg or 'overloaded' in msg
 
+
+def _ensure_project_member(project_id: str, user_id: str) -> None:
+    result = (
+        db.table("project_members")
+        .select("role")
+        .eq("project_id", project_id)
+        .eq("user_id", user_id)
+        .maybe_single()
+        .execute()
+    )
+    membership = result.data or {}
+    if not membership:
+        raise HTTPException(status_code=403, detail="You are not a member of this project")
+
 @router.post("/trigger/bottleneck")
 @limiter.limit("3/minute")
 async def trigger_bottleneck(request: Request, x_trigger_secret: str = Header(None)):
@@ -120,6 +134,7 @@ async def get_health(
     force: bool = Query(False),
 ):
     """Get the latest health snapshot for a project. Optionally regenerate with force=true."""
+    _ensure_project_member(project_id, current_user["user_id"])
     try:
         if force:
             result = await asyncio.wait_for(
@@ -150,6 +165,7 @@ async def get_health(
 @router.get("/bottleneck/{project_id}")
 @limiter.limit("6/minute")
 async def get_bottlenecks(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
+    _ensure_project_member(project_id, current_user["user_id"])
     try:
         task_count_res = db.table("tasks").select("id", count="exact").eq("project_id", project_id).execute()
         task_count = task_count_res.count or 0
@@ -177,6 +193,7 @@ async def get_bottlenecks(request: Request, project_id: str, current_user: dict 
 @limiter.limit("6/minute")
 async def get_leader_next_step(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
     """Generate AI-powered next step recommendation for the project leader."""
+    _ensure_project_member(project_id, current_user["user_id"])
     try:
         task_count_res = db.table("tasks").select("id", count="exact").eq("project_id", project_id).execute()
         task_count = task_count_res.count or 0
@@ -217,6 +234,8 @@ async def stream_steps(
 ):
     if user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="You can only stream steps for yourself")
+
+    _ensure_project_member(project_id, current_user["user_id"])
 
     role_res = db.table("project_members").select("role").eq("project_id", project_id).eq("user_id", user_id).execute()
     role = role_res.data[0]["role"] if role_res.data else "developer"
@@ -269,6 +288,8 @@ async def generate_steps(
 ):
     if user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="You can only generate steps for yourself")
+
+    _ensure_project_member(project_id, current_user["user_id"])
 
     role_res = db.table("project_members").select("role").eq("project_id", project_id).eq("user_id", user_id).execute()
     role = role_res.data[0]["role"] if role_res.data else "developer"
@@ -323,6 +344,8 @@ async def generate_context_to_todos(
     if user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="You can only generate steps for yourself")
 
+    _ensure_project_member(project_id, current_user["user_id"])
+
     role_res = db.table("project_members").select("role").eq("project_id", project_id).eq("user_id", user_id).execute()
     role = role_res.data[0]["role"] if role_res.data else "developer"
     check_and_increment(user_id, "context_to_checklist")
@@ -358,6 +381,7 @@ async def generate_context_to_todos(
 @router.get("/deadline/{project_id}")
 @limiter.limit("6/minute")
 async def get_deadline(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
+    _ensure_project_member(project_id, current_user["user_id"])
     try:
         task_count_res = db.table("tasks").select("id", count="exact").eq("project_id", project_id).execute()
         task_count = task_count_res.count or 0
@@ -390,6 +414,7 @@ async def get_summary(
     summary_type: str = Query("leader"),
     current_user: dict = Depends(get_current_user),
 ):
+    _ensure_project_member(project_id, current_user["user_id"])
     try:
         if summary_type not in {"leader", "member", "leader_tasks"}:
             raise HTTPException(status_code=400, detail="summary_type must be 'leader', 'member', or 'leader_tasks'")
@@ -432,6 +457,7 @@ async def get_member_progress(
     current_user: dict = Depends(get_current_user),
 ):
     """Get per-member task progress with new 4-score breakdown."""
+    _ensure_project_member(project_id, current_user["user_id"])
     try:
         # Fetch project members with user details and role info
         members_res = (
@@ -550,6 +576,7 @@ async def get_member_progress(
 async def get_token_balance(project_id: str, current_user: dict = Depends(get_current_user)):
     from app.core.tokens import get_usage, DAILY_LIMITS
     from datetime import datetime, timezone
+    _ensure_project_member(project_id, current_user["user_id"])
     user_id = current_user["user_id"]
     role_row = db.table("project_members").select("role").eq("project_id", project_id).eq("user_id", user_id).maybe_single().execute()
     role = (role_row.data or {}).get("role", "member")
@@ -567,6 +594,7 @@ async def get_token_balance(project_id: str, current_user: dict = Depends(get_cu
 @router.get("/insights/{project_id}")
 @limiter.limit("30/hour")
 async def get_insights_bundle(request: Request, project_id: str, current_user: dict = Depends(get_current_user), force: bool = Query(False)):
+    _ensure_project_member(project_id, current_user["user_id"])
     from app.core.insights_bundle import get_or_build_bundle, can_force_rebuild
     # Gate force-rebuilds: max 2 per project per hour (checked via Supabase)
     if force:

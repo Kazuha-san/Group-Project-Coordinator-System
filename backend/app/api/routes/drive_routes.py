@@ -28,6 +28,20 @@ CACHE_WINDOW_MINUTES = 30
 DRIVE_REFRESH_TIMEOUT_SECONDS = float(os.environ.get("DRIVE_REFRESH_TIMEOUT_SECONDS", "60"))
 
 
+def _ensure_project_member(project_id: str, user_id: str) -> None:
+    result = (
+        db.table("project_members")
+        .select("role")
+        .eq("project_id", project_id)
+        .eq("user_id", user_id)
+        .maybe_single()
+        .execute()
+    )
+    membership = result.data or {}
+    if not membership:
+        raise HTTPException(status_code=403, detail="You are not a member of this project")
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -136,6 +150,7 @@ async def get_snapshot(
     project_id: str,
     current_user: dict = Depends(get_current_user),
 ):
+    _ensure_project_member(project_id, current_user["user_id"])
     """Return the Drive snapshot for this project.
 
     Uses the cached version if it's younger than 30 minutes, otherwise
@@ -158,6 +173,7 @@ async def refresh_snapshot(
     project_id: str,
     current_user: dict = Depends(get_current_user),
 ):
+    _ensure_project_member(project_id, current_user["user_id"])
     """Force-refresh the Drive snapshot, bypassing the cache."""
     try:
         return await refresh_project_snapshot(project_id, force=True)
@@ -176,6 +192,7 @@ async def get_status(
     project_id: str,
     current_user: dict = Depends(get_current_user),
 ):
+    _ensure_project_member(project_id, current_user["user_id"])
     """Lightweight status check — reads project row + latest snapshot row only.
 
     Returns:

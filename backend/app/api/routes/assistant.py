@@ -22,6 +22,21 @@ from app.agents.deadline import run_deadline_agent
 router = APIRouter()
 logger = logging.getLogger("nexus.assistant")
 
+
+def _ensure_project_member(project_id: str, user_id: str) -> None:
+    result = (
+        db.table("project_members")
+        .select("role")
+        .eq("project_id", project_id)
+        .eq("user_id", user_id)
+        .maybe_single()
+        .execute()
+    )
+    membership = result.data or {}
+    if not membership:
+        raise HTTPException(status_code=403, detail="You are not a member of this project")
+
+
 # ─── Intent constants ──────────────────────────────────────────────────────────
 
 INTENT_LIST = [
@@ -366,6 +381,9 @@ async def unified_chat(
     3. Routes to correct agent
     4. Returns response
     """
+    # Verify user is a member of the project
+    _ensure_project_member(project_id, current_user["user_id"])
+    
     try:
         # Get project info for classifier context
         project_row = db.table("projects").select("project_type").eq("id", project_id).execute()
@@ -406,7 +424,7 @@ async def unified_chat(
             message=body.message,
             context_fields=context_fields,
             project_id=project_id,
-            user_id=body.user_id,
+            user_id=current_user["user_id"],
             history=body.history,
         )
         return response

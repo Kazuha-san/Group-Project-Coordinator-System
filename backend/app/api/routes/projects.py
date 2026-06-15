@@ -338,6 +338,18 @@ async def get_user_projects(request: Request, current_user: dict = Depends(get_c
 @limiter.limit("60/minute")
 async def get_project(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
     """Fetch a single project with all its members."""
+    # Verify user is a member of the project
+    membership = _first_row(
+        db.table("project_members")
+        .select("role")
+        .eq("project_id", project_id)
+        .eq("user_id", current_user["user_id"])
+        .limit(1)
+        .execute()
+    )
+    if not membership:
+        raise HTTPException(status_code=403, detail="You are not a member of this project")
+
     proj_res = (
         db.table("projects")
         .select("*, project_members(role, can_review, role_badge, skill_description, joined_at, users(id, name, email, avatar_url, github_username))")
@@ -701,17 +713,29 @@ async def transfer_leader(request: Request, project_id: str, body: TransferLeade
     if not leader_row or leader_row.get("role") != "leader":
         raise HTTPException(status_code=403, detail="Only the current leader can transfer leadership")
 
-    # 2. Demote old leader → member
+    # 2. Verify new_leader_id is an existing project member
+    new_leader_check = (
+        db.table("project_members")
+        .select("user_id")
+        .eq("project_id", project_id)
+        .eq("user_id", body.new_leader_id)
+        .limit(1)
+        .execute()
+    )
+    if not _first_row(new_leader_check):
+        raise HTTPException(status_code=404, detail="New leader must be an existing project member")
+
+    # 3. Demote old leader → member
     db.table("project_members").update({"role": "member"}).eq(
         "project_id", project_id
     ).eq("user_id", body.current_leader_id).execute()
 
-    # 3. Promote new leader
+    # 4. Promote new leader
     db.table("project_members").update({"role": "leader"}).eq(
         "project_id", project_id
     ).eq("user_id", body.new_leader_id).execute()
 
-    # 4. Update projects table
+    # 5. Update projects table
     db.table("projects").update({"leader_id": body.new_leader_id}).eq(
         "id", project_id
     ).execute()

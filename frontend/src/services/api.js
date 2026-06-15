@@ -2,7 +2,6 @@
  * API Service Layer — Wires the frontend up to the real FastAPI backend.
  */
 import { supabase } from '../lib/supabase'
-import { getDailyRemaining, incrementDailyUsage, isAtDailyLimit } from '../lib/dailyLimit'
 
 const API_TIMEOUT_MS = 60000
 const AI_STREAM_TIMEOUT_MS = 45000
@@ -426,11 +425,7 @@ export const githubApi = {
   },
 
   async refresh(projectId) {
-    if (isAtDailyLimit(projectId)) {
-      throw new Error('Daily call limit reached for today.')
-    }
     const response = await request(`/api/github/poll/${projectId}`, { method: 'POST', cooldownMs: REFRESH_COOLDOWN_MS, timeoutMs: 20000 })
-    incrementDailyUsage(projectId)
     return response
   },
 }
@@ -444,11 +439,7 @@ export const driveApi = {
   },
 
   async refresh(projectId) {
-    if (isAtDailyLimit(projectId)) {
-      throw new Error('Daily call limit reached for today.')
-    }
     const response = await request(`/api/drive/refresh/${projectId}`, { method: 'POST', cooldownMs: REFRESH_COOLDOWN_MS, timeoutMs: 60000 })
-    incrementDailyUsage(projectId)
     return response
   },
 
@@ -462,23 +453,15 @@ export const driveApi = {
 // ─────────────────────────────────────────────
 export const aiApi = {
   async getBottlenecks(projectId) {
-    if (isAtDailyLimit(projectId)) {
-      throw new Error('Daily call limit reached for today.')
-    }
     const response = await request(`/api/agents/bottleneck/${projectId}`, { timeoutMs: 30000 })
-    incrementDailyUsage(projectId)
     return response
   },
 
   async getSummary(projectId, options = {}) {
-    if (isAtDailyLimit(projectId)) {
-      throw new Error('Daily call limit reached for today.')
-    }
     const params = new URLSearchParams()
     if (options.summaryType) params.set('summary_type', options.summaryType)
     const query = params.toString() ? `?${params.toString()}` : ''
     const response = await request(`/api/agents/summary/${projectId}${query}`, { timeoutMs: 30000 })
-    incrementDailyUsage(projectId)
     return response
   },
 
@@ -487,20 +470,12 @@ export const aiApi = {
   },
 
   async getDeadline(projectId) {
-    if (isAtDailyLimit(projectId)) {
-      throw new Error('Daily call limit reached for today.')
-    }
     const response = await request(`/api/agents/deadline/${projectId}`, { timeoutMs: 30000 })
-    incrementDailyUsage(projectId)
     return response
   },
 
   async getLeaderNextStep(projectId) {
-    if (isAtDailyLimit(projectId)) {
-      throw new Error('Daily call limit reached for today.')
-    }
     const response = await request(`/api/agents/leader-next-step/${projectId}`, { timeoutMs: 30000 })
-    incrementDailyUsage(projectId)
     return response
   },
 
@@ -510,9 +485,6 @@ export const aiApi = {
   },
 
   async streamSteps(projectId, userId, options = {}) {
-    if (isAtDailyLimit(projectId)) {
-      throw new Error('Daily call limit reached for today.')
-    }
     const token = await getToken()
     const params = new URLSearchParams()
     const focus = (options.focus || '').trim()
@@ -541,37 +513,32 @@ export const aiApi = {
     return request(`/api/agents/tokens/${projectId}`)
   },
 
-    async generateSteps(projectId, userId, options = {}) {
-      if (isAtDailyLimit(projectId)) {
-        throw new Error('Daily call limit reached for today.')
-      }
-      const token = await getToken()
-      const params = new URLSearchParams()
-      const focus = (options.focus || '').trim()
-      const mode = (options.mode || '').trim()
-      const taskTitle = (options.taskTitle || '').trim()
-      const taskDescription = (options.taskDescription || '').trim()
-      const taskStatus = (options.taskStatus || '').trim()
-      const taskDueDate = (options.taskDueDate || '').trim()
-      const taskId = (options.taskId || '').trim()
-      if (focus) params.set('focus', focus)
-      if (mode) params.set('mode', mode)
-      if (taskId) params.set('task_id', taskId)
-      if (taskTitle) params.set('task_title', taskTitle)
-      if (taskDescription) params.set('task_description', taskDescription)
-      if (taskStatus) params.set('task_status', taskStatus)
-      if (taskDueDate) params.set('task_due_date', taskDueDate)
-      const query = params.toString() ? `?${params.toString()}` : ''
-      const cooldownKey = `AI_GENERATE:${projectId}:${userId}`
-      ensureCooldown(cooldownKey, AI_COOLDOWN_MS)
-      const res = await request(`/api/agents/steps/generate/${projectId}/${userId}${query}`, {
-        headers: token ? { 'Authorization': `Bearer ${token}` } : {},
-        timeoutMs: API_TIMEOUT_MS,
-      })
-      // increment daily usage only on success
-      incrementDailyUsage(projectId)
-      return res
-    },
+  async generateSteps(projectId, userId, options = {}) {
+    const token = await getToken()
+    const params = new URLSearchParams()
+    const focus = (options.focus || '').trim()
+    const mode = (options.mode || '').trim()
+    const taskTitle = (options.taskTitle || '').trim()
+    const taskDescription = (options.taskDescription || '').trim()
+    const taskStatus = (options.taskStatus || '').trim()
+    const taskDueDate = (options.taskDueDate || '').trim()
+    const taskId = (options.taskId || '').trim()
+    if (focus) params.set('focus', focus)
+    if (mode) params.set('mode', mode)
+    if (taskId) params.set('task_id', taskId)
+    if (taskTitle) params.set('task_title', taskTitle)
+    if (taskDescription) params.set('task_description', taskDescription)
+    if (taskStatus) params.set('task_status', taskStatus)
+    if (taskDueDate) params.set('task_due_date', taskDueDate)
+    const query = params.toString() ? `?${params.toString()}` : ''
+    const cooldownKey = `AI_GENERATE:${projectId}:${userId}`
+    ensureCooldown(cooldownKey, AI_COOLDOWN_MS)
+    const res = await request(`/api/agents/steps/generate/${projectId}/${userId}${query}`, {
+      headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+      timeoutMs: API_TIMEOUT_MS,
+    })
+    return res
+  },
 }
 
 // ─────────────────────────────────────────────

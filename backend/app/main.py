@@ -124,6 +124,12 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     print(f"[UNHANDLED] {request.method} {request.url.path}: {type(exc).__name__}: {exc}")
+    # Only include full error details in non-production environments
+    if ENV == "production":
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Internal server error"},
+        )
     return JSONResponse(
         status_code=500,
         content={"detail": f"{type(exc).__name__}: {str(exc)}"},

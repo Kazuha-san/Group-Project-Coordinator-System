@@ -18,6 +18,8 @@
 #      app.include_router(users_router, prefix="/users", tags=["Users"])
 # ============================================================
 
+import re
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 from typing import Optional
@@ -258,6 +260,9 @@ def search_users(query: str, current_user: dict = Depends(get_current_user)):
     q = (query or "").strip()
     if len(q) < 2:
         return []
+
+    # Sanitize input to prevent PostgREST filter manipulation
+    q = re.sub(r"[^a-zA-Z0-9 @.\-_]", "", q)
 
     result = (
         supabase.table("users")

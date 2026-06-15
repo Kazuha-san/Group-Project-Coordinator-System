@@ -83,6 +83,17 @@ async def get_personal_notes(project_id: str, current_user: dict = Depends(get_c
 
 @router.patch("/{project_id}/notes")
 async def update_personal_notes(project_id: str, body: PersonalNotesRequest, current_user: dict = Depends(get_current_user)):
+    membership = _first_row(
+        db.table("project_members")
+        .select("personal_notes")
+        .eq("project_id", project_id)
+        .eq("user_id", current_user["user_id"])
+        .maybe_single()
+        .execute()
+    )
+    if not membership:
+        raise HTTPException(status_code=403, detail="You are not a member of this project")
+
     update_result = (
         db.table("project_members")
         .update({"personal_notes": body.personal_notes})
@@ -90,7 +101,7 @@ async def update_personal_notes(project_id: str, body: PersonalNotesRequest, cur
         .eq("user_id", current_user["user_id"])
         .execute()
     )
-    if getattr(update_result, "status_code", None) not in (200, 201, 204):
+    if not update_result.data:
         raise HTTPException(status_code=500, detail="Failed to update personal notes")
 
     return {"personal_notes": body.personal_notes}
