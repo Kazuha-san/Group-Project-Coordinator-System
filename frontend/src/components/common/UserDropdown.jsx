@@ -9,7 +9,7 @@ export default function UserDropdown({ user }) {
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [showFeedback, setShowFeedback] = useState(false)
-  const FEEDBACK_FORM_URL = 'https://YOUR_GOOGLE_FORM_LINK_HERE'
+  const FEEDBACK_FORM_URL = 'https://forms.gle/uWK7nR1qeRCbJrHc6'
   const navigate = useNavigate()
   const { logout } = useApp()
 

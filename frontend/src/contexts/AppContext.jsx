@@ -137,6 +137,12 @@ function AppProvider({ children }) {
   const [insightsLoading, setInsightsLoading] = useState(false)
   const [insightsError, setInsightsError] = useState(false)
   const [insightsLastFetched, setInsightsLastFetched] = useState(null)
+  // Ref to hold latest insightsBundle without causing re-renders
+  const insightsBundleRef = useRef(insightsBundle)
+  // Keep ref in sync with state
+  useEffect(() => {
+    insightsBundleRef.current = insightsBundle
+  }, [insightsBundle])
 
   // ─── Token Usage State ────────────────────────────────────
   const [tokenUsage, setTokenUsage] = useState(null)
@@ -963,8 +969,8 @@ function AppProvider({ children }) {
     }
 
     // 1. If we already have the data cached in state and don't require a fresh pull
-    if (!force && insightsBundle && insightsBundle.project_id === projectId) {
-      return insightsBundle
+    if (!force && insightsBundleRef.current && insightsBundleRef.current.project_id === projectId) {
+      return insightsBundleRef.current
     }
 
     // 2. DEDUPLICATION: If an identical network request is already flying, reuse it!
@@ -1000,7 +1006,7 @@ function AppProvider({ children }) {
     // Register the ongoing request
     activeInsightsRequests.current[projectId] = fetchPromise
     return fetchPromise
-  }, [insightsBundle])
+  }, [])
 
   const fetchTokenUsage = useCallback(async (projectId) => {
     if (!user?.id || !projectId || isDevBypassSession()) return
@@ -1829,59 +1835,200 @@ function AppProvider({ children }) {
   }, [])
 
   // ─── Context Value ──────────────────────────────────────
-  const value = {
-    // Auth
-    user, setUser, refreshUserRole, isLoggedIn, authLoading, sessionResolved, needsAccountSetup, setupEmail,
-    login, oauthLogin, logout, signup,
-    isGithubLinked, linkGithub,
-    // Profile
-    updateProfile, changePassword, markAccountSetupComplete,
-    // Projects
-    yourProjects: computedYourProjects, assignedProjects: computedAssignedProjects,
-    addProject, updateProject, deleteProject, getProjectById,
-    selectProject,
-    activeProjectId,
-    workspaceData, fetchWorkspace,
-    // Tasks / Kanban
-    kanbanColumns, addTask, updateTask, moveTask, updateTaskProgress,
-    // Team
-    members, addMember, removeMember, leaveProject, fetchMembers,
-    // Conflicts
-    conflictList, resolveConflict, updateConflictStatus, getConflictById, sendConflictMessage, fetchConflicts,
-    // Notifications
-    notificationList, addNotification, markAllNotificationsRead, unreadNotificationCount,
-    fetchNotifications, markNotificationRead, fetchNotificationsWithForce, serverUnreadCount,
-    // Inbox
-    inboxInvites, fetchInbox, acceptInvite, ignoreInvite, unreadInboxCount, hasInboxItems,
-    // Whispers
-    unreadWhisperCount, refreshUnreadWhispers, setUnreadWhisperCount,
-    // GitHub
-    heatmapData: computedHeatmapData,
-    pullRequests: computedPullRequests,
-    githubSnapshot,
-    fetchGithubSnapshot,
-    refreshGithub,
-    // Google Drive
-    driveSnapshot,
-    fetchDriveSnapshot,
-    refreshDrive,
-    // Connector chat state
-    isConnectorChatOpen,
-    setIsConnectorChatOpen,
-    // Timeline
-    timelineMembers, activityTimeline, upcomingDeadlines: dashboardDeadlines,
-    // Personal Overview
-    assignedTasksList,
-    // Member Progress (new 4-score breakdown)
-    memberProgress,
-    // Token Usage
-    tokenUsage, fetchTokenUsage, isMember,
-    // Insights Bundle
-    insightsBundle, insightsLoading, insightsError, insightsLastFetched, fetchInsightsBundle,
-    // Computed
-    dashboardStats,
-    fetchProjectDashboard, fetchMemberProgress,
-  }
+  const value = useMemo(() => ({
+  // Auth
+  user,
+  setUser,
+  refreshUserRole,
+  isLoggedIn,
+  authLoading,
+  sessionResolved,
+  needsAccountSetup,
+  setupEmail,
+  login,
+  oauthLogin,
+  logout,
+  signup,
+  isGithubLinked,
+  linkGithub,
+  // Profile
+  updateProfile,
+  changePassword,
+  markAccountSetupComplete,
+  // Projects
+  yourProjects: computedYourProjects,
+  assignedProjects: computedAssignedProjects,
+  addProject,
+  updateProject,
+  deleteProject,
+  getProjectById,
+  selectProject,
+  activeProjectId,
+  workspaceData,
+  fetchWorkspace,
+  // Tasks / Kanban
+  kanbanColumns,
+  addTask,
+  updateTask,
+  moveTask,
+  updateTaskProgress,
+  // Team
+  members,
+  addMember,
+  removeMember,
+  leaveProject,
+  fetchMembers,
+  // Conflicts
+  conflictList,
+  resolveConflict,
+  updateConflictStatus,
+  getConflictById,
+  sendConflictMessage,
+  fetchConflicts,
+  // Notifications
+  notificationList,
+  addNotification,
+  markAllNotificationsRead,
+  unreadNotificationCount,
+  fetchNotifications,
+  markNotificationRead,
+  fetchNotificationsWithForce,
+  serverUnreadCount,
+  // Inbox
+  inboxInvites,
+  fetchInbox,
+  acceptInvite,
+  ignoreInvite,
+  unreadInboxCount,
+  hasInboxItems,
+  // Whispers
+  unreadWhisperCount,
+  refreshUnreadWhispers,
+  setUnreadWhisperCount,
+  // GitHub
+  heatmapData: computedHeatmapData,
+  pullRequests: computedPullRequests,
+  githubSnapshot,
+  fetchGithubSnapshot,
+  refreshGithub,
+  // Google Drive
+  driveSnapshot,
+  fetchDriveSnapshot,
+  refreshDrive,
+  // Connector chat state
+  isConnectorChatOpen,
+  setIsConnectorChatOpen,
+  // Timeline
+  timelineMembers,
+  activityTimeline,
+  upcomingDeadlines: dashboardDeadlines,
+  // Personal Overview
+  assignedTasksList,
+  // Member Progress (new 4-score breakdown)
+  memberProgress,
+  // Token Usage
+  tokenUsage,
+  fetchTokenUsage,
+  isMember,
+  // Insights Bundle
+  insightsBundle,
+  insightsLoading,
+  insightsError,
+  insightsLastFetched,
+  fetchInsightsBundle,
+  // Computed
+  dashboardStats,
+  fetchProjectDashboard,
+  fetchMemberProgress,
+}), [
+  user,
+  setUser,
+  refreshUserRole,
+  isLoggedIn,
+  authLoading,
+  sessionResolved,
+  needsAccountSetup,
+  setupEmail,
+  login,
+  oauthLogin,
+  logout,
+  signup,
+  isGithubLinked,
+  linkGithub,
+  updateProfile,
+  changePassword,
+  markAccountSetupComplete,
+  computedYourProjects,
+  computedAssignedProjects,
+  addProject,
+  updateProject,
+  deleteProject,
+  getProjectById,
+  selectProject,
+  activeProjectId,
+  workspaceData,
+  fetchWorkspace,
+  kanbanColumns,
+  addTask,
+  updateTask,
+  moveTask,
+  updateTaskProgress,
+  members,
+  addMember,
+  removeMember,
+  leaveProject,
+  fetchMembers,
+  conflictList,
+  resolveConflict,
+  updateConflictStatus,
+  getConflictById,
+  sendConflictMessage,
+  fetchConflicts,
+  notificationList,
+  addNotification,
+  markAllNotificationsRead,
+  unreadNotificationCount,
+  fetchNotifications,
+  markNotificationRead,
+  fetchNotificationsWithForce,
+  serverUnreadCount,
+  inboxInvites,
+  fetchInbox,
+  acceptInvite,
+  ignoreInvite,
+  unreadInboxCount,
+  hasInboxItems,
+  unreadWhisperCount,
+  refreshUnreadWhispers,
+  setUnreadWhisperCount,
+  computedHeatmapData,
+  computedPullRequests,
+  githubSnapshot,
+  fetchGithubSnapshot,
+  refreshGithub,
+  driveSnapshot,
+  fetchDriveSnapshot,
+  refreshDrive,
+  isConnectorChatOpen,
+  setIsConnectorChatOpen,
+  timelineMembers,
+  activityTimeline,
+  dashboardDeadlines,
+  assignedTasksList,
+  memberProgress,
+  tokenUsage,
+  fetchTokenUsage,
+  isMember,
+  insightsBundle,
+  insightsLoading,
+  insightsError,
+  insightsLastFetched,
+  fetchInsightsBundle,
+  dashboardStats,
+  fetchProjectDashboard,
+  fetchMemberProgress,
+])
+    
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>
 }
