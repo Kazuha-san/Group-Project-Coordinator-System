@@ -342,18 +342,6 @@ async def verify_pending_completions() -> None:
             continue
 
 
-async def refresh_all_tokens() -> None:
-    """Reset token balances to weekly budget for all users every Monday."""
-    from app.core.supabase import db
-    try:
-        db.table("user_ai_tokens").update({
-            "tokens_remaining": db.raw("weekly_budget"),
-            "last_refreshed_at": datetime.now(timezone.utc).isoformat()
-        }).lt("last_refreshed_at", (datetime.now(timezone.utc) - timedelta(days=6)).isoformat()).execute()
-    except Exception as e:
-        logging.getLogger(__name__).warning(f"refresh_all_tokens failed: {e}")
-
-
 async def poll_all_insight_bundles() -> None:
     """Refresh the insights bundle for every project (scheduled job).
     

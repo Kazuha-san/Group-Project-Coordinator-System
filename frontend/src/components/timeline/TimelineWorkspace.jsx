@@ -3,7 +3,6 @@ import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { isCoolingDown, setCooldown, timeRemaining, formatCooldown } from '@/lib/cooldown'
-import { getDailyRemaining } from '@/lib/dailyLimit'
 
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
@@ -112,7 +111,6 @@ export default function TimelineWorkspace() {
   const [monthOffset, setMonthOffset] = useState(0)
   const [cooldownRemaining, setCooldownRemaining] = useState(0)
   const [expandedDay, setExpandedDay] = useState(null)
-  const dailyRemaining = projectId ? getDailyRemaining(projectId) : 0
 
   // Derive timelineData from insightsBundle.timeline (same shape as old getDeadline response)
   const timelineData = insightsBundle?.timeline || null
@@ -131,11 +129,24 @@ export default function TimelineWorkspace() {
     return () => window.clearInterval(interval)
   }, [projectId])
 
+  useEffect(() => {
+    if (!projectId) return
+    const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000
+    const lastKey = `timeline_last_fetch_${projectId}`
+    const lastFetch = localStorage.getItem(lastKey)
+    const shouldAutoRefresh = !lastFetch || (Date.now() - parseInt(lastFetch, 10)) >= TWENTY_FOUR_HOURS
+    if (shouldAutoRefresh) {
+      handleRefreshTimeline()
+      localStorage.setItem(lastKey, Date.now().toString())
+    }
+  }, [projectId])
+
   const handleRefreshTimeline = async () => {
     if (!projectId) return
     await fetchInsightsBundle(projectId, true)
     setCooldown('summary', projectId)
     setCooldownRemaining(timeRemaining('summary', projectId))
+    localStorage.setItem(`timeline_last_fetch_${projectId}`, Date.now().toString())
     showToast('Refreshing timeline insights...', 'success')
   }
 
@@ -289,7 +300,7 @@ export default function TimelineWorkspace() {
           <h2 className="text-3xl font-bold text-[#131b2e]">Project Timeline</h2>
           <p className="text-base text-[#515f74] mt-1">{timelineData?.project?.name || project?.name || 'Current project'} timeline, task dates, and milestone record.</p>
         </div>
-        <button onClick={handleRefreshTimeline} disabled={loading || cooldownRemaining > 0 || dailyRemaining === 0} className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
+        <button onClick={handleRefreshTimeline} disabled={loading || cooldownRemaining > 0} className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
           <span className={`material-symbols-outlined text-lg ${loading ? 'animate-spin' : ''}`}>{loading ? 'progress_activity' : 'sync'}</span>
           {loading ? 'Refreshing...' : (cooldownRemaining > 0 ? formatCooldown(cooldownRemaining) : 'Refresh Insights')}
         </button>

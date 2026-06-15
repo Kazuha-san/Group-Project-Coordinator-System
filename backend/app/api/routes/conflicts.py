@@ -925,7 +925,36 @@ async def send_conflict_message(conflict_id: str, body: ConflictMessageRequest, 
     if body.kind in {"resolution", "accept", "send_back"} and conflict.get("status") == "open":
         db.table("conflicts").update({"status": "in_discussion"}).eq("id", conflict_id).execute()
 
-    ai_suggestion = await _regenerate_conflict_ai(conflict_id)
+    # Smart AI regeneration: only on meaningful events, not every chat message.
+    # Triggers: resolution proposed, resolution sent_back, or every 3rd plain message.
+    MEANINGFUL_KINDS = {"resolution", "send_back"}
+    ai_suggestion = None
+    should_regenerate = body.kind in MEANINGFUL_KINDS
+
+    if not should_regenerate and body.kind == "message":
+        last_ai = (
+            db.table("ai_outputs")
+            .select("created_at")
+            .eq("content->>conflict_id", conflict_id)
+            .order("created_at", desc=True)
+            .limit(1)
+            .maybe_single()
+            .execute()
+        ).data
+        if last_ai:
+            msgs_since = (
+                db.table("conflict_messages")
+                .select("id", count="exact")
+                .eq("conflict_id", conflict_id)
+                .gt("created_at", last_ai["created_at"])
+                .execute()
+            ).count or 0
+            should_regenerate = msgs_since >= 3
+        else:
+            should_regenerate = True
+
+    if should_regenerate:
+        ai_suggestion = await _regenerate_conflict_ai(conflict_id)
 
     sender = _get_users([body.sender_id]).get(body.sender_id)
     recipients = {project.get("leader_id"), conflict.get("raised_by")}

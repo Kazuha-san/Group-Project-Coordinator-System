@@ -1,6 +1,5 @@
 import { useState, useCallback } from 'react'
 import { aiApi, getToken, parseApiError } from '@/services/api'
-import { getDailyRemaining } from '@/lib/dailyLimit'
 
 // ─── Context-to-Checklist Component ─────────────────────────────────────────────
 
@@ -12,7 +11,8 @@ export default function ContextToChecklist({ projectId, userId, selectedTask, on
   const [error, setError] = useState('')
   const [showPreview, setShowPreview] = useState(false)
   const [showCleaned, setShowCleaned] = useState(false)
-  const dailyRemaining = projectId ? getDailyRemaining(projectId) : 0
+  const { tokenUsage } = useApp()
+  const dailyRemaining = tokenUsage?.usage?.context_to_checklist?.remaining ?? 0
 
   // Basic parser - no AI needed
   const parseItems = useCallback((text) => {

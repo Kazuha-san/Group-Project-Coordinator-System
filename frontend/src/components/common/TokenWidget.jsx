@@ -1,34 +1,42 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
-import { aiApi } from '@/services/api'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function balanceColor(pct) {
-  if (pct > 0.5) return 'var(--color-success)'
-  if (pct > 0.2) return 'var(--color-warning)'
-  return 'var(--color-error)'
+function getDotColor(tokenUsage) {
+  if (!tokenUsage || tokenUsage.role !== 'member' || !tokenUsage.usage) {
+    return 'var(--color-success)'
+  }
+
+  const agents = tokenUsage.usage
+  const remainingRatios = Object.values(agents).map(agent => agent.remaining / agent.limit)
+
+  const minRatio = Math.min(...remainingRatios)
+
+  if (minRatio === 0) return 'var(--color-error)'
+  if (minRatio < 0.5) return 'var(--color-warning)'
+
+  return 'var(--color-success)'
+}
+
+function getAgentLabel(agentKey) {
+  const labels = {
+    step_generator: 'Step Generator',
+    context_to_checklist: 'Context to Checklist',
+    buddy_checkin: 'Task Buddy',
+    task_summary: 'Task Summary',
+  }
+  return labels[agentKey] || agentKey.replace(/_/g, ' ')
+}
+
+function formatCount(used, limit) {
+  return `${used} / ${limit}`
 }
 
 // ─── Popover ─────────────────────────────────────────────────────────────────
 
-function TokenPopover({ balance, coords, onClose }) {
-  const remaining = balance?.tokens_remaining ?? 0
-  const budget = balance?.weekly_budget ?? 0
-  const pct = budget > 0 ? remaining / budget : 1
-  const usedPct = Math.round(100 - pct * 100)
-  const resetAt = balance?.last_refreshed_at
-    ? new Date(new Date(balance.last_refreshed_at).getTime() + 7 * 24 * 60 * 60 * 1000)
-    : null
-  const resetLabel = resetAt
-    ? resetAt.toLocaleString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-      })
-    : '—'
-  const fillColor = balanceColor(pct)
+function TokenPopover({ tokenUsage, coords, onClose }) {
+  const usage = tokenUsage?.usage || {}
 
   return createPortal(
     <>
@@ -41,38 +49,59 @@ function TokenPopover({ balance, coords, onClose }) {
           position: 'fixed',
           bottom: `${coords.bottom}px`,
           left: `${coords.left}px`,
-          width: 280,
+          width: 320,
         }}
         className="bg-white rounded-2xl border border-[#e2e8f0] shadow-xl z-[9999] overflow-hidden animate-fade-in text-[#0f172a]"
       >
         <div className="px-4 pt-4 pb-3">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-sm font-semibold">AI Credits</span>
+            <span className="text-sm font-semibold">Token Usage</span>
             <span className="material-symbols-outlined text-[18px] text-[#64748b]">tune</span>
           </div>
 
-          <div className="flex items-center justify-between text-sm">
-            <span className="font-medium">Credits</span>
-            <span className="text-xs text-[#64748b]">Resets {resetLabel}</span>
-          </div>
+          <div className="space-y-3">
+            {Object.entries(usage).map(([key, agent]) => {
+              const { used, limit, remaining } = agent
+              const pct = limit > 0 ? (used / limit) * 100 : 0
+              const isDepleted = remaining === 0
+              const barColor = isDepleted
+                ? 'var(--color-error)'
+                : remaining > limit * 0.5
+                  ? 'var(--color-success)'
+                  : remaining > limit * 0.2
+                    ? 'var(--color-warning)'
+                    : 'var(--color-error)'
 
-          <div className="mt-4">
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold leading-none">{usedPct}%</span>
-              <span className="text-sm text-[#64748b]">used</span>
-            </div>
-            <div className="mt-3 h-2 rounded-full bg-[var(--color-surface-container-high)] overflow-hidden">
-              <div
-                className="h-full rounded-full"
-                style={{ width: `${Math.min(Math.max(usedPct, 0), 100)}%`, backgroundColor: fillColor }}
-              />
-            </div>
+              return (
+                <div key={key}>
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs font-medium">{getAgentLabel(key)}</span>
+                    {isDepleted ? (
+                      <span className="text-[10px] font-semibold text-[#ef4444] bg-[#fee2e2] px-1.5 py-0.5 rounded">
+                        Limit reached
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-[#64748b]">{formatCount(used, limit)}</span>
+                    )}
+                  </div>
+                  <div className="h-1.5 rounded-full bg-[var(--color-surface-container-high)] overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all"
+                      style={{
+                        width: `${Math.min(Math.max(pct, 0), 100)}%`,
+                        backgroundColor: barColor,
+                      }}
+                    />
+                  </div>
+                </div>
+              )
+            })}
           </div>
         </div>
 
         <div className="px-4 pb-4 pt-2">
-          <p className="text-xs text-[#64748b] leading-snug">
-            Outside production, usage isn't deducted — this will usually show 0% used.
+          <p className="text-[10px] text-[#64748b] leading-snug">
+            Resets daily at midnight UTC
           </p>
         </div>
       </div>
@@ -85,37 +114,24 @@ function TokenPopover({ balance, coords, onClose }) {
 
 /**
  * Props:
- *   projectId  – string | undefined
+ *   tokenUsage – object | null (from AppContext)
  *   collapsed  – bool (sidebar collapsed state)
  */
-export default function TokenWidget({ projectId, collapsed }) {
-  const [balance, setBalance] = useState(null)
+export default function TokenWidget({ tokenUsage, collapsed }) {
   const [open, setOpen] = useState(false)
   const [coords, setCoords] = useState({ bottom: 0, left: 0 })
   const triggerRef = useRef(null)
 
-  // ── Fetch balance every 60 s (matches Notifications / Inbox polling pattern) ──
-  const fetchBalance = useCallback(async () => {
-    if (!projectId) return
-    try {
-      const data = await aiApi.getTokenBalance(projectId)
-      setBalance(data)
-    } catch {
-      // Non-critical — silently ignore network errors
-    }
-  }, [projectId])
-
-  useEffect(() => {
-    fetchBalance()
-    const id = setInterval(fetchBalance, 60_000)
-    return () => clearInterval(id)
-  }, [fetchBalance])
+  // ── Only render for members with usage data ──
+  if (!tokenUsage || tokenUsage.role !== 'member' || !tokenUsage.usage) {
+    return null
+  }
 
   // ── Compute popover position ──
   const handleOpen = useCallback(() => {
     if (triggerRef.current) {
       const rect = triggerRef.current.getBoundingClientRect()
-      const width = 280
+      const width = 320
       const left = Math.min(
         Math.max(rect.left + rect.width / 2 - width / 2, 12),
         window.innerWidth - width - 12
@@ -128,15 +144,7 @@ export default function TokenWidget({ projectId, collapsed }) {
     setOpen(true)
   }, [])
 
-  const pct =
-    balance && balance.weekly_budget > 0
-      ? balance.tokens_remaining / balance.weekly_budget
-      : 1
-  const buttonStyle = pct > 0.5
-    ? { borderColor: '#bbf7d0', backgroundColor: '#ecfdf5' }
-    : pct > 0.2
-      ? { borderColor: '#facc15', backgroundColor: '#fef9c3' }
-      : { borderColor: '#fb7185', backgroundColor: '#fee2e2' }
+  const dotColor = getDotColor(tokenUsage)
 
   return (
     <>
@@ -147,7 +155,7 @@ export default function TokenWidget({ projectId, collapsed }) {
           title="AI Credits"
           aria-label="View AI credit balance"
           className="w-5 h-5 rounded-full border-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3525cd]/40"
-          style={buttonStyle}
+          style={{ borderColor: dotColor, backgroundColor: dotColor }}
         />
         {!collapsed && (
           <span className="text-xs font-semibold text-[#475569] whitespace-nowrap">AI Credits</span>
@@ -156,7 +164,7 @@ export default function TokenWidget({ projectId, collapsed }) {
 
       {open && (
         <TokenPopover
-          balance={balance}
+          tokenUsage={tokenUsage}
           coords={coords}
           onClose={() => setOpen(false)}
         />

@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { CONNECTOR_REGISTRY, CONNECTOR_LABELS } from './ConnectorRegistry'
-import { getDailyRemaining } from '@/lib/dailyLimit'
+import { isCoolingDown } from '@/lib/cooldown'
 
 export default function ConnectorMonitorPage() {
   const { projectId } = useParams()
@@ -11,7 +11,6 @@ export default function ConnectorMonitorPage() {
 
   const project = getProjectById(projectId)
   const projectName = project?.name || 'Project'
-  const dailyRemaining = projectId ? getDailyRemaining(projectId) : 0
 
   // Determine which connectors are connected from project.connectors
   const connectedConnectors = useMemo(() => {
@@ -49,6 +48,19 @@ export default function ConnectorMonitorPage() {
     }
   }, [projectId, connectedConnectors, fetchGithubSnapshot, fetchDriveSnapshot])
 
+  useEffect(() => {
+    if (!projectId) return
+    const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000
+    const lastKey = `connector_last_fetch_${projectId}`
+    const lastFetch = localStorage.getItem(lastKey)
+    const shouldAutoRefresh = !lastFetch || (Date.now() - parseInt(lastFetch, 10)) >= TWENTY_FOUR_HOURS
+    if (shouldAutoRefresh) {
+      refreshGithub()
+      refreshDrive()
+      localStorage.setItem(lastKey, Date.now().toString())
+    }
+  }, [projectId])
+
   // Refresh handler
   const handleRefresh = async () => {
     if (!validSelectedConnector || !projectId) return
@@ -58,6 +70,7 @@ export default function ConnectorMonitorPage() {
     } else if (validSelectedConnector === 'drive') {
       await refreshDrive()
     }
+    localStorage.setItem(`connector_last_fetch_${projectId}`, Date.now().toString())
   }
 
   // Get data based on selected connector
@@ -119,7 +132,7 @@ export default function ConnectorMonitorPage() {
           <div className="flex flex-col items-end gap-1">
             <button
               onClick={handleRefresh}
-              disabled={!hasData || dailyRemaining === 0}
+              disabled={!hasData || isCoolingDown('github', projectId)}
               className="flex items-center gap-2 px-4 py-2 bg-white border border-[#c7c4d8] rounded-lg text-sm font-semibold text-[#4f46e5] hover:bg-[#f2f3ff] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <span className="material-symbols-outlined text-lg">refresh</span>

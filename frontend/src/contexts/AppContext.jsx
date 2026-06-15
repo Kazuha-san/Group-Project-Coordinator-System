@@ -138,6 +138,9 @@ function AppProvider({ children }) {
   const [insightsError, setInsightsError] = useState(false)
   const [insightsLastFetched, setInsightsLastFetched] = useState(null)
 
+  // ─── Token Usage State ────────────────────────────────────
+  const [tokenUsage, setTokenUsage] = useState(null)
+
   // ─── Track active network promises to prevent duplicate fetches ───
   const activeInsightsRequests = useRef({})
 
@@ -999,6 +1002,57 @@ function AppProvider({ children }) {
     return fetchPromise
   }, [insightsBundle])
 
+  const fetchTokenUsage = useCallback(async (projectId) => {
+    if (!user?.id || !projectId || isDevBypassSession()) return
+    try {
+      const data = await aiApi.getTokenBalance(projectId)
+      setTokenUsage(data)
+    } catch (err) {
+      console.error('Failed to fetch token usage:', err)
+      setTokenUsage(null)
+    }
+  }, [user?.id])
+
+    // 1. If we already have the data cached in state and don't require a fresh pull
+    if (!force && insightsBundle && insightsBundle.project_id === projectId) {
+      return insightsBundle
+    }
+
+    // 2. DEDUPLICATION: If an identical network request is already flying, reuse it!
+    if (activeInsightsRequests.current[projectId]) {
+      return activeInsightsRequests.current[projectId]
+    }
+
+    setInsightsLoading(true)
+    setInsightsError(false)
+
+    // Create the fetching promise chain
+    const fetchPromise = (async () => {
+      try {
+        const data = await aiApi.getInsightsBundle(projectId, force)
+
+        // Append the target projectId so components can verify context matches
+        const bundleWithId = { ...data, project_id: projectId }
+
+        setInsightsBundle(bundleWithId)
+        setInsightsLastFetched(new Date())
+        return bundleWithId
+      } catch (err) {
+        console.error(`Failed to fetch insights bundle for project ${projectId}:`, err)
+        setInsightsError(true)
+        throw err
+      } finally {
+        // Clean up the running promise registry immediately when finished
+        delete activeInsightsRequests.current[projectId]
+        setInsightsLoading(false)
+      }
+    })()
+
+    // Register the ongoing request
+    activeInsightsRequests.current[projectId] = fetchPromise
+    return fetchPromise
+  }, [insightsBundle])
+
   // ─── Inbox Logic ────────────────────────────────────────
   const [inboxInvites, setInboxInvites] = useState([])
   const [inboxLoading, setInboxLoading] = useState(false)
@@ -1196,6 +1250,7 @@ function AppProvider({ children }) {
       fetchConflicts(projectId)
       fetchProjectDashboard(projectId)
       fetchMemberProgress(projectId)
+      fetchTokenUsage(projectId)
       refreshUnreadWhispers(projectId)
       // Fetch insights bundle once per project session
       // Note: deduplication in fetchInsightsBundle prevents duplicate calls
@@ -1203,7 +1258,7 @@ function AppProvider({ children }) {
     }
     // Always fetch inbox when navigating anywhere
     fetchInbox()
-  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchProjectDashboard, refreshUnreadWhispers, fetchInbox, fetchInsightsBundle])
+  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchProjectDashboard, refreshUnreadWhispers, fetchInbox, fetchInsightsBundle, fetchTokenUsage])
 
   // ─── Auth Session Logic ─────────────────────────────────
   const refreshUserRole = useCallback(async (projectId) => {
@@ -1448,6 +1503,7 @@ function AppProvider({ children }) {
 
 
   // ─── Computed Values ────────────────────────────────────
+  const isMember = tokenUsage?.role === 'member'
   const computedYourProjects = useMemo(() => {
     const getDerivedProjectStats = (project) => {
       if (!project || project.id !== activeProjectId) return project
@@ -1851,6 +1907,8 @@ function AppProvider({ children }) {
     assignedTasksList,
     // Member Progress (new 4-score breakdown)
     memberProgress,
+    // Token Usage
+    tokenUsage, fetchTokenUsage, isMember,
     // Insights Bundle
     insightsBundle, insightsLoading, insightsError, insightsLastFetched, fetchInsightsBundle,
     // Computed

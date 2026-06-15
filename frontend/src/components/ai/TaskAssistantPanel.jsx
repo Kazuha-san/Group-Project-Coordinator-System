@@ -11,7 +11,6 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react'
 import { aiApi, getToken, API_BASE_URL, parseApiError } from '@/services/api'
-import { getDailyRemaining } from '@/lib/dailyLimit'
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -481,7 +480,10 @@ function ContextToStepsMode({ projectId, userId, selectedTask, onTodosGenerated,
 
 export default function TaskAssistantPanel({ projectId, userId, selectedTask, onTodosGenerated }) {
   const [mode, setMode] = useState('generate') // 'generate' | 'context'
-  const dailyRemaining = projectId ? getDailyRemaining(projectId) : 0
+  const { tokenUsage } = useApp()
+  const stepRemaining = tokenUsage?.usage?.step_generator?.remaining ?? 0
+  const contextRemaining = tokenUsage?.usage?.context_to_checklist?.remaining ?? 0
+  const dailyRemaining = Math.min(stepRemaining, contextRemaining)
 
   const sharedProps = { projectId, userId, selectedTask, onTodosGenerated, dailyRemaining }
 

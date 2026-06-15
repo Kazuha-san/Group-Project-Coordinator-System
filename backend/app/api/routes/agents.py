@@ -20,7 +20,7 @@ from app.core.scheduler import (
 )
 from app.core.supabase import db
 from app.core.project_utils import normalize_project_connectors
-from app.core.tokens import check_and_deduct, check_cooldown, update_cooldown
+from app.core.tokens import check_and_increment, check_cooldown, update_cooldown
 import os
 from fastapi import Header
 
@@ -224,10 +224,10 @@ async def stream_steps(
     request_mode = mode or request.query_params.get("mode", "buddy_checkin")
     if request_mode == "buddy_checkin":
         check_cooldown(user_id, "buddy_checkin")
-        check_and_deduct(user_id, "buddy_checkin", role)
+        check_and_increment(user_id, "buddy_checkin")
         update_cooldown(user_id, "buddy_checkin", project_id)
     elif request_mode == "member_steps":
-        check_and_deduct(user_id, "member_steps", role)
+        check_and_increment(user_id, "step_generator")
 
     async def streamer():
         try:
@@ -276,10 +276,10 @@ async def generate_steps(
     request_mode = mode or request.query_params.get("mode", "buddy_checkin")
     if request_mode == "buddy_checkin":
         check_cooldown(user_id, "buddy_checkin")
-        check_and_deduct(user_id, "buddy_checkin", role)
+        check_and_increment(user_id, "buddy_checkin")
         update_cooldown(user_id, "buddy_checkin", project_id)
     elif request_mode == "member_steps":
-        check_and_deduct(user_id, "member_steps", role)
+        check_and_increment(user_id, "step_generator")
 
     try:
         result = await asyncio.wait_for(
@@ -325,7 +325,7 @@ async def generate_context_to_todos(
 
     role_res = db.table("project_members").select("role").eq("project_id", project_id).eq("user_id", user_id).execute()
     role = role_res.data[0]["role"] if role_res.data else "developer"
-    check_and_deduct(user_id, "context_to_todos", role)
+    check_and_increment(user_id, "context_to_checklist")
 
     try:
         body = await request.json()
@@ -400,7 +400,7 @@ async def get_summary(
             return JSONResponse(content={"summary": "No tasks have been added to this project yet. Add tasks to generate a summary."})
 
         if summary_type == "member":
-            check_and_deduct(current_user["user_id"], "member_summary", "member")
+            check_and_increment(current_user["user_id"], "task_summary")
 
         result = await asyncio.wait_for(
             run_summary_agent(
@@ -548,16 +548,20 @@ async def get_member_progress(
 
 @router.get("/tokens/{project_id}")
 async def get_token_balance(project_id: str, current_user: dict = Depends(get_current_user)):
-    from app.core.tokens import get_or_create_wallet, AGENT_COSTS
+    from app.core.tokens import get_usage, DAILY_LIMITS
+    from datetime import datetime, timezone
     user_id = current_user["user_id"]
     role_row = db.table("project_members").select("role").eq("project_id", project_id).eq("user_id", user_id).maybe_single().execute()
     role = (role_row.data or {}).get("role", "member")
-    wallet = get_or_create_wallet(user_id, role)
+    # Leaders have no token limits — return null so frontend hides the widget
+    if role == "leader":
+        return {"role": "leader", "usage": None}
+    usage = get_usage(user_id)
     return {
-        "tokens_remaining": wallet["tokens_remaining"],
-        "weekly_budget": wallet["weekly_budget"],
-        "last_refreshed_at": wallet["last_refreshed_at"],
-        "costs": AGENT_COSTS
+        "role": role,
+        "usage": usage,          # { agent_name: { used, limit, remaining } }
+        "resets_at": "midnight UTC",
+        "limits": DAILY_LIMITS,
     }
 
 @router.get("/insights/{project_id}")

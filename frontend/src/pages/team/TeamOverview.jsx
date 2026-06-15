@@ -4,7 +4,6 @@ import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { aiApi } from '@/services/api'
 import { setCooldown, timeRemaining, formatCooldown } from '@/lib/cooldown'
-import { getDailyRemaining } from '@/lib/dailyLimit'
 import { isTaskComplete, isTaskOverdue } from '@/lib/taskStatus'
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -130,7 +129,8 @@ export default function TeamOverview() {
   const [taskSummaries, setTaskSummaries]     = useState([])
   const [loadingSummary, setLoadingSummary]   = useState(false)
   const [cooldownLeft, setCooldownLeft]       = useState(0)
-  const dailyRemaining = projectId ? getDailyRemaining(projectId) : 0
+  const { tokenUsage } = useApp()
+  const dailyRemaining = tokenUsage?.usage?.buddy_checkin?.remaining ?? 0
 
   // ── Derived task stats ───────────────────────────────────────────────────
   const tasks     = assignedTasksList || []
