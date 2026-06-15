@@ -124,7 +124,7 @@ function TokenWidget({ tokenUsage, collapsed }) {
   const triggerRef = useRef(null);
 
   const isTeamView = window.location.pathname.includes('/team');
-  const simulatedRole = isTeamView ? 'member' : (tokenUsage?.role || 'member');
+  const simulatedRole = isTeamView ? 'member' : tokenUsage?.role;
 
   // ── Compute popover position ──
   const handleOpen = useCallback(() => {
@@ -147,7 +147,10 @@ function TokenWidget({ tokenUsage, collapsed }) {
   const dotColor = useMemo(() => getDotColor(tokenUsage), [tokenUsage]);
 
   // ── Only render for members with usage data ──
-  if (!tokenUsage || simulatedRole !== 'member' || !tokenUsage.usage) {
+  if (!tokenUsage || !tokenUsage.usage) {
+    return null;
+  }
+  if (simulatedRole !== 'member') {
     return null;
   }
 

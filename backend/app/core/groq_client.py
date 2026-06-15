@@ -98,4 +98,3 @@ async def groq_generate_json_with_backup(
 
     # Both failed, return fallback
     logger.warning(f"All Groq models failed, returning fallback")
-    return fallback

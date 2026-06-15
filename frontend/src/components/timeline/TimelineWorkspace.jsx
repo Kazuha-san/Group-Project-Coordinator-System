@@ -105,7 +105,7 @@ function markerDotColor(type, status) {
 
 export default function TimelineWorkspace() {
   const { projectId } = useParams()
-  const { getProjectById, upcomingDeadlines, insightsBundle, insightsLoading, insightsError, fetchInsightsBundle } = useApp()
+  const { user, getProjectById, upcomingDeadlines, insightsBundle, insightsLoading, insightsError, fetchInsightsBundle } = useApp()
   const { showToast } = useToast()
   const project = getProjectById(projectId)
   const [monthOffset, setMonthOffset] = useState(0)
@@ -124,13 +124,13 @@ export default function TimelineWorkspace() {
   useEffect(() => {
     if (!projectId) return;
     const updateCooldown = () => {
-      const newVal = timeRemaining('summary', projectId);
+      const newVal = timeRemaining('summary', projectId, user?.id);
       setCooldownRemaining(prev => (prev !== newVal ? newVal : prev));
     };
     updateCooldown();
     const interval = window.setInterval(updateCooldown, 5000); // update every 5 seconds
     return () => window.clearInterval(interval);
-  }, [projectId]);
+  }, [projectId, user?.id]);
 
   useEffect(() => {
     if (!projectId) return
@@ -147,8 +147,8 @@ export default function TimelineWorkspace() {
   const handleRefreshTimeline = async () => {
     if (!projectId) return
     await fetchInsightsBundle(projectId, true)
-    setCooldown('summary', projectId)
-    setCooldownRemaining(timeRemaining('summary', projectId))
+    setCooldown('summary', projectId, user?.id)
+    setCooldownRemaining(timeRemaining('summary', projectId, user?.id))
     localStorage.setItem(`timeline_last_fetch_${projectId}`, Date.now().toString())
     showToast('Refreshing timeline insights...', 'success')
   }

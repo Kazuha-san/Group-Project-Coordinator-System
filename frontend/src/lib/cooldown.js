@@ -8,23 +8,23 @@ const COOLDOWNS = {
   drive: 20000,
 };
 
-export function isCoolingDown(agentType, projectId) {
+export function isCoolingDown(agentType, projectId, userId) {
   if (!agentType || !projectId) return false
-  const key = `nexus_cooldown_${agentType}_${projectId}`
+  const key = `nexus_cooldown_${agentType}_${projectId}_${userId || 'unknown'}`
   const last = localStorage.getItem(key)
   if (!last) return false
   return Date.now() - parseInt(last, 10) < COOLDOWNS[agentType]
 }
 
-export function setCooldown(agentType, projectId) {
+export function setCooldown(agentType, projectId, userId) {
   if (!agentType || !projectId) return
-  const key = `nexus_cooldown_${agentType}_${projectId}`
+  const key = `nexus_cooldown_${agentType}_${projectId}_${userId || 'unknown'}`
   localStorage.setItem(key, Date.now().toString())
 }
 
-export function timeRemaining(agentType, projectId) {
+export function timeRemaining(agentType, projectId, userId) {
   if (!agentType || !projectId) return 0
-  const key = `nexus_cooldown_${agentType}_${projectId}`
+  const key = `nexus_cooldown_${agentType}_${projectId}_${userId || 'unknown'}`
   const last = localStorage.getItem(key)
   if (!last) return 0
   const remaining = COOLDOWNS[agentType] - (Date.now() - parseInt(last, 10))

@@ -784,7 +784,7 @@ function WorkItemCharts({ kanbanColumns }) {
 export default function AIInsightsPage() {
   const { projectId } = useParams()
   const { showToast }  = useToast()
-  const { getProjectById, dashboardStats, conflictList, kanbanColumns,
+  const { user, getProjectById, dashboardStats, conflictList, kanbanColumns,
     insightsBundle, insightsLoading, insightsError, insightsLastFetched, fetchInsightsBundle
   } = useApp()
 
@@ -828,17 +828,17 @@ export default function AIInsightsPage() {
   // Update cooldown every second
   useEffect(() => {
     if (!projectId) return
-    const updateCooldown = () => setCooldownRemaining(timeRemaining('summary', projectId))
+    const updateCooldown = () => setCooldownRemaining(timeRemaining('summary', projectId, user?.id))
     updateCooldown()
     const interval = window.setInterval(updateCooldown, 1000)
     return () => window.clearInterval(interval)
-  }, [projectId])
+  }, [projectId, user?.id])
 
   const handleRefresh = useCallback(() => {
     if (!projectId) return
     fetchInsightsBundle(projectId, true)
-    setCooldown('summary', projectId)
-    setCooldownRemaining(timeRemaining('summary', projectId))
+    setCooldown('summary', projectId, user?.id)
+    setCooldownRemaining(timeRemaining('summary', projectId, user?.id))
     showToast('Refreshing insights...', 'success')
   }, [projectId, fetchInsightsBundle, showToast])
 

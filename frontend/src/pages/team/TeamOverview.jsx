@@ -167,11 +167,11 @@ export default function TeamOverview() {
   // ── Cooldown timer ───────────────────────────────────────────────────────
   useEffect(() => {
     if (!projectId) return
-    const update = () => setCooldownLeft(timeRemaining('member_summary', projectId))
+    const update = () => setCooldownLeft(timeRemaining('member_summary', projectId, user?.id))
     update()
     const t = setInterval(update, 1000)
     return () => clearInterval(t)
-  }, [projectId])
+  }, [projectId, user?.id])
 
   // ── Generate personal summary ────────────────────────────────────────────
   const handleGenerateSummary = useCallback(async () => {
@@ -181,8 +181,8 @@ export default function TeamOverview() {
       return
     }
     setLoadingSummary(true)
-    setCooldown('member_summary', projectId)
-    setCooldownLeft(timeRemaining('member_summary', projectId))
+    setCooldown('member_summary', projectId, user?.id)
+    setCooldownLeft(timeRemaining('member_summary', projectId, user?.id))
     try {
       const res = await aiApi.getSummary(projectId, { summaryType: 'member' })
       setTaskSummaries(res.task_summaries || [])

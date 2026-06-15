@@ -19,7 +19,7 @@ from app.core.groq_client import groq_generate_json_with_backup, GROQ_STRONG_MOD
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
-from app.core.notifications import send_notification_to_leader
+from app.core.notifications import send_notification_to_leader, send_notification
 from app.core.agent_context import build_shared_context, format_workspace_context
 
 logger = logging.getLogger(__name__)
@@ -247,13 +247,30 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
 
     high_severity = [b for b in bottlenecks if str(b.get("severity", "")).lower() == "high"]
     if high_severity:
-        asyncio.create_task(send_notification_to_leader(
-            project_id=project_id,
-            type="bottleneck_found",
-            title=f"{len(high_severity)} high severity bottleneck(s) detected",
-            message=high_severity[0].get("title"),
-            link=f"/project/{project_id}/leader/insights",
-        ))
+        # Fetch project members to send role-aware notifications
+        try:
+            members_res = db.table("project_members").select("user_id", "role").eq("project_id", project_id).execute()
+            members = members_res.data or []
+        except Exception as exc:
+            logger.warning("Failed to fetch project members for bottleneck notifications: %s", exc)
+            members = []
+        for member in members:
+            user_id = member.get("user_id")
+            role = member.get("role", "member")
+            if not user_id:
+                continue
+            if role == "leader":
+                link = f"/project/{project_id}/leader/insights"
+            else:
+                link = f"/project/{project_id}/team/overview"
+            asyncio.create_task(send_notification(
+                user_id=user_id,
+                type="bottleneck_found",
+                title=f"{len(high_severity)} high severity bottleneck(s) detected",
+                message=high_severity[0].get("title"),
+                project_id=project_id,
+                link=link,
+            ))
 
     # Store findings in periodic memory
     try:

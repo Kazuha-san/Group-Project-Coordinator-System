@@ -56,7 +56,7 @@ function normalizeProject(project, fallbackUser) {
   const totalTasks = project.total_tasks ?? project.totalTasks ?? 0
   const doneTasks = project.done_tasks ?? project.tasksCompleted ?? 0
   const progress = totalTasks > 0 ? Math.round((doneTasks / totalTasks) * 100) : (project.progress ?? 0)
-  const ownerName = ownerUser.name || ownerUser.email || 'Unnamed'
+  const ownerName = ownerUser?.name || ownerUser?.email || 'Team'
 
   // Get current user's can_review from project_members
   const myMember = projectMembers.find(m => m.users?.id === fallbackUser?.id)

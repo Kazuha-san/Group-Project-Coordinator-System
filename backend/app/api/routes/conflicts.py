@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import uuid
 import asyncio
@@ -473,71 +474,13 @@ async def raise_conflict(body: RaiseConflictRequest, current_user: dict = Depend
 
     project_context = _get_project_context(body.project_id)
 
-    try:
-        ai_result = await analyze_conflict(conflict_for_ai, project_context, {"messages": [], "audit_log": []})
-        ai_output_payload = {
-            "conflict_id": conflict_id,
-            "neutral_summary": ai_result.get("neutral_summary", ""),
-            "suggestions": ai_result.get("suggestions", []),
-            "generated_at": _utc_now_iso(),
-        }
-
-        # Some Supabase/Postgres schemas limit the allowed `type` values via a
-        # check constraint. To be compatible, store conflict suggestions using
-        # the more general `summary` type while keeping the payload keyed by
-        # `conflict_id` so callers can find it. This avoids DB constraint errors
-        # on deployments that don't include `conflict_suggestion` in the enum.
-        ai_insert = (
-            db.table("ai_outputs")
-            .insert(
-                {
-                    "id": str(uuid.uuid4()),
-                    "project_id": body.project_id,
-                    "type": "summary",
-                    "content": ai_output_payload,
-                }
-            )
-            .execute()
-        )
-        if not ai_insert.data:
-            raise HTTPException(status_code=500, detail="Failed to store AI conflict suggestion")
-    except HTTPException:
-        raise
-    except Exception as exc:
-        ai_output_payload = {
-            "conflict_id": conflict_id,
-            "neutral_summary": "A conflict was raised and is awaiting leader review.",
-            "suggestions": [
-                {
-                    "action": "Review the report with both parties",
-                    "rationale": "Confirms the details before changing work assignments.",
-                    "impact": "Creates a clear shared understanding of the issue.",
-                },
-                {
-                    "action": "Adjust the task plan or workload",
-                    "rationale": "Reduces immediate pressure and can remove the source of tension.",
-                    "impact": "Updates responsibilities or timing for the affected work.",
-                },
-                {
-                    "action": "Escalate for further review",
-                    "rationale": "Provides a path forward when the issue needs additional oversight.",
-                    "impact": "Moves the conflict into a formal follow-up process.",
-                },
-            ],
-            "generated_at": _utc_now_iso(),
-            "error": str(exc),
-        }
-        try:
-            db.table("ai_outputs").insert(
-                {
-                    "id": str(uuid.uuid4()),
-                    "project_id": body.project_id,
-                    "type": "summary",
-                    "content": ai_output_payload,
-                }
-            ).execute()
-        except Exception as db_exc:
-            print("Failed to save fallback AI output:", db_exc)
+    # Start background AI analysis - fire and forget so the endpoint returns quickly
+    asyncio.create_task(_run_and_store_conflict_ai(
+        conflict_id=conflict_id,
+        conflict_for_ai=conflict_for_ai,
+        project_context=project_context,
+        project_id=body.project_id,
+    ))
 
     leader = users.get(project.get("leader_id")) or {}
     raiser_name = (users.get(body.raised_by) or {}).get("name", "Unknown")
@@ -591,7 +534,13 @@ async def raise_conflict(body: RaiseConflictRequest, current_user: dict = Depend
             **conflict,
             **labels,
         },
-        "ai_suggestion": ai_output_payload,
+        "ai_suggestion": {
+            "conflict_id": conflict_id,
+            "neutral_summary": "AI analysis is being generated...",
+            "suggestions": [],
+            "generated_at": _utc_now_iso(),
+            "pending": True,
+        },
     }
 
 
@@ -1015,3 +964,43 @@ async def send_conflict_message(conflict_id: str, body: ConflictMessageRequest, 
         "sender": sender,
         "ai_suggestion": ai_suggestion,
     }
+def _first_row(result) -> dict | None:
+    return result.data[0] if result.data else None
+
+
+async def _run_and_store_conflict_ai(conflict_id: str, conflict_for_ai: dict, project_context: dict, project_id: str) -> None:
+    """Background task: run AI conflict analysis and store result."""
+    try:
+        ai_result = await analyze_conflict(conflict_for_ai, project_context, {"messages": [], "audit_log": []})
+        ai_output_payload = {
+            "conflict_id": conflict_id,
+            "neutral_summary": ai_result.get("neutral_summary", ""),
+            "suggestions": ai_result.get("suggestions", []),
+            "generated_at": _utc_now_iso(),
+        }
+    except Exception as exc:
+        logger = logging.getLogger(__name__) if __name__ else __import__('logging').getLogger(__name__)
+        logger.warning("Background conflict AI failed for %s: %s", conflict_id, exc)
+        ai_output_payload = {
+            "conflict_id": conflict_id,
+            "neutral_summary": "A conflict was raised and is awaiting leader review.",
+            "suggestions": [
+                {"action": "Review the report with both parties", "rationale": "Confirms the details before changing work assignments.", "impact": "Creates a clear shared understanding of the issue."},
+                {"action": "Adjust the task plan or workload", "rationale": "Reduces immediate pressure and can remove the source of tension.", "impact": "Updates responsibilities or timing for the affected work."},
+                {"action": "Escalate for further review", "rationale": "Provides a path forward when the issue needs additional oversight.", "impact": "Moves the conflict into a formal follow-up process."},
+            ],
+            "generated_at": _utc_now_iso(),
+            "error": str(exc),
+        }
+
+    try:
+        db.table("ai_outputs").insert({
+            "id": str(uuid.uuid4()),
+            "project_id": project_id,
+            "type": "summary",
+            "content": ai_output_payload,
+        }).execute()
+    except Exception as db_exc:
+        logger = logging.getLogger(__name__) if __name__ else __import__('logging').getLogger(__name__)
+        logger.warning("Failed to save conflict AI output for %s: %s", conflict_id, db_exc)
+

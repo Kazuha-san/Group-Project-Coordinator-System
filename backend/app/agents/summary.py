@@ -21,7 +21,7 @@ from app.core.groq_client import groq_generate_json_with_backup, GROQ_STRONG_MOD
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import db
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
-from app.core.notifications import send_notification_to_team
+from app.core.notifications import send_notification_to_team, send_notification
 
 logger = logging.getLogger(__name__)
 
@@ -766,13 +766,24 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
     except Exception as exc:
         logger.warning("Failed to update periodic memory: %s", exc)
 
-    asyncio.create_task(send_notification_to_team(
-        project_id=project_id,
-        type="summary_ready",
-        title="Daily project summary is ready",
-        message=(summary[:100] + "...") if len(summary) > 100 else summary,
-        link=f"/project/{project_id}/leader/overview",
-    ))
+    # Send role-appropriate notification to each member
+    for member_row in members_rows:
+        member_user_id = member_row.get("user_id")
+        member_role = member_row.get("role", "member")
+        if not member_user_id:
+            continue
+        if member_role == "leader":
+            link = f"/project/{project_id}/leader/overview"
+        else:
+            link = f"/project/{project_id}/team/overview"
+        asyncio.create_task(send_notification(
+            user_id=member_user_id,
+            type="summary_ready",
+            title="Daily project summary is ready",
+            message=(summary[:100] + "...") if len(summary) > 100 else summary,
+            project_id=project_id,
+            link=link,
+        ))
 
     return {"summary_type": "leader", "summary": summary, "sent_to": [m.get("email") for m in members]}
 

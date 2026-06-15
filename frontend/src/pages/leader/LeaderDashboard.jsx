@@ -30,7 +30,7 @@ const leaderNavItems = [
 export default function LeaderDashboard() {
   const { projectId } = useParams()
   const navigate = useNavigate()
-  const { getProjectById, conflictList, selectProject, kanbanColumns } = useApp()
+  const { getProjectById, conflictList, selectProject, kanbanColumns, user, yourProjects } = useApp()
   const basePath = `/project/${projectId}/leader`
 
   useEffect(() => {
@@ -38,6 +38,13 @@ export default function LeaderDashboard() {
   }, [projectId, selectProject])
 
   const project = getProjectById(projectId)
+
+  // Role guard: if the project exists and current user is not the leader, redirect to member dashboard
+  const currentProject = yourProjects.find(p => p.id === projectId)
+  if (currentProject && currentProject.leader_id !== user?.id) {
+    return <Navigate to={`/project/${projectId}/team/overview`} replace />
+  }
+
   const projectName = project ? project.name : 'Project'
   const activeConflicts = conflictList.filter(c => c.status !== 'resolved').length
 

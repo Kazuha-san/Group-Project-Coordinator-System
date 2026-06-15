@@ -6,7 +6,7 @@ import { isCoolingDown } from '@/lib/cooldown'
 
 export default function ConnectorMonitorPage() {
   const { projectId } = useParams()
-  const { getProjectById, githubSnapshot, driveSnapshot, fetchGithubSnapshot, fetchDriveSnapshot, refreshGithub, refreshDrive } = useApp()
+  const { user, getProjectById, githubSnapshot, driveSnapshot, fetchGithubSnapshot, fetchDriveSnapshot, refreshGithub, refreshDrive } = useApp()
   const [selectedConnector, setSelectedConnector] = useState('github')
 
   const project = getProjectById(projectId)
@@ -132,7 +132,7 @@ export default function ConnectorMonitorPage() {
           <div className="flex flex-col items-end gap-1">
             <button
               onClick={handleRefresh}
-              disabled={!hasData || isCoolingDown('github', projectId)}
+              disabled={!hasData || isCoolingDown('github', projectId, user?.id)}
               className="flex items-center gap-2 px-4 py-2 bg-white border border-[#c7c4d8] rounded-lg text-sm font-semibold text-[#4f46e5] hover:bg-[#f2f3ff] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <span className="material-symbols-outlined text-lg">refresh</span>

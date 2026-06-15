@@ -4,7 +4,7 @@
 import { supabase } from '../lib/supabase'
 
 const API_TIMEOUT_MS = 60000
-const AI_STREAM_TIMEOUT_MS = 45000
+const AI_STREAM_TIMEOUT_MS = 90000
 const DEFAULT_MUTATION_COOLDOWN_MS = 1200
 const REFRESH_COOLDOWN_MS = 10000
 const AI_COOLDOWN_MS = 5000
