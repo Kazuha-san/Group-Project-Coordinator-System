@@ -229,7 +229,7 @@ def _get_latest_ai_outputs(project_id: str) -> dict[str, dict]:
         db.table("ai_outputs")
         .select("id, content, created_at, type")
         .eq("project_id", project_id)
-        .in_("type", ["conflict_suggestion", "summary"]) 
+        .in_("type", ["conflict_suggestion"]) 
         .order("created_at", desc=True)
         .execute()
     )
@@ -373,13 +373,21 @@ async def _regenerate_conflict_ai(conflict_id: str) -> dict[str, Any]:
         "task_title": (tasks.get(conflict.get("task_id")) or {}).get("title", "N/A"),
     }
 
-    ai_result = await analyze_conflict(conflict_for_ai, project_context, thread_context)
-    ai_output_payload = {
-        "conflict_id": conflict_id,
-        "neutral_summary": ai_result.get("neutral_summary", ""),
-        "suggestions": ai_result.get("suggestions", []),
-        "generated_at": _utc_now_iso(),
-    }
+    try:
+        ai_result = await analyze_conflict(conflict_for_ai, project_context, thread_context)
+        ai_output_payload = {
+            "conflict_id": conflict_id,
+            "neutral_summary": ai_result.get("neutral_summary", ""),
+            "suggestions": ai_result.get("suggestions", []),
+            "generated_at": _utc_now_iso(),
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger = logging.getLogger(__name__) if __name__ else __import__('logging').getLogger(__name__)
+        import traceback
+        logger.error("CONFLICT AI FAILED: %s\n%s", exc, traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"AI analysis failed: {str(exc)}")
 
     ai_insert = (
         db.table("ai_outputs")
@@ -387,7 +395,7 @@ async def _regenerate_conflict_ai(conflict_id: str) -> dict[str, Any]:
             {
                 "id": str(uuid.uuid4()),
                 "project_id": conflict.get("project_id"),
-                "type": "summary",
+                "type": "conflict_suggestion",
                 "content": ai_output_payload,
             }
         )
@@ -575,7 +583,7 @@ async def get_conflict_detail(
         db.table("ai_outputs")
         .select("id, content, created_at, type")
         .eq("project_id", conflict.get("project_id"))
-        .in_("type", ["conflict_suggestion", "summary"])
+        .in_("type", ["conflict_suggestion"])
         .order("created_at", desc=True)
         .execute()
     )
@@ -978,9 +986,12 @@ async def _run_and_store_conflict_ai(conflict_id: str, conflict_for_ai: dict, pr
             "suggestions": ai_result.get("suggestions", []),
             "generated_at": _utc_now_iso(),
         }
+    except HTTPException:
+        raise
     except Exception as exc:
         logger = logging.getLogger(__name__) if __name__ else __import__('logging').getLogger(__name__)
-        logger.warning("Background conflict AI failed for %s: %s", conflict_id, exc)
+        import traceback
+        logger.error("CONFLICT AI FAILED: %s\n%s", exc, traceback.format_exc())
         ai_output_payload = {
             "conflict_id": conflict_id,
             "neutral_summary": "A conflict was raised and is awaiting leader review.",
@@ -997,7 +1008,7 @@ async def _run_and_store_conflict_ai(conflict_id: str, conflict_for_ai: dict, pr
         db.table("ai_outputs").insert({
             "id": str(uuid.uuid4()),
             "project_id": project_id,
-            "type": "summary",
+            "type": "conflict_suggestion",
             "content": ai_output_payload,
         }).execute()
     except Exception as db_exc:
