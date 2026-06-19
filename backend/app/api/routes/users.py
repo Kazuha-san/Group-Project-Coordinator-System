@@ -1,44 +1,39 @@
-# ============================================================
-#  routes/users.py — User profile routes (after login)
-# ============================================================
-#
-#  ROUTES IN THIS FILE:
-#  POST   /users/sync   → called right after login (safety net)
-#  GET    /users/me     → get logged-in user's profile
-#  PUT    /users/me     → update name / avatar / github username
-#  DELETE /users/me     → delete account
-#
-#  ALL routes are protected — valid JWT token required.
-#
-#  WHERE THIS FILE LIVES:
-#      backend/routes/users.py   ← the 'routes' is a folder
-#
-#  HOW TO ADD TO main.py (already done for you below):
-#      from routes.users import router as users_router
-#      app.include_router(users_router, prefix="/users", tags=["Users"])
-# ============================================================
+"""users.py — FastAPI routes for user profile management."""
 
+from __future__ import annotations
+
+import asyncio
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel
-from typing import Optional
+from pydantic import BaseModel, Field
 
-from app.core.auth import get_current_user      # our JWT checker
-from app.core.supabase import supabase          # our DB connection
+from app.core.auth import get_current_user
+from app.core.database import get_db
+from app.core.gmail import _send_account_created_email, _send_account_deleted_email
+
 
 router = APIRouter()
 
 
-def _result_data(result):
-    return getattr(result, "data", None) or []
+class UserSearchResult(BaseModel):
+    id: str
+    name: str | None = None
+    email: str | None = None
+    avatar_url: str | None = None
+    github_username: str | None = None
 
 
-def _first_result(result):
-    data = _result_data(result)
-    if isinstance(data, list):
-        return data[0] if data else None
-    return data
+class UpdateProfileRequest(BaseModel):
+    name: str | None = None
+    avatar_url: str | None = None
+    github_username: str | None = None
+    skills: str | None = None
+    email_digest: bool | None = None
+    task_alerts: bool | None = None
+    conflict_alerts: bool | None = None
+    deadline_warnings: bool | None = None
+    two_factor: bool | None = None
 
 
 def _metadata_display_name(current_user: dict) -> str:
@@ -66,52 +61,25 @@ def _profile_payload(current_user: dict, updates: dict | None = None) -> dict:
     }
 
 
-def _find_user_profile(current_user: dict) -> dict | None:
+async def _find_user_profile(current_user: dict, db) -> dict | None:
+    """Look up an existing user row by id first, then by email as a fallback."""
     user_id = current_user["user_id"]
     email = (current_user.get("email") or "").strip().lower()
 
-    try:
-        by_id = (
-            supabase.table("users")
-            .select("*")
-            .eq("id", user_id)
-            .maybe_single()
-            .execute()
-        )
-    except Exception as exc:
-        print(f"[USERS] Failed to fetch user profile by id {user_id}: {type(exc).__name__}: {exc}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to fetch user profile: {str(exc)}"
-        )
-
-    by_id_row = _first_result(by_id)
-    if by_id_row:
-        return by_id_row
+    by_id = await db.table("users").select("*").eq("id", user_id).maybe_single().execute()
+    if by_id.data:
+        return by_id.data
 
     if not email:
         return None
 
-    try:
-        by_email = (
-            supabase.table("users")
-            .select("*")
-            .eq("email", email)
-            .maybe_single()
-            .execute()
-        )
-    except Exception as exc:
-        print(f"[USERS] Failed to fetch user profile by email {email}: {type(exc).__name__}: {exc}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to fetch user profile: {str(exc)}"
-        )
-
-    return _first_result(by_email)
+    by_email = await db.table("users").select("*").eq("email", email).maybe_single().execute()
+    return by_email.data or None
 
 
-def _save_user_profile(current_user: dict, updates: dict | None = None) -> dict:
-    existing = _find_user_profile(current_user)
+async def _save_user_profile(current_user: dict, updates: dict | None = None, db=None) -> dict:
+    """Create the user's row if it doesn't exist yet, otherwise update it."""
+    existing = await _find_user_profile(current_user, db)
     payload = _profile_payload(current_user, updates)
 
     if existing:
@@ -122,157 +90,24 @@ def _save_user_profile(current_user: dict, updates: dict | None = None) -> dict:
             update_data.update(updates)
         elif not existing.get("name"):
             update_data["name"] = payload["name"]
-        try:
-            result = (
-                supabase.table("users")
-                .update(update_data)
-                .eq("id", existing["id"])
-                .execute()
-            )
-        except Exception as exc:
-            print(f"[USERS] Failed to update user profile {existing['id']}: {type(exc).__name__}: {exc}")
-            raise HTTPException(
-                status_code=500,
-                detail=f"Failed to update user profile: {str(exc)}"
-            )
-        updated = _first_result(result)
-        if updated:
-            return updated
-        return {**existing, **update_data}
+
+        result = await db.table("users").update(update_data).eq("id", existing["id"]).execute()
+        updated = result.data[0] if result.data else None
+        return updated or {**existing, **update_data}
 
     try:
-        result = supabase.table("users").insert(payload).execute()
-    except Exception as exc:
-        print(f"[USERS] Failed to insert user profile {payload['id']}: {type(exc).__name__}: {exc}")
-        existing_after_conflict = _find_user_profile(current_user)
+        result = await db.table("users").insert(payload).execute()
+    except Exception:
+        # Likely a race on a unique constraint (id or email) — re-check before failing
+        existing_after_conflict = await _find_user_profile(current_user, db)
         if existing_after_conflict:
             return existing_after_conflict
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to create user profile: {str(exc)}"
-        )
+        raise HTTPException(status_code=500, detail="Failed to create user profile. Please try again.")
 
-    created = _first_result(result)
+    created = result.data[0] if result.data else None
     if not created:
         raise HTTPException(status_code=500, detail="Failed to create user profile. Please try again.")
     return created
-
-
-# ── Data shapes ─────────────────────────────────────────────
-# Pydantic models define what data goes IN and OUT of routes
-# FastAPI uses these to validate and document automatically
-
-class UserProfile(BaseModel):
-    # What we RETURN to the frontend
-    id: str
-    name: Optional[str] = None
-    email: str
-    avatar_url: Optional[str] = None
-    github_username: Optional[str] = None
-    created_at: Optional[str] = None
-
-class UpdateProfileRequest(BaseModel):
-    # What frontend SENDS when updating their profile
-    # All Optional — only update fields that are provided
-    name: Optional[str] = None
-    avatar_url: Optional[str] = None
-    github_username: Optional[str] = None
-    skills: Optional[str] = None
-    email_digest: Optional[bool] = None
-    task_alerts: Optional[bool] = None
-    conflict_alerts: Optional[bool] = None
-    deadline_warnings: Optional[bool] = None
-    two_factor: Optional[bool] = None
-
-
-class UserSearchResult(BaseModel):
-    id: str
-    name: Optional[str] = None
-    email: str
-    avatar_url: Optional[str] = None
-    github_username: Optional[str] = None
-
-
-# ════════════════════════════════════════════════════════════
-#  ROUTE 1 — POST /users/sync
-#
-#  WHY THIS EXISTS:
-#  The SQL trigger (setup_user_trigger.sql) auto-creates a
-#  row in your users table after signup. But as a safety net,
-#  the frontend calls this right after EVERY login.
-#
-#  If the user row already exists → return it as-is
-#  If the user row is missing     → create it now
-#
-#  This means you will ALWAYS have a valid user profile
-#  no matter what happens with the trigger.
-# ════════════════════════════════════════════════════════════
-
-@router.post("/sync")
-def sync_user_after_login(response: Response, current_user: dict = Depends(get_current_user)):
-    user_id = current_user["user_id"]
-    email   = current_user["email"]
-
-    try:
-        existing = _find_user_profile(current_user)
-        if existing:
-            print(f"[SYNC] User {user_id} already exists")
-            return existing
-
-        print(f"[SYNC] Creating new user: {user_id} ({email})")
-        new_user = _save_user_profile(current_user)
-        print(f"[SYNC] User {user_id} created successfully")
-        response.headers["x-user-created"] = "true"
-        return new_user
-
-    except HTTPException:
-        raise
-    except Exception as exc:
-        print(f"[SYNC] Exception in sync_user_after_login: {type(exc).__name__}: {exc}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to sync user profile: {str(exc)}"
-        )
-
-
-# ════════════════════════════════════════════════════════════
-#  ROUTE — POST /users/check-email
-#
-#  Public endpoint used by the frontend to check whether an
-#  email address already has a user profile in the database.
-#  Returns `{ "exists": true }` when a user row is present.
-#════════════════════════════════════════════════════════════
-
-
-@router.post("/check-email")
-def check_email(payload: dict):
-    email = ((payload or {}).get("email") or "").strip().lower()
-    if not email:
-        raise HTTPException(status_code=400, detail="Missing email in request body")
-
-    result = supabase.table("users").select("id").eq("email", email).limit(1).execute()
-    exists = bool(_result_data(result))
-    return {"exists": exists}
-
-
-@router.get("/search", response_model=list[UserSearchResult])
-def search_users(query: str, current_user: dict = Depends(get_current_user)):
-    q = (query or "").strip()
-    if len(q) < 2:
-        return []
-
-    # Sanitize input to prevent PostgREST filter manipulation
-    q = re.sub(r"[^a-zA-Z0-9 @.\-_]", "", q)
-
-    result = (
-        supabase.table("users")
-        .select("id, name, email, avatar_url, github_username")
-        .or_(f"name.ilike.%{q}%,email.ilike.%{q}%,github_username.ilike.%{q}%")
-        .limit(10)
-        .execute()
-    )
-
-    return _result_data(result)
 
 
 # ════════════════════════════════════════════════════════════
@@ -283,9 +118,29 @@ def search_users(query: str, current_user: dict = Depends(get_current_user)):
 #  The JWT token tells us exactly WHO is asking.
 # ════════════════════════════════════════════════════════════
 
+@router.get("/search", response_model=list[UserSearchResult])
+async def search_users(query: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
+    q = (query or "").strip()
+    if len(q) < 2:
+        return []
+
+    # Sanitize input to prevent PostgREST filter manipulation
+    q = re.sub(r"[^a-zA-Z0-9 @.\-_]", "", q)
+
+    result = (
+        await db.table("users")
+        .select("id, name, email, avatar_url, github_username")
+        .or_(f"name.ilike.%{q}%,email.ilike.%{q}%,github_username.ilike.%{q}%")
+        .limit(10)
+        .execute()
+    )
+
+    return result.data or []
+
+
 @router.get("/me")
-def get_my_profile(current_user: dict = Depends(get_current_user)):
-    return _save_user_profile(current_user)
+async def get_my_profile(current_user: dict = Depends(get_current_user), db = Depends(get_db)):
+    return await _save_user_profile(current_user, db=db)
 
 
 # ════════════════════════════════════════════════════════════
@@ -297,9 +152,10 @@ def get_my_profile(current_user: dict = Depends(get_current_user)):
 # ════════════════════════════════════════════════════════════
 
 @router.put("/me")
-def update_my_profile(
+async def update_my_profile(
     body: UpdateProfileRequest,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
     user_id = current_user["user_id"]
 
@@ -330,7 +186,7 @@ def update_my_profile(
             detail="Nothing to update. Send at least one field."
         )
 
-    return _save_user_profile(current_user, update_data)
+    return await _save_user_profile(current_user, updates=update_data, db=db)
 
 
 # ════════════════════════════════════════════════════════════
@@ -341,12 +197,107 @@ def update_my_profile(
 # ════════════════════════════════════════════════════════════
 
 @router.delete("/me")
-def delete_my_account(current_user: dict = Depends(get_current_user)):
+async def delete_my_account(current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     user_id = current_user["user_id"]
+    email = (current_user.get("email") or "").strip()
+    name = _metadata_display_name(current_user)
 
-    supabase.table("users") \
+    await db.table("users") \
         .delete() \
         .eq("id", user_id) \
         .execute()
 
+    if email:
+        asyncio.create_task(_send_account_deleted_email(email, name))
+
     return {"message": "Account deleted successfully."}
+
+
+# ════════════════════════════════════════════════════════════
+#  ROUTE 5 — POST /users/check-email
+#
+#  Checks if an email exists in the database.
+# ════════════════════════════════════════════════════════════
+
+class CheckEmailRequest(BaseModel):
+    email: str
+
+
+@router.post("/check-email")
+async def check_email(body: CheckEmailRequest, db = Depends(get_db)):
+    result = await db.table("users").select("id").eq("email", body.email).maybe_single().execute()
+    exists = result.data is not None
+    return {"exists": exists}
+
+
+# ════════════════════════════════════════════════════════════
+#  ROUTE 6 — POST /users/sync
+#
+#  Called right after login as a safety net — ensures a row
+#  exists in public.users for the logged-in auth user, creating
+#  one if this is their first time. Sets x-user-created: true
+#  on the response when a new row was just created, which the
+#  frontend uses to trigger first-time account setup.
+# ════════════════════════════════════════════════════════════
+
+@router.post("/sync")
+async def sync_user_after_login(
+    response: Response,
+    current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
+):
+    existing = await _find_user_profile(current_user, db)
+    if existing:
+        return existing
+
+    new_user = await _save_user_profile(current_user, db=db)
+    response.headers["x-user-created"] = "true"
+    if new_user.get("email"):
+        asyncio.create_task(_send_account_created_email(
+            new_user["email"], new_user.get("name") or "there"
+        ))
+    return new_user
+
+
+# ════════════════════════════════════════════════════════════
+#  ROUTE 7 — POST /users/sync-provider-tokens
+#
+#  Syncs OAuth provider tokens (GitHub/Google) onto the user's
+#  profile. Separate from /sync above, which only ensures the
+#  profile row exists.
+# ════════════════════════════════════════════════════════════
+
+class SyncRequest(BaseModel):
+    provider: str = Field(..., pattern="^(github|google)$")
+    access_token: str | None = None
+    refresh_token: str | None = None
+
+
+@router.post("/sync-provider-tokens")
+async def sync_provider_tokens(
+    body: SyncRequest,
+    current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
+):
+    """Sync OAuth provider tokens (GitHub/Google) onto the user's profile."""
+    user_id = current_user["user_id"]
+
+    update_data = {}
+
+    if body.provider == "github":
+        if body.access_token:
+            update_data["github_username"] = body.access_token
+        if body.refresh_token:
+            update_data["github_refresh_token"] = body.refresh_token
+
+    elif body.provider == "google":
+        if body.access_token:
+            update_data["google_access_token"] = body.access_token
+        if body.refresh_token:
+            update_data["google_refresh_token"] = body.refresh_token
+
+    if update_data:
+        await db.table("users").update(update_data).eq("id", user_id).execute()
+
+    result = await db.table("users").select("*").eq("id", user_id).maybe_single().execute()
+    return result.data or {}

@@ -19,9 +19,9 @@ from app.core.ai_utils import safe_generate_json, safe_generate_text
 from app.core.gemini import flash_config, plain_text_config, FLASH_MODEL
 from app.core.groq_client import groq_generate_json_with_backup, GROQ_STRONG_MODEL
 from app.core.project_utils import normalize_project_connectors
-from app.core.supabase import db
+from app.core.supabase import get_supabase_client
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
-from app.core.notifications import send_notification_to_team, send_notification
+from app.core.notifications import send_notification_to_team
 
 logger = logging.getLogger(__name__)
 
@@ -477,8 +477,9 @@ def _parse_leader_task_summaries(raw: str, tasks: List[dict], member_names: dict
 
 async def run_summary_agent(project_id: str, summary_type: str = "leader", user_id: str | None = None) -> dict:
     logger.info("SUMMARY AGENT - %s", summary_type)
+    db = get_supabase_client()
 
-    project_res = db.table("projects").select("id, name, deadline, project_type, github_repo_url, drive_folder_url").eq("id", project_id).maybe_single().execute()
+    project_res = await db.table("projects").select("id, name, deadline, project_type, github_repo_url, drive_folder_url").eq("id", project_id).maybe_single().execute()
     project = project_res.data or {"id": project_id, "name": "Unknown", "deadline": None, "project_type": "software"}
     project["connectors"] = normalize_project_connectors(project)
     
@@ -493,12 +494,12 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
     use_github = bool(connectors.get("github"))
     use_drive = bool(connectors.get("drive"))
 
-    members_res = db.table("project_members").select("user_id, role, users(id, name, email)").eq("project_id", project_id).execute()
+    members_res = await db.table("project_members").select("user_id, role, users(id, name, email)").eq("project_id", project_id).execute()
     members_rows = members_res.data or []
     members = [m.get("users") or {} for m in members_rows]
     member_names = {m.get("id"): m.get("name") for m in members if m.get("id")}
 
-    completed_res = (
+    completed_res = await (
         db.table("tasks")
         .select("id, title, assigned_to, created_at")
         .eq("project_id", project_id)
@@ -509,7 +510,7 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
     )
     recently_completed = completed_res.data or []
 
-    total_tasks_res = (
+    total_tasks_res = await (
         db.table("tasks")
         .select("id, title, description, assigned_to, status, due_date, created_at")
         .eq("project_id", project_id)
@@ -550,7 +551,7 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
     commits = []
     snapshot = {}
     if use_github:
-        snap_res = (
+        snap_res = await (
             db.table("ai_outputs")
             .select("content")
             .eq("project_id", project_id)
@@ -567,7 +568,7 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
                 counts[author] = counts.get(author, 0) + 1
             commits = [{"member": key, "count": value} for key, value in counts.items()]
     elif use_drive:
-        snap_res = (
+        snap_res = await (
             db.table("ai_outputs")
             .select("content")
             .eq("project_id", project_id)
@@ -581,7 +582,7 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
             contributors = snapshot.get("contributors") or []
             commits = [{"member": c, "count": 1} for c in contributors]
     else:
-        snap_res = (
+        snap_res = await (
             db.table("ai_outputs")
             .select("content")
             .eq("project_id", project_id)
@@ -591,7 +592,7 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
         )
         snapshot = (snap_res.data or []) and (snap_res.data[0].get("content") or {})
 
-    conflicts_res = (
+    conflicts_res = await (
         db.table("conflicts")
         .select("type, raised_by, description, created_at")
         .eq("project_id", project_id)
@@ -702,7 +703,7 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
 
     # Fetch task reports for overall summary context
     try:
-        reports_res = (
+        reports_res = await (
             db.table("task_reports")
             .select("task_id, submitted_by, submitted_at, description, files")
             .eq("project_id", project_id)
@@ -747,7 +748,7 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
     }
 
     try:
-        db.table("ai_outputs").insert({
+        await db.table("ai_outputs").insert({
             "id": str(uuid.uuid4()),
             "project_id": project_id,
             "type": "summary",
@@ -765,25 +766,6 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
             })
     except Exception as exc:
         logger.warning("Failed to update periodic memory: %s", exc)
-
-    # Send role-appropriate notification to each member
-    for member_row in members_rows:
-        member_user_id = member_row.get("user_id")
-        member_role = member_row.get("role", "member")
-        if not member_user_id:
-            continue
-        if member_role == "leader":
-            link = f"/project/{project_id}/leader/overview"
-        else:
-            link = f"/project/{project_id}/team/overview"
-        asyncio.create_task(send_notification(
-            user_id=member_user_id,
-            type="summary_ready",
-            title="Daily project summary is ready",
-            message=(summary[:100] + "...") if len(summary) > 100 else summary,
-            project_id=project_id,
-            link=link,
-        ))
 
     return {"summary_type": "leader", "summary": summary, "sent_to": [m.get("email") for m in members]}
 

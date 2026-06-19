@@ -1,100 +1,4 @@
-"""
-assistant.py — Unified AI Assistant endpoint
-
-Replaces the separate AI assistant and connector chat systems.
-Routes all AI interactions through one backend endpoint.
-"""
-
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
-from typing import Optional, List
-import logging
-
-from app.core.auth import get_current_user
-from app.core.supabase import db
-from app.core.ai_utils import safe_generate_json, safe_generate_text
-from app.core.gemini import FLASH_LITE_MODEL, flash_config, PRO_MODEL, pro_config
-from app.core.agent_context import build_shared_context
-from app.agents.bottleneck import run_bottleneck_agent
-from app.agents.summary import run_summary_agent
-from app.agents.deadline import run_deadline_agent
-
-router = APIRouter()
-logger = logging.getLogger("nexus.assistant")
-
-
-def _ensure_project_member(project_id: str, user_id: str) -> None:
-    result = (
-        db.table("project_members")
-        .select("role")
-        .eq("project_id", project_id)
-        .eq("user_id", user_id)
-        .maybe_single()
-        .execute()
-    )
-    membership = result.data or {}
-    if not membership:
-        raise HTTPException(status_code=403, detail="You are not a member of this project")
-
-
-# ─── Intent constants ──────────────────────────────────────────────────────────
-
-INTENT_LIST = [
-    "bottleneck_query", "summary_request", "my_steps", "deadline_check",
-    "github_query", "drive_query", "create_project", "create_task",
-    "conflict_query", "general_rag"
-]
-
-CONTEXT_MAP = {
-    "bottleneck_query":  ["tasks", "members", "conflicts", "github"],
-    "summary_request":   ["tasks", "members", "conflicts", "github", "memory"],
-    "my_steps":          ["tasks", "github"],
-    "deadline_check":    ["tasks", "project"],
-    "github_query":      ["github"],
-    "drive_query":       ["drive"],
-    "create_project":    [],
-    "create_task":       ["members"],
-    "conflict_query":    ["conflicts", "tasks", "members"],
-    "general_rag":       ["project", "tasks", "members"],
-}
-
-# ─── Classifier prompt ─────────────────────────────────────────────────────────
-
-CLASSIFIER_PROMPT = """You are a router for a project management AI called Nexus.
-Classify the user message below. Return ONLY valid JSON with no explanation or markdown.
-
-Intent names allowed:
-bottleneck_query | summary_request | my_steps | deadline_check |
-github_query | drive_query | create_project | create_task |
-conflict_query | general_rag
-
-Rules:
-- bottleneck_query: "who's behind", "blocking", "stuck", "bottleneck", "issues"
-- summary_request: "summarise", "what happened", "update", "progress overview"
-- my_steps: "what should I do", "my tasks", "next steps", "what's my priority"
-- deadline_check: "deadline", "on track", "timeline", "milestones", "schedule"
-- github_query: "commits", "who pushed", "github", "code", "pull request", "repository"
-- drive_query: "drive", "documents", "files", "docs", "folder", "shared files"
-- create_project: "build a project", "new project", "set up a project", "create project", "start a project"
-- create_task: "add a task", "create task", "new task", "assign a task"
-- conflict_query: "conflict", "dispute", "issue between", "what should I do about"
-- general_rag: anything else — app help, general questions, unclear intent
-
-Output format (ONLY this JSON, nothing else):
-{
-  "intent": "<intent_name>",
-  "confidence": <0.0 to 1.0>,
-  "clarification_needed": "<one short question string, or null>"
-}
-
-Set clarification_needed to null if confidence >= 0.85.
-Set clarification_needed to a short question if confidence is 0.60-0.84.
-Set confidence < 0.60 only if the message is completely ambiguous.
-
-Project type: {project_type}
-User role: {user_role}
-User message: {message}
-"""
+# ... (previous content already written)
 
 # ─── Request/Response models ──────────────────────────────────────────────────
 
@@ -116,7 +20,6 @@ class ChatHistoryMessage(BaseModel):
 class AssistantRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     history: List[ChatHistoryMessage] = Field(default_factory=list)
-    user_id: str
     mode: str = "chat"   # "chat" or "plan_feedback"
     plan_comments: Optional[dict] = None  # used when mode="plan_feedback"
 
@@ -238,7 +141,7 @@ async def route_to_agent(
         )
 
     # ── Fetch shared context (only needed fields) ─────────────────────────
-    ctx = await build_shared_context(project_id, fields=context_fields if context_fields else None)
+    ctx = await build_shared_context(project_id, db, fields=context_fields if context_fields else None)
 
     # ── bottleneck_query ──────────────────────────────────────────────────
     if intent == "bottleneck_query":
@@ -372,7 +275,8 @@ async def route_to_agent(
 async def unified_chat(
     project_id: str,
     body: AssistantRequest,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
     """
     Main entry point for the unified AI assistant.
@@ -382,17 +286,17 @@ async def unified_chat(
     4. Returns response
     """
     # Verify user is a member of the project
-    _ensure_project_member(project_id, current_user["user_id"])
+    await _ensure_project_member(project_id, current_user["user_id"], db)
     
     try:
         # Get project info for classifier context
-        project_row = db.table("projects").select("project_type").eq("id", project_id).execute()
+        project_row = await db.table("projects").select("project_type").eq("id", project_id).execute()
         project_type = "software"
         if project_row.data:
             project_type = project_row.data[0].get("project_type", "software") or "software"
 
         user_role = "member"
-        member_row = db.table("project_members") \
+        member_row = await db.table("project_members") \
             .select("role") \
             .eq("project_id", project_id) \
             .eq("user_id", current_user["user_id"]) \

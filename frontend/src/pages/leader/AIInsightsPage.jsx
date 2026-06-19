@@ -300,27 +300,13 @@ function ProjectHealthCard({ projectId, overallProgress }) {
           </div>
         </div>
         <div className="flex items-start gap-3">
-          <span className="material-symbols-outlined text-[#f59e0b] text-[20px]">warning</span>
+          <span className="material-symbols-outlined text-[#4f46e5] text-[20px]">trending_up</span>
           <div>
-            <p className="text-sm font-semibold text-[#131b2e]">Top Risk</p>
-            <p className="text-sm text-[#515f74] mt-1">{snapshot?.raw_data?.top_risk || 'No top risk identified.'}</p>
-          </div>
-        </div>
-        <div className="flex items-start gap-3">
-          <span className="material-symbols-outlined text-[#059669] text-[20px]">lightbulb</span>
-          <div>
-            <p className="text-sm font-semibold text-[#131b2e]">Recommendation</p>
-            <p className="text-sm text-[#515f74] mt-1">{snapshot?.raw_data?.recommendation || 'No recommendation available.'}</p>
+            <p className="text-sm font-semibold text-[#131b2e]">Velocity</p>
+            <p className="text-sm text-[#515f74] mt-1">{snapshot?.velocity_score ?? 0} tasks/day · {snapshot?.raw_data?.velocity_trend?.replace('_', ' ') || 'stable'}</p>
           </div>
         </div>
       </div>
-
-      {snapshot?.raw_data?.velocity_trend && (
-        <div className="inline-flex items-center gap-2 rounded-full bg-[#f2f4ff] px-3 py-1.5 text-xs font-semibold text-[#3730a3]">
-          <span className="material-symbols-outlined text-[16px]">trending_up</span>
-          {snapshot.raw_data.velocity_trend.replace('_', ' ')}
-        </div>
-      )}
     </div>
   )
 }

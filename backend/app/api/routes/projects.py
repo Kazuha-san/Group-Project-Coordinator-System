@@ -23,10 +23,10 @@ from app.core.progress import calc_project_progress, _completion_weight
 from pydantic import BaseModel, Field
 
 from app.core.project_utils import normalize_project_connectors
-from app.core.supabase import db
+from app.core.database import get_db
 from app.core.memory import update_realtime_event, initialize_project_memory
 from app.core.notifications import send_notification, send_notification_to_leader
-from app.core.gmail import _send_email
+
 
 router = APIRouter()
 
@@ -46,21 +46,21 @@ def _first_row(result):
     return None
 
 
-def _count_result(query) -> int:
-    result = query.execute()
+async def _count_result(query) -> int:
+    result = await query.execute()
     count = getattr(result, "count", None)
     if count is not None:
         return count
     return len(getattr(result, "data", None) or [])
 
 
-def _project_task_counts(project_id: str) -> dict:
-    total = _count_result(
+async def _project_task_counts(project_id: str, db) -> dict:
+    total = await _count_result(
         db.table("tasks")
         .select("id", count="exact")
         .eq("project_id", project_id)
     )
-    done = _count_result(
+    done = await _count_result(
         db.table("tasks")
         .select("id", count="exact")
         .eq("project_id", project_id)
@@ -72,8 +72,8 @@ def _project_task_counts(project_id: str) -> dict:
     }
 
 
-def _project_member_count(project_id: str) -> int:
-    return _count_result(
+async def _project_member_count(project_id: str, db) -> int:
+    return await _count_result(
         db.table("project_members")
         .select("user_id", count="exact")
         .eq("project_id", project_id)
@@ -88,14 +88,14 @@ def _without_stored_counts(project: dict) -> dict:
     }
 
 
-def _with_dynamic_counts(project: dict) -> dict:
+async def _with_dynamic_counts(project: dict, db) -> dict:
     project_id = project.get("id")
     if not project_id:
         return _without_stored_counts(project)
     return {
         **_without_stored_counts(project),
-        **_project_task_counts(project_id),
-        "member_count": _project_member_count(project_id),
+        **await _project_task_counts(project_id, db),
+        "member_count": await _project_member_count(project_id, db),
     }
 
 
@@ -129,9 +129,9 @@ def _deadline_item(title: str, due_date: str, team: str, urgent_threshold_days: 
     }
 
 
-def _get_latest_github_snapshot(project_id: str) -> dict:
+async def _get_latest_github_snapshot(project_id: str, db) -> dict:
     row = _first_row(
-        db.table("ai_outputs")
+        await db.table("ai_outputs")
         .select("content, created_at")
         .eq("project_id", project_id)
         .eq("type", "github_snapshot")
@@ -152,9 +152,9 @@ def _count_commits_this_week(snapshot: dict) -> int:
             count += 1
     return count
 
-def _get_latest_drive_snapshot(project_id: str) -> dict:
+async def _get_latest_drive_snapshot(project_id: str, db) -> dict:
     row = _first_row(
-        db.table("ai_outputs")
+        await db.table("ai_outputs")
         .select("content, created_at")
         .eq("project_id", project_id)
         .eq("type", "drive_snapshot")
@@ -301,13 +301,13 @@ async def _validate_github_repo(repo_url: str) -> bool:
 
 @router.get("")
 @limiter.limit("60/minute")
-async def get_user_projects(request: Request, current_user: dict = Depends(get_current_user)):
+async def get_user_projects(request: Request, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     """List all projects that the current user belongs to (either as leader or member)."""
     user_id = current_user["user_id"]
     
     # 1. Fetch project memberships for this user
     memberships_res = (
-        db.table("project_members")
+        await db.table("project_members")
         .select("project_id, role")
         .eq("user_id", user_id)
         .execute()
@@ -320,7 +320,7 @@ async def get_user_projects(request: Request, current_user: dict = Depends(get_c
     
     # 2. Fetch full project data with members
     projects_res = (
-        db.table("projects")
+        await db.table("projects")
         .select("*, project_members(role, can_review, users(id, name, avatar_url))")
         .in_("id", project_ids)
         .order("created_at", desc=True)
@@ -329,18 +329,18 @@ async def get_user_projects(request: Request, current_user: dict = Depends(get_c
     
     enriched_projects = []
     for p in (projects_res.data or []):
-        enriched_projects.append(_with_dynamic_counts(p))
+        enriched_projects.append(await _with_dynamic_counts(p, db))
         
     return enriched_projects
 
 
 @router.get("/{project_id}")
 @limiter.limit("60/minute")
-async def get_project(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
+async def get_project(request: Request, project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     """Fetch a single project with all its members."""
     # Verify user is a member of the project
     membership = _first_row(
-        db.table("project_members")
+        await db.table("project_members")
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", current_user["user_id"])
@@ -351,7 +351,7 @@ async def get_project(request: Request, project_id: str, current_user: dict = De
         raise HTTPException(status_code=403, detail="You are not a member of this project")
 
     proj_res = (
-        db.table("projects")
+        await db.table("projects")
         .select("*, project_members(role, can_review, role_badge, skill_description, joined_at, users(id, name, email, avatar_url, github_username))")
         .eq("id", project_id)
         .limit(1)
@@ -362,15 +362,15 @@ async def get_project(request: Request, project_id: str, current_user: dict = De
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    return _with_dynamic_counts(project)
+    return await _with_dynamic_counts(project, db)
 
 
 @router.get("/{project_id}/dashboard")
 @limiter.limit("60/minute")
-async def get_project_dashboard(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
+async def get_project_dashboard(request: Request, project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     """Aggregate real project dashboard stats from backend data."""
     project = _first_row(
-        db.table("projects")
+        await db.table("projects")
         .select("id, name, deadline, leader_id, connectors, github_repo_url, drive_folder_url, project_type")
         .eq("id", project_id)
         .limit(1)
@@ -380,7 +380,7 @@ async def get_project_dashboard(request: Request, project_id: str, current_user:
         raise HTTPException(status_code=404, detail="Project not found")
 
     membership = _first_row(
-        db.table("project_members")
+        await db.table("project_members")
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", current_user["user_id"])
@@ -391,7 +391,7 @@ async def get_project_dashboard(request: Request, project_id: str, current_user:
         raise HTTPException(status_code=403, detail="You are not a member of this project")
 
     tasks_res = (
-        db.table("tasks")
+        await db.table("tasks")
         .select("id, title, status, due_date, assigned_to, tags, users(id, name)")
         .eq("project_id", project_id)
         .execute()
@@ -399,26 +399,26 @@ async def get_project_dashboard(request: Request, project_id: str, current_user:
     tasks = tasks_res.data or []
 
     status_counts = {
-        "todo": _count_result(
+        "todo": await _count_result(
             db.table("tasks")
             .select("id", count="exact")
             .eq("project_id", project_id)
             .eq("status", "todo")
         ),
-        "in_progress": _count_result(
+        "in_progress": await _count_result(
             db.table("tasks")
             .select("id", count="exact")
             .eq("project_id", project_id)
             .eq("status", "in_progress")
         ),
-        "done": _count_result(
+        "done": await _count_result(
             db.table("tasks")
             .select("id", count="exact")
             .eq("project_id", project_id)
             .in_("status", ["done", "completed"])
         ),
     }
-    total_tasks = _count_result(
+    total_tasks = await _count_result(
         db.table("tasks")
         .select("id", count="exact")
         .eq("project_id", project_id)
@@ -429,7 +429,7 @@ async def get_project_dashboard(request: Request, project_id: str, current_user:
     weighted_progress = round(calc_project_progress(tasks, project.get("project_type") or "software"), 2) if tasks else 0.0
 
     active_blockers_res = (
-        db.table("conflicts")
+        await db.table("conflicts")
         .select("id")
         .eq("project_id", project_id)
         .neq("status", "resolved")
@@ -444,12 +444,12 @@ async def get_project_dashboard(request: Request, project_id: str, current_user:
     drive_progress = 0
 
     if connectors.get("github"):
-        github_snapshot = _get_latest_github_snapshot(project_id)
+        github_snapshot = await _get_latest_github_snapshot(project_id, db)
         commits_this_week += _count_commits_this_week(github_snapshot)
         github_progress = _estimate_external_progress(github_snapshot, "github")
 
     if connectors.get("drive"):
-        drive_snapshot = _get_latest_drive_snapshot(project_id)
+        drive_snapshot = await _get_latest_drive_snapshot(project_id, db)
         commits_this_week += _count_drive_changes_this_week(drive_snapshot)
         drive_progress = _estimate_external_progress(drive_snapshot, "drive")
 
@@ -498,13 +498,13 @@ async def get_project_dashboard(request: Request, project_id: str, current_user:
 
 @router.post("/create")
 @limiter.limit("10/minute")
-async def create_project(request: Request, body: CreateProjectRequest, current_user: dict = Depends(get_current_user)):
+async def create_project(request: Request, body: CreateProjectRequest, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     """Create a new project, validate connectors, and add the creator as leader."""
 
     leader_id = current_user["user_id"]
     
     if ENV == "production":
-        existing_led = db.table("projects").select("id", count="exact").eq("leader_id", leader_id).execute()
+        existing_led = await db.table("projects").select("id", count="exact").eq("leader_id", leader_id).execute()
         led_count = getattr(existing_led, "count", None) or len(existing_led.data or [])
         if led_count >= 1:
             raise HTTPException(
@@ -537,17 +537,17 @@ async def create_project(request: Request, body: CreateProjectRequest, current_u
     if body.connectors.get("drive"):
         insert_data["drive_folder_url"] = body.connectors["drive"]
 
-    proj_result = db.table("projects").insert(insert_data).execute()
+    proj_result = await db.table("projects").insert(insert_data).execute()
     if not proj_result.data:
         # Fallback for legacy schemas where the `connectors` JSON column is missing.
         insert_data.pop("connectors", None)
-        proj_result = db.table("projects").insert(insert_data).execute()
+        proj_result = await db.table("projects").insert(insert_data).execute()
 
     if not proj_result.data:
         raise HTTPException(status_code=500, detail="Failed to create project")
 
     # 3. Add creator as leader in project_members
-    db.table("project_members").insert({
+    await db.table("project_members").insert({
         "project_id": project_id,
         "user_id":    leader_id,
         "role":       "leader",
@@ -559,16 +559,16 @@ async def create_project(request: Request, body: CreateProjectRequest, current_u
     if ai_context.get("whatNeedsToBeBuilt"):
         workspace_update["deliverables"] = ai_context["whatNeedsToBeBuilt"]
     if workspace_update:
-        db.table("project_workspaces").update(workspace_update).eq("project_id", project_id).execute()
+        await db.table("project_workspaces").update(workspace_update).eq("project_id", project_id).execute()
 
     asyncio.create_task(initialize_project_memory(project_id))
 
-    return _with_dynamic_counts(proj_result.data[0])
+    return await _with_dynamic_counts(proj_result.data[0], db)
 
 
 @router.post("/{project_id}/members/add")
 @limiter.limit("20/minute")
-async def add_member(request: Request, project_id: str, body: AddMemberRequest, current_user: dict = Depends(get_current_user)):
+async def add_member(request: Request, project_id: str, body: AddMemberRequest, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     """Add an existing user to a project as a member."""
 
     if not body.user_id and not body.email:
@@ -578,7 +578,7 @@ async def add_member(request: Request, project_id: str, body: AddMemberRequest, 
         raise HTTPException(status_code=400, detail="Provide only one of user_id or email")
 
     requester = (
-        db.table("project_members")
+        await db.table("project_members")
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", current_user["user_id"])
@@ -595,7 +595,7 @@ async def add_member(request: Request, project_id: str, body: AddMemberRequest, 
 
     if target_email:
         user_res = (
-            db.table("users")
+            await db.table("users")
             .select("id, name, email")
             .eq("email", target_email)
             .limit(1)
@@ -603,7 +603,7 @@ async def add_member(request: Request, project_id: str, body: AddMemberRequest, 
         )
     else:
         user_res = (
-            db.table("users")
+            await db.table("users")
             .select("id, name, email")
             .eq("id", target_user_id)
             .limit(1)
@@ -618,7 +618,7 @@ async def add_member(request: Request, project_id: str, body: AddMemberRequest, 
 
     # 2. Check not already a member
     existing = (
-        db.table("project_members")
+        await db.table("project_members")
         .select("user_id")
         .eq("project_id", project_id)
         .eq("user_id", target_user_id)
@@ -629,21 +629,21 @@ async def add_member(request: Request, project_id: str, body: AddMemberRequest, 
         raise HTTPException(status_code=400, detail="User is already a member of this project")
 
     # 3. Insert
-    db.table("project_members").insert({
+    await db.table("project_members").insert({
         "project_id": project_id,
         "user_id":    target_user_id,
         "role":       "member",
     }).execute()
 
     project_row = _first_row(
-        db.table("projects")
+        await db.table("projects")
         .select("name")
         .eq("id", project_id)
         .limit(1)
         .execute()
     ) or {}
     leader_row = _first_row(
-        db.table("users")
+        await db.table("users")
         .select("name, email")
         .eq("id", current_user["user_id"])
         .limit(1)
@@ -661,18 +661,6 @@ async def add_member(request: Request, project_id: str, body: AddMemberRequest, 
         link=f"/project/{project_id}/team/overview",
     ))
 
-    target_user_email = user_row.get("email")
-    if target_user_email:
-        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-        email_subject = f"You have been added to {project_name}"
-        email_body = (
-            f"Hi {user_row.get('name') or 'there'},\n\n"
-            f"{adder_name} has added you to the project '{project_name}' on {now_str}.\n\n"
-            f"Log in to the dashboard to view your new project.\n\n"
-            f"— Project Team"
-        )
-        asyncio.create_task(_send_email(target_user_email, email_subject, email_body))
-
     asyncio.create_task(update_realtime_event(project_id, {
         "type": "member_joined",
         "data": { "member_id": target_user_id, "name": user_row.get("name") },
@@ -682,19 +670,19 @@ async def add_member(request: Request, project_id: str, body: AddMemberRequest, 
 
     # 4. Return updated project with members
     proj_res = (
-        db.table("projects")
+        await db.table("projects")
         .select("*, project_members(role, can_review, role_badge, skill_description, joined_at, users(id, name, email, avatar_url, github_username))")
         .eq("id", project_id)
         .limit(1)
         .execute()
     )
     project = _first_row(proj_res)
-    return _with_dynamic_counts(project)
+    return await _with_dynamic_counts(project, db)
 
 
 @router.patch("/{project_id}/members/transfer-leader")
 @limiter.limit("10/minute")
-async def transfer_leader(request: Request, project_id: str, body: TransferLeaderRequest, current_user: dict = Depends(get_current_user)):
+async def transfer_leader(request: Request, project_id: str, body: TransferLeaderRequest, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     """Transfer project leadership from one member to another."""
 
     if body.current_leader_id != current_user["user_id"]:
@@ -702,7 +690,7 @@ async def transfer_leader(request: Request, project_id: str, body: TransferLeade
 
     # 1. Verify current_leader_id is actually the leader
     leader_check = (
-        db.table("project_members")
+        await db.table("project_members")
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", body.current_leader_id)
@@ -715,7 +703,7 @@ async def transfer_leader(request: Request, project_id: str, body: TransferLeade
 
     # 2. Verify new_leader_id is an existing project member
     new_leader_check = (
-        db.table("project_members")
+        await db.table("project_members")
         .select("user_id")
         .eq("project_id", project_id)
         .eq("user_id", body.new_leader_id)
@@ -726,17 +714,17 @@ async def transfer_leader(request: Request, project_id: str, body: TransferLeade
         raise HTTPException(status_code=404, detail="New leader must be an existing project member")
 
     # 3. Demote old leader → member
-    db.table("project_members").update({"role": "member"}).eq(
+    await db.table("project_members").update({"role": "member"}).eq(
         "project_id", project_id
     ).eq("user_id", body.current_leader_id).execute()
 
     # 4. Promote new leader
-    db.table("project_members").update({"role": "leader"}).eq(
+    await db.table("project_members").update({"role": "leader"}).eq(
         "project_id", project_id
     ).eq("user_id", body.new_leader_id).execute()
 
     # 5. Update projects table
-    db.table("projects").update({"leader_id": body.new_leader_id}).eq(
+    await db.table("projects").update({"leader_id": body.new_leader_id}).eq(
         "id", project_id
     ).execute()
 
@@ -750,11 +738,12 @@ async def update_member_roles_skills(
     project_id: str,
     body: UpdateMemberRolesRequest,
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
     """Update role badges and skill descriptions for project members. Leader only."""
 
     requester = (
-        db.table("project_members")
+        await db.table("project_members")
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", current_user["user_id"])
@@ -767,7 +756,7 @@ async def update_member_roles_skills(
 
     for member in body.members:
         membership = (
-            db.table("project_members")
+            await db.table("project_members")
             .select("role")
             .eq("project_id", project_id)
             .eq("user_id", member.user_id)
@@ -805,7 +794,7 @@ async def update_member_roles_skills(
             "can_review": new_can_review,
         }
 
-        db.table("project_members").update(update_payload).eq(
+        await db.table("project_members").update(update_payload).eq(
             "project_id", project_id
         ).eq("user_id", member.user_id).execute()
 
@@ -820,6 +809,7 @@ async def remove_member(
     user_id: str,
     requester_id: str | None = Query(default=None, description="Deprecated; requester is read from the auth token"),
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
     """Remove a member from the project. Only the leader can do this."""
 
@@ -827,7 +817,7 @@ async def remove_member(
 
     # 1. Verify requester is the leader
     requester = (
-        db.table("project_members")
+        await db.table("project_members")
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", requester_id)
@@ -844,7 +834,7 @@ async def remove_member(
 
     # 3. Cannot remove another leader (safety check)
     target = (
-        db.table("project_members")
+        await db.table("project_members")
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", user_id)
@@ -856,18 +846,18 @@ async def remove_member(
         raise HTTPException(status_code=400, detail="Cannot remove the project leader")
 
     # 4. Delete
-    db.table("project_members").delete().eq("project_id", project_id).eq(
+    await db.table("project_members").delete().eq("project_id", project_id).eq(
         "user_id", user_id
     ).execute()
 
     asyncio.create_task(send_notification(
         user_id=user_id,
-        type="member_left",
+        type="member_removed",
         title="You have been removed from a project",
+        message="Your project leader has removed you from this project.",
         project_id=project_id,
-        link="/projects",
+        link=f"/inbox",
     ))
-
     asyncio.create_task(update_realtime_event(project_id, {
         "type": "member_left",
         "data": { "member_id": user_id },
@@ -884,13 +874,14 @@ async def leave_project(
     request: Request,
     project_id: str,
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
     """Allow a non-leader member to leave a project."""
 
     user_id = current_user["user_id"]
 
     membership = (
-        db.table("project_members")
+        await db.table("project_members")
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", user_id)
@@ -906,7 +897,7 @@ async def leave_project(
     if membership_row.get("role") == "leader":
         raise HTTPException(status_code=400, detail="Leaders must transfer ownership before leaving")
 
-    db.table("project_members").delete().eq("project_id", project_id).eq(
+    await db.table("project_members").delete().eq("project_id", project_id).eq(
         "user_id", user_id
     ).execute()
 
@@ -928,16 +919,21 @@ async def leave_project(
     return {"success": True}
 
 
-
 @router.patch("/{project_id}/connectors")
 @limiter.limit("10/minute")
-async def update_project_connectors(request: Request, project_id: str, body: UpdateConnectorsRequest, current_user: dict = Depends(get_current_user)):
+async def update_project_connectors(
+    request: Request,
+    project_id: str,
+    body: UpdateConnectorsRequest,
+    current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
+):
     """Update project's connectors (leader-only).
 
     Validates GitHub repo when provided and writes connectors + canonical urls.
     """
     project = _first_row(
-        db.table("projects")
+        await db.table("projects")
         .select("id, leader_id, connectors")
         .eq("id", project_id)
         .limit(1)
@@ -962,7 +958,7 @@ async def update_project_connectors(request: Request, project_id: str, body: Upd
         "drive_folder_url": connectors.get("drive") or None,
     }
 
-    res = db.table("projects").update(update_data).eq("id", project_id).execute()
+    res = await db.table("projects").update(update_data).eq("id", project_id).execute()
     if not res.data:
         raise HTTPException(status_code=500, detail="Failed to update connectors")
 

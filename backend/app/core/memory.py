@@ -1,7 +1,16 @@
-from app.core.supabase import db
+import asyncio
 from datetime import datetime, timezone
 import logging
 from typing import Dict, List, Any
+
+
+async def _get_db():
+    """Get an async Supabase client for use in scheduled jobs."""
+    from dotenv import load_dotenv
+    load_dotenv()
+    from supabase import acreate_client
+    from app.core.supabase import SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+    return await acreate_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +63,8 @@ async def get_project_memory(project_id: str) -> dict:
     Never raises exceptions — returns empty dict on failure.
     """
     try:
-        result = db.table('project_memory')\
+        db_client = await _get_db()
+        result = await db_client.table('project_memory')\
             .select('*')\
             .eq('project_id', project_id)\
             .maybe_single()\
@@ -83,7 +93,8 @@ async def initialize_project_memory(project_id: str) -> None:
     Creates an empty memory row and immediately runs first build.
     """
     try:
-        db.table('project_memory').insert({
+        db_client = await _get_db()
+        await db_client.table('project_memory').insert({
             'project_id': project_id,
             'realtime_context': {},
             'periodic_context': {}
@@ -101,24 +112,25 @@ async def rebuild_realtime_context(project_id: str) -> None:
     current project state. Called on initialization and as fallback.
     """
     try:
+        db_client = await _get_db()
         # Fetch everything needed
-        project_res = db.table('projects').select('*').eq('id', project_id).maybe_single().execute()
+        project_res = await db_client.table('projects').select('*').eq('id', project_id).maybe_single().execute()
         project = project_res.data or {}
         
         try:
-            tasks_res = db.table('tasks').select(
+            tasks_res = await db_client.table('tasks').select(
                 'id, title, status, due_date, assigned_to, created_at, depends_on, users(name)'
             ).eq('project_id', project_id).execute()
         except Exception:
-            tasks_res = db.table('tasks').select(
+            tasks_res = await db_client.table('tasks').select(
                 'id, title, status, due_date, assigned_to, created_at, users(name)'
             ).eq('project_id', project_id).execute()
         tasks = tasks_res.data or []
         
-        members_res = db.table('project_members').select('user_id, users(name)').eq('project_id', project_id).execute()
+        members_res = await db_client.table('project_members').select('user_id, users(name)').eq('project_id', project_id).execute()
         members = members_res.data or []
         
-        conflicts_res = db.table('conflicts').select('*').eq('project_id', project_id).execute()
+        conflicts_res = await db_client.table('conflicts').select('*').eq('project_id', project_id).execute()
         conflicts = conflicts_res.data or []
         
         # Process tasks
@@ -257,7 +269,7 @@ async def rebuild_realtime_context(project_id: str) -> None:
         }
         
         # Write to DB
-        db.table('project_memory')\
+        await db_client.table('project_memory')\
             .update({
                 'realtime_context': realtime_context,
                 'realtime_updated_at': _utc_now_iso()
@@ -390,7 +402,8 @@ async def update_realtime_event(project_id: str, event: dict) -> None:
             realtime['project']['last_event_at'] = event.get('timestamp')
 
         # Recalculate health (simplified fetch of project deadline for expected rate)
-        project_res = db.table('projects').select('created_at, deadline').eq('id', project_id).maybe_single().execute()
+        db_client = await _get_db()
+        project_res = await db_client.table('projects').select('created_at, deadline').eq('id', project_id).maybe_single().execute()
         if project_res.data:
             expected_rate = _calculate_expected_rate(project_res.data)
             realtime['project']['health'] = _calculate_health(
@@ -400,7 +413,7 @@ async def update_realtime_event(project_id: str, event: dict) -> None:
             )
         
         # Write patched context back
-        db.table('project_memory')\
+        await db_client.table('project_memory')\
             .update({
                 'realtime_context': realtime,
                 'realtime_updated_at': _utc_now_iso()
@@ -457,7 +470,8 @@ async def update_periodic_context(project_id: str, update_type: str, data: dict)
                 'most_active_contributor': data.get('top_contributor', None)
             }
         
-        db.table('project_memory')\
+        db_client = await _get_db()
+        await db_client.table('project_memory')\
             .update({
                 'periodic_context': periodic,
                 'periodic_updated_at': _utc_now_iso()
@@ -523,3 +537,5 @@ def build_memory_context_string(realtime: dict, periodic: dict) -> str:
         lines.append(f"Projected completion: {trends['projected_completion_date']} ({on_time})")
     
     return "\n".join(lines)
+
+

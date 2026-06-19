@@ -17,8 +17,9 @@ from typing import List
 from app.core.ai_utils import async_generate, extract_json
 from app.core.gemini import flash_config, FLASH_MODEL
 from app.core.groq_client import groq_generate_json_with_backup, GROQ_FAST_MODEL
-from app.core.supabase import db
+from app.core.supabase import get_supabase_client
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
+from app.core.notifications import send_notification_to_leader
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +82,7 @@ async def generate_full_timeline(project: dict, tasks: List[dict], members: List
         "recommendations": [...]
     }
     """
+    db = get_supabase_client()
     # --- Data collection ----------------------------------------------------
     # Project basics
     created_at = _parse_date(project.get("created_at"))
@@ -142,7 +144,7 @@ async def generate_full_timeline(project: dict, tasks: List[dict], members: List
     # Previous milestones & recent agent outputs
     previous_milestones = []
     try:
-        res = (
+        res = await (
             db.table("ai_outputs")
             .select("content")
             .eq("project_id", project.get("id"))
@@ -158,7 +160,7 @@ async def generate_full_timeline(project: dict, tasks: List[dict], members: List
 
     recent_agent_outputs = []
     try:
-        res = (
+        res = await (
             db.table("ai_outputs")
             .select("content")
             .eq("project_id", project.get("id"))
@@ -173,7 +175,7 @@ async def generate_full_timeline(project: dict, tasks: List[dict], members: List
     # Existing calendar events
     existing_calendar_events = []
     try:
-        res = (
+        res = await (
             db.table("ai_outputs")
             .select("content")
             .eq("project_id", project.get("id"))
@@ -456,9 +458,10 @@ def _merge_achieved_milestones(*groups: list[dict], limit: int = 6) -> list[dict
     return merged[:limit]
 
 
-def _load_archived_achieved_milestones(project_id: str) -> list[dict]:
+async def _load_archived_achieved_milestones(project_id: str) -> list[dict]:
+    db = get_supabase_client()
     try:
-        res = (
+        res = await (
             db.table("ai_outputs")
             .select("content")
             .eq("project_id", project_id)
@@ -559,10 +562,11 @@ async def check_daily_progress(project: dict, tasks: List[dict], milestones: lis
     }
 
 
-async def run_deadline_agent(project_id: str) -> dict:
+async def run_deadline_agent(project_id: str, notify: bool = False) -> dict:
     logger.info("TIMELINE AGENT - Building timeline for project %s", project_id)
+    db = get_supabase_client()
 
-    project_res = db.table("projects").select("id, name, description, deadline, created_at").eq("id", project_id).maybe_single().execute()
+    project_res = await db.table("projects").select("id, name, description, deadline, created_at").eq("id", project_id).maybe_single().execute()
     project = project_res.data or {"id": project_id, "name": "Unknown", "deadline": None, "created_at": None}
 
     # 0) Fetch project memory first
@@ -570,7 +574,7 @@ async def run_deadline_agent(project_id: str) -> dict:
     memory_context = build_memory_context_string(memory.get('realtime', {}), memory.get('periodic', {}))
     project["memory_context"] = memory_context
 
-    tasks_res = (
+    tasks_res = await (
         db.table("tasks")
         .select("id, title, description, assigned_to, status, due_date, created_at")
         .eq("project_id", project_id)
@@ -579,7 +583,7 @@ async def run_deadline_agent(project_id: str) -> dict:
     )
     tasks = tasks_res.data or []
 
-    members_res = db.table("project_members").select("user_id, role, users(id, name, email)").eq("project_id", project_id).execute()
+    members_res = await db.table("project_members").select("user_id, role, users(id, name, email)").eq("project_id", project_id).execute()
     members_rows = members_res.data or []
     members = [row.get("users") or {} for row in members_rows]
     member_names = {member.get("id"): member.get("name") or member.get("email") for member in members if member.get("id")}
@@ -594,9 +598,51 @@ async def run_deadline_agent(project_id: str) -> dict:
     calendar_markers = _build_calendar_markers(events)
 
     generated_achieved = await generate_achieved_milestones(project, tasks, events)
-    archived_achieved = _load_archived_achieved_milestones(project_id)
+    archived_achieved = await _load_archived_achieved_milestones(project_id)
     achieved_milestones = _merge_achieved_milestones(generated_achieved, archived_achieved)
     check = await check_daily_progress(project, tasks, milestones)
+
+    # Fetch previous timeline to compare for notifications
+    prev_was_behind = False
+    prev_milestone_ids = set()
+    if notify:
+        try:
+            prev = await db.table("ai_outputs").select("content").eq("project_id", project_id).eq("type", "timeline").order("created_at", desc=True).limit(1).maybe_single().execute()
+            prev_content = (prev.data or {}).get("content") if prev.data else {}
+            prev_check = (prev_content or {}).get("check") or {}
+            prev_was_behind = bool(prev_check.get("is_behind"))
+            prev_milestone_ids = {
+                m.get("id") for m in (prev_check.get("upcoming_milestones") or []) if isinstance(m, dict)
+            }
+        except Exception:
+            prev_was_behind = False
+            prev_milestone_ids = set()
+
+    if notify:
+        # New upcoming milestones (due within 1 day) that weren't already flagged
+        new_milestones = [
+            m for m in (check.get("upcoming_milestones") or [])
+            if isinstance(m, dict) and m.get("id") not in prev_milestone_ids
+        ]
+        if new_milestones:
+            names = ", ".join(m.get("title", "Untitled") for m in new_milestones[:3])
+            asyncio.create_task(send_notification_to_leader(
+                project_id=project_id,
+                type="milestone_warning",
+                title=f"Milestone due soon: {names}",
+                message="Check the timeline for details.",
+                link=f"/project/{project_id}/leader/insights",
+            ))
+
+        # Only notify the FIRST time the project crosses into "behind schedule"
+        if check.get("is_behind") and not prev_was_behind:
+            asyncio.create_task(send_notification_to_leader(
+                project_id=project_id,
+                type="milestone_warning",
+                title="Project has fallen behind schedule",
+                message=check.get("warning") or "Review overdue tasks and timeline.",
+                link=f"/project/{project_id}/leader/insights",
+            ))
 
     result = {
         "project": {
@@ -620,7 +666,7 @@ async def run_deadline_agent(project_id: str) -> dict:
 
     today = date.today().isoformat()
     try:
-        db.table("ai_outputs").insert({
+        await db.table("ai_outputs").insert({
             "id": str(uuid.uuid4()),
             "project_id": project_id,
             "type": "timeline",

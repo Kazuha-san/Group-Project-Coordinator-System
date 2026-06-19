@@ -17,7 +17,7 @@ from typing import Any, AsyncGenerator
 
 from app.core.gemini import client, pro_config, PRO_MODEL, get_fallback_model, is_quota_error
 from app.core.project_utils import normalize_project_connectors
-from app.core.supabase import db
+from app.core.supabase import get_supabase_client
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 
 ALLOWED_MODES = {"buddy_checkin", "context_to_todos", "member_steps"}
@@ -53,9 +53,10 @@ def _safe_json(value: Any) -> dict:
 
 
 
-def _collect_member_context(project_id: str, user_id: str) -> dict:
+async def _collect_member_context(project_id: str, user_id: str) -> dict:
+    db = get_supabase_client()
     # Fetch project type and connectors
-    project_res = db.table("projects").select("project_type, github_repo_url, drive_folder_url").eq("id", project_id).maybe_single().execute()
+    project_res = await db.table("projects").select("project_type, github_repo_url, drive_folder_url").eq("id", project_id).maybe_single().execute()
     project = project_res.data or {}
     project_type = project.get("project_type", "software")
     connectors = normalize_project_connectors(project)
@@ -64,13 +65,13 @@ def _collect_member_context(project_id: str, user_id: str) -> dict:
     use_drive = bool(connectors.get("drive"))
     
     try:
-        user_res = db.table("users").select("id, name, github_username, skills").eq("id", user_id).maybe_single().execute()
+        user_res = await db.table("users").select("id, name, github_username, skills").eq("id", user_id).maybe_single().execute()
     except Exception:
-        user_res = db.table("users").select("id, name, github_username").eq("id", user_id).maybe_single().execute()
+        user_res = await db.table("users").select("id, name, github_username").eq("id", user_id).maybe_single().execute()
     user = user_res.data or {"name": "Member", "github_username": "", "skills": ""}
 
     try:
-        membership_res = (
+        membership_res = await (
             db.table("project_members")
             .select("role, skill_description")
             .eq("project_id", project_id)
@@ -79,7 +80,7 @@ def _collect_member_context(project_id: str, user_id: str) -> dict:
             .execute()
         )
     except Exception:
-        membership_res = (
+        membership_res = await (
             db.table("project_members")
             .select("role")
             .eq("project_id", project_id)
@@ -90,7 +91,7 @@ def _collect_member_context(project_id: str, user_id: str) -> dict:
 
     role = (membership_res.data or {}).get("role") or "member"
 
-    task_rows = (
+    task_rows = await (
         db.table("tasks")
         .select("id, title, description, status, due_date")
         .eq("project_id", project_id)
@@ -101,7 +102,7 @@ def _collect_member_context(project_id: str, user_id: str) -> dict:
     open_tasks = [t for t in tasks if (t.get("status") or "").lower() != "done"]
     open_tasks.sort(key=lambda t: _parse_iso(t.get("due_date")) or datetime.max.replace(tzinfo=timezone.utc))
 
-    conflicts_res = (
+    conflicts_res = await (
         db.table("conflicts")
         .select("id, description, severity, status, raised_by, against, created_at")
         .eq("project_id", project_id)
@@ -116,7 +117,7 @@ def _collect_member_context(project_id: str, user_id: str) -> dict:
     # Fetch appropriate snapshot based on configured connectors or project_type
     snapshot = {}
     if use_github:
-        snap_res = (
+        snap_res = await (
             db.table("ai_outputs")
             .select("content")
             .eq("project_id", project_id)
@@ -127,7 +128,7 @@ def _collect_member_context(project_id: str, user_id: str) -> dict:
         )
         snapshot = _safe_json((snap_res.data[0] or {}).get("content")) if snap_res.data else {}
     elif use_drive:
-        snap_res = (
+        snap_res = await (
             db.table("ai_outputs")
             .select("content")
             .eq("project_id", project_id)
@@ -138,7 +139,7 @@ def _collect_member_context(project_id: str, user_id: str) -> dict:
         )
         snapshot = _safe_json((snap_res.data[0] or {}).get("content")) if snap_res.data else {}
     else:
-        snap_res = (
+        snap_res = await (
             db.table("ai_outputs")
             .select("content")
             .eq("project_id", project_id)
@@ -203,11 +204,12 @@ def _collect_member_context(project_id: str, user_id: str) -> dict:
     }
 
 
-def _fetch_selected_task(project_id: str, user_id: str, task_id: str | None) -> dict:
+async def _fetch_selected_task(project_id: str, user_id: str, task_id: str | None) -> dict:
     if not task_id:
         return {}
 
-    task_res = (
+    db = get_supabase_client()
+    task_res = await (
         db.table("tasks")
         .select("id, title, description, status, due_date, assigned_to")
         .eq("id", task_id)
@@ -411,14 +413,14 @@ async def stream_steps_for_member(
     memory = await get_project_memory(project_id)
     memory_context = build_memory_context_string(memory.get('realtime', {}), memory.get('periodic', {}))
     
-    context = _collect_member_context(project_id, user_id)
+    context = await _collect_member_context(project_id, user_id)
     context["memory_context"] = memory_context
     
     if not context.get("tasks"):
         yield "You have no assigned tasks in this project. Ask your leader to assign tasks to you."
         return
 
-    selected_task = _fetch_selected_task(project_id, user_id, task_id)
+    selected_task = await _fetch_selected_task(project_id, user_id, task_id)
     if selected_task:
         context["task"] = selected_task
     elif task_title or task_description or task_status or task_due_date:

@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from app.core.auth import get_current_user
 from app.core.notifications import send_notification, send_notification_to_team
-from app.core.supabase import db
+from app.core.database import get_db
 
 router = APIRouter()
 
@@ -29,9 +29,9 @@ class PinRequest(BaseModel):
     pinned: bool
 
 
-def _get_project(project_id: str) -> dict:
+async def _get_project(project_id: str, db) -> dict:
     result = (
-        db.table("projects")
+        await db.table("projects")
         .select("id, name, leader_id")
         .eq("id", project_id)
         .maybe_single()
@@ -40,9 +40,9 @@ def _get_project(project_id: str) -> dict:
     return result.data or {}
 
 
-def _ensure_project_member(project_id: str, user_id: str) -> dict:
+async def _ensure_project_member(project_id: str, user_id: str, db) -> dict:
     result = (
-        db.table("project_members")
+        await db.table("project_members")
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", user_id)
@@ -60,12 +60,12 @@ def _ensure_project_member(project_id: str, user_id: str) -> dict:
 # ==========================================
 
 @router.get("/broadcasts/{project_id}")
-async def get_broadcasts(project_id: str, current_user: dict = Depends(get_current_user)):
-    _ensure_project_member(project_id, current_user["user_id"])
+async def get_broadcasts(project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
+    await _ensure_project_member(project_id, current_user["user_id"], db)
     
     # Get broadcasts
     broadcasts_result = (
-        db.table("broadcasts")
+        await db.table("broadcasts")
         .select("*, users!broadcasts_sender_id_fkey(id, name, avatar_url), broadcast_reads(user_id)")
         .eq("project_id", project_id)
         .order("pinned", desc=True)
@@ -88,8 +88,13 @@ async def get_broadcasts(project_id: str, current_user: dict = Depends(get_curre
 
 
 @router.post("/broadcasts/{project_id}")
-async def create_broadcast(project_id: str, body: BroadcastCreateRequest, current_user: dict = Depends(get_current_user)):
-    project = _get_project(project_id)
+async def create_broadcast(
+    project_id: str, 
+    body: BroadcastCreateRequest, 
+    current_user: dict = Depends(get_current_user),
+    db = Depends(get_db)
+):
+    project = await _get_project(project_id, db)
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     if project.get("leader_id") != current_user["user_id"]:
@@ -104,7 +109,7 @@ async def create_broadcast(project_id: str, body: BroadcastCreateRequest, curren
         "pinned": body.pinned,
     }
     
-    result = db.table("broadcasts").insert(insert_data).execute()
+    result = await db.table("broadcasts").insert(insert_data).execute()
     created_broadcast = result.data[0] if result.data else {}
 
     # Notification
@@ -122,40 +127,46 @@ async def create_broadcast(project_id: str, body: BroadcastCreateRequest, curren
 
 
 @router.patch("/broadcasts/{broadcast_id}/pin")
-async def pin_broadcast(broadcast_id: str, body: PinRequest, current_user: dict = Depends(get_current_user)):
+async def pin_broadcast(
+    broadcast_id: str, body: PinRequest, current_user: dict = Depends(get_current_user), db = Depends(get_db)
+):
     # Verify leader
-    broadcast = db.table("broadcasts").select("project_id").eq("id", broadcast_id).maybe_single().execute()
+    broadcast = await db.table("broadcasts").select("project_id").eq("id", broadcast_id).maybe_single().execute()
     if not broadcast.data:
         raise HTTPException(status_code=404, detail="Broadcast not found")
         
-    project = _get_project(broadcast.data["project_id"])
+    project = await _get_project(broadcast.data["project_id"], db)
     if project.get("leader_id") != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="Only leader can pin broadcasts")
         
-    result = db.table("broadcasts").update({"pinned": body.pinned}).eq("id", broadcast_id).execute()
+    result = await db.table("broadcasts").update({"pinned": body.pinned}).eq("id", broadcast_id).execute()
     return result.data[0] if result.data else {}
 
 
 @router.delete("/broadcasts/{broadcast_id}")
-async def delete_broadcast(broadcast_id: str, current_user: dict = Depends(get_current_user)):
-    broadcast = db.table("broadcasts").select("project_id").eq("id", broadcast_id).maybe_single().execute()
+async def delete_broadcast(
+    broadcast_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)
+):
+    broadcast = await db.table("broadcasts").select("project_id").eq("id", broadcast_id).maybe_single().execute()
     if not broadcast.data:
         raise HTTPException(status_code=404, detail="Broadcast not found")
         
-    project = _get_project(broadcast.data["project_id"])
+    project = await _get_project(broadcast.data["project_id"], db)
     if project.get("leader_id") != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="Only leader can delete broadcasts")
         
     # Delete reads first to avoid foreign key errors
-    db.table("broadcast_reads").delete().eq("broadcast_id", broadcast_id).execute()
-    db.table("broadcasts").delete().eq("id", broadcast_id).execute()
+    await db.table("broadcast_reads").delete().eq("broadcast_id", broadcast_id).execute()
+    await db.table("broadcasts").delete().eq("id", broadcast_id).execute()
     return {"success": True}
 
 
 @router.post("/broadcasts/{broadcast_id}/read")
-async def mark_broadcast_read(broadcast_id: str, current_user: dict = Depends(get_current_user)):
+async def mark_broadcast_read(
+    broadcast_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)
+):
     try:
-        db.table("broadcast_reads").insert({
+        await db.table("broadcast_reads").insert({
             "broadcast_id": broadcast_id,
             "user_id": current_user["user_id"]
         }).execute()
@@ -169,11 +180,13 @@ async def mark_broadcast_read(broadcast_id: str, current_user: dict = Depends(ge
 # ==========================================
 
 @router.get("/whispers/{project_id}/unread-count")
-async def get_unread_whisper_count(project_id: str, current_user: dict = Depends(get_current_user)):
-    _ensure_project_member(project_id, current_user["user_id"])
+async def get_unread_whisper_count(
+    project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)
+):
+    await _ensure_project_member(project_id, current_user["user_id"], db)
     
     result = (
-        db.table("whispers")
+        await db.table("whispers")
         .select("id", count="exact")
         .eq("project_id", project_id)
         .eq("receiver_id", current_user["user_id"])
@@ -184,13 +197,15 @@ async def get_unread_whisper_count(project_id: str, current_user: dict = Depends
 
 
 @router.get("/whispers/{project_id}")
-async def get_all_whisper_conversations(project_id: str, current_user: dict = Depends(get_current_user)):
-    _ensure_project_member(project_id, current_user["user_id"])
+async def get_all_whisper_conversations(
+    project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)
+):
+    await _ensure_project_member(project_id, current_user["user_id"], db)
     user_id = current_user["user_id"]
     
     # Get all whispers involving the user in this project
     result = (
-        db.table("whispers")
+        await db.table("whispers")
         .select("*, sender:users!whispers_sender_id_fkey(id, name, avatar_url), receiver:users!whispers_receiver_id_fkey(id, name, avatar_url)")
         .eq("project_id", project_id)
         .or_(f"sender_id.eq.{user_id},receiver_id.eq.{user_id}")
@@ -222,12 +237,14 @@ async def get_all_whisper_conversations(project_id: str, current_user: dict = De
 
 
 @router.get("/whispers/{project_id}/{other_user_id}")
-async def get_whisper_conversation(project_id: str, other_user_id: str, current_user: dict = Depends(get_current_user)):
-    _ensure_project_member(project_id, current_user["user_id"])
+async def get_whisper_conversation(
+    project_id: str, other_user_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)
+):
+    await _ensure_project_member(project_id, current_user["user_id"], db)
     user_id = current_user["user_id"]
     
     result = (
-        db.table("whispers")
+        await db.table("whispers")
         .select("*")
         .eq("project_id", project_id)
         .or_(f"and(sender_id.eq.{user_id},receiver_id.eq.{other_user_id}),and(sender_id.eq.{other_user_id},receiver_id.eq.{user_id})")
@@ -240,15 +257,17 @@ async def get_whisper_conversation(project_id: str, other_user_id: str, current_
     # Mark unread messages from other user as read
     unread_ids = [m["id"] for m in messages if m["receiver_id"] == user_id and not m["read"]]
     if unread_ids:
-        db.table("whispers").update({"read": True, "read_at": "now()"}).in_("id", unread_ids).execute()
+        await db.table("whispers").update({"read": True, "read_at": "now()"}).in_("id", unread_ids).execute()
         
     return messages
 
 
 @router.post("/whispers/{project_id}")
-async def send_whisper(project_id: str, body: WhisperSendRequest, current_user: dict = Depends(get_current_user)):
-    _ensure_project_member(project_id, current_user["user_id"])
-    _ensure_project_member(project_id, body.receiver_id)
+async def send_whisper(
+    project_id: str, body: WhisperSendRequest, current_user: dict = Depends(get_current_user), db = Depends(get_db)
+):
+    await _ensure_project_member(project_id, current_user["user_id"], db)
+    await _ensure_project_member(project_id, body.receiver_id, db)
 
     insert_data = {
         "project_id": project_id,
@@ -259,10 +278,10 @@ async def send_whisper(project_id: str, body: WhisperSendRequest, current_user: 
         "file_name": body.file_name,
     }
     
-    result = db.table("whispers").insert(insert_data).execute()
+    result = await db.table("whispers").insert(insert_data).execute()
     created_whisper = result.data[0] if result.data else {}
 
-    sender_result = db.table("users").select("name, email").eq("id", current_user["user_id"]).maybe_single().execute()
+    sender_result = await db.table("users").select("name, email").eq("id", current_user["user_id"]).maybe_single().execute()
     sender = sender_result.data or {}
     sender_name = sender.get("name") or sender.get("email") or "a teammate"
 
@@ -276,3 +295,8 @@ async def send_whisper(project_id: str, body: WhisperSendRequest, current_user: 
     ))
 
     return created_whisper
+
+
+
+
+

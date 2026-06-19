@@ -100,3 +100,32 @@ async def _send_gmail_notification(
         await _send_email(to_email, subject, body)
     except Exception as exc:
         logger.warning("Gmail notification skipped: %s", exc)
+
+
+async def _send_account_created_email(to_email: str, name: str) -> None:
+    subject = "Your Nexus account has been created"
+    body = (
+        f"Hi {name},\n\n"
+        f"Your Nexus account has been created successfully.\n\n"
+        f"You can log in any time to start managing your projects.\n\n"
+        f"— Nexus Team"
+    )
+    try:
+        await _send_email(to_email, subject, body)
+    except Exception as exc:
+        logger.warning("Account-created email skipped: %s", exc)
+
+
+async def _send_account_deleted_email(to_email: str, name: str) -> None:
+    subject = "Your Nexus account has been deleted"
+    body = (
+        f"Hi {name},\n\n"
+        f"This confirms your Nexus account has been deleted and your data "
+        f"has been removed.\n\n"
+        f"If you didn't request this, please contact support immediately.\n\n"
+        f"— Nexus Team"
+    )
+    try:
+        await _send_email(to_email, subject, body)
+    except Exception as exc:
+        logger.warning("Account-deleted email skipped: %s", exc)

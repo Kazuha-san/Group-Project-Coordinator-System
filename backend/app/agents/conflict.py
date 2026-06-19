@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from app.core.ai_utils import safe_generate_json
 from app.core.gemini import flash_config, FLASH_MODEL
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
-from app.core.supabase import db
+from app.core.supabase import get_supabase_client
 
 logger = logging.getLogger(__name__)
 
@@ -170,8 +170,9 @@ async def analyze_conflict(conflict: dict, project_context: dict, thread_context
     }}
     """
 
+    db = get_supabase_client()
     # 1) Retrieve all conflicts for pattern analysis
-    all_conflicts = db.table('conflicts')\
+    all_conflicts = await db.table('conflicts')\
         .select('*')\
         .eq('project_id', project_id)\
         .order('created_at')\
@@ -184,13 +185,20 @@ async def analyze_conflict(conflict: dict, project_context: dict, thread_context
     if not isinstance(parsed, dict):
         parsed = {}
 
+    if not parsed:
+        logger.warning(
+            "[conflict] AI analysis returned no usable data for conflict_id=%s type=%s — "
+            "check the preceding [ai_utils] warning above for block_reason/finish_reason.",
+            conflict.get("id"), conflict.get("type"),
+        )
+
     result = {
         "neutral_summary": parsed.get("neutral_summary", ""),
         "suggestions": parsed.get("suggestions", []),
     }
 
     try:
-        db.table("conflicts").update({
+        await db.table("conflicts").update({
             "ai_state": {
                 "previous_suggestions": result.get("suggestions", []),
                 "previous_summary": result.get("neutral_summary", ""),

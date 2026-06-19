@@ -18,7 +18,7 @@ from datetime import date, datetime
 from app.core.ai_utils import safe_generate_json, safe_generate_text
 from app.core.gemini import flash_config, plain_text_config, FLASH_MODEL
 from app.core.groq_client import groq_generate_json_with_backup, GROQ_FAST_MODEL, GROQ_STRONG_MODEL
-from app.core.supabase import db
+from app.core.supabase import get_supabase_client
 from app.core.agent_context import build_shared_context, format_workspace_context
 
 logger = logging.getLogger(__name__)
@@ -114,8 +114,9 @@ async def run_triage(completion_id: str, task_id: str, project_id: str) -> dict:
         Triage result dict with checklist_results, proof_quality, suggested_action, etc.
     """
     try:
+        db = get_supabase_client()
         # Step 1: Fetch completion row
-        completion_res = (
+        completion_res = await (
             db.table("task_completions")
             .select("*")
             .eq("id", completion_id)
@@ -132,7 +133,7 @@ async def run_triage(completion_id: str, task_id: str, project_id: str) -> dict:
             }
         
         # Step 2: Fetch task row (including review_checklist)
-        task_res = (
+        task_res = await (
             db.table("tasks")
             .select("id, title, description, review_checklist, tags, ai_context")
             .eq("id", task_id)
@@ -160,7 +161,7 @@ async def run_triage(completion_id: str, task_id: str, project_id: str) -> dict:
             
             # Store it in the task
             try:
-                db.table("tasks").update({
+                await db.table("tasks").update({
                     "review_checklist": review_checklist
                 }).eq("id", task_id).execute()
             except Exception as exc:
@@ -228,7 +229,7 @@ Return ONLY valid JSON with these fields:
         
         # Step 6: Store triage_result in task_completions.triage_result
         try:
-            db.table("task_completions").update({
+            await db.table("task_completions").update({
                 "triage_result": triage_result
             }).eq("id", completion_id).execute()
         except Exception as exc:
@@ -237,7 +238,7 @@ Return ONLY valid JSON with these fields:
         # Step 7: If suggested_action == "clarify", insert an AI message
         if triage_result.get("suggested_action") == "clarify" and triage_result.get("clarifying_question"):
             try:
-                db.table("review_messages").insert({
+                await db.table("review_messages").insert({
                     "task_completion_id": completion_id,
                     "sender_id": None,  # AI sender
                     "is_ai": True,

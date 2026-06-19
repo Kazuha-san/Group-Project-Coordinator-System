@@ -5,6 +5,8 @@ This module builds the shared project context that all agents currently duplicat
 Looking at the codebase, every agent independently fetches: project row, tasks,
 members, conflicts, and an external snapshot (GitHub or Drive). This centralizes
 that into one async call.
+
+This file has been migrated to async pattern where db is passed as a parameter.
 """
 
 from dataclasses import dataclass
@@ -14,7 +16,7 @@ from typing import Any, Dict, List
 
 from app.core.project_utils import normalize_project_connectors
 from app.core.memory import get_project_memory, build_memory_context_string
-from app.core.supabase import db
+
 
 logger = logging.getLogger(__name__)
 
@@ -60,12 +62,14 @@ def format_workspace_context(workspace: dict) -> str:
 
 async def build_shared_context(
     project_id: str,
+    db=None,
     fields: list[str] | None = None
 ) -> SharedProjectContext:
     """Build a complete shared context for all agents.
     
     Args:
         project_id: UUID of the project
+        db: Async Supabase client
         fields: Optional list of fields to fetch. If None, fetches everything.
         
     Returns:
@@ -74,6 +78,12 @@ async def build_shared_context(
     Raises:
         Exception: If any database query fails (wrapped in try/except by caller)
     """
+    if db is None:
+        from app.core.database import get_db
+        from app.core.supabase import SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+        from supabase import acreate_client
+        db = await acreate_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+    
     # If fields is None, fetch everything (existing behaviour preserved)
     fetch_all = fields is None
     fetch_tasks    = fetch_all or "tasks"    in fields
@@ -85,7 +95,7 @@ async def build_shared_context(
     fetch_workspace= fetch_all or "workspace" in fields
     
     # Always fetch project row (required for everything)
-    project_res = db.table("projects").select(
+    project_res = await db.table("projects").select(
         "id, name, description, deadline, created_at, project_type, "
         "github_repo_url, drive_folder_url, connectors"
     ).eq("id", project_id).maybe_single().execute()
@@ -107,7 +117,7 @@ async def build_shared_context(
     # Fetch tasks if needed
     tasks = []
     if fetch_tasks:
-        tasks_res = db.table("tasks").select(
+        tasks_res = await db.table("tasks").select(
             "id, title, description, status, due_date, assigned_to, "
             "created_at, priority, project_id, tags, ai_context"
         ).eq("project_id", project_id).execute()
@@ -118,7 +128,7 @@ async def build_shared_context(
     member_names: Dict[str, str] = {}
     if fetch_members:
         try:
-            members_res = db.table("project_members").select(
+            members_res = await db.table("project_members").select(
                 "user_id, role, role_badge, skill_description, "
                 "users(id, name, email, github_username, skills)"
             ).eq("project_id", project_id).execute()
@@ -127,7 +137,7 @@ async def build_shared_context(
                 "users.skills not available for project_members join, retrying without it: %s",
                 exc,
             )
-            members_res = db.table("project_members").select(
+            members_res = await db.table("project_members").select(
                 "user_id, role, role_badge, skill_description, "
                 "users(id, name, email, github_username)"
             ).eq("project_id", project_id).execute()
@@ -151,7 +161,7 @@ async def build_shared_context(
     # Fetch conflicts if needed
     open_conflicts = []
     if fetch_conflicts:
-        conflicts_res = db.table("conflicts").select(
+        conflicts_res = await db.table("conflicts").select(
             "id, type, raised_by, description, severity, created_at, status"
         ).eq("project_id", project_id).neq("status", "resolved").execute()
         open_conflicts = conflicts_res.data or []
@@ -168,7 +178,7 @@ async def build_shared_context(
     # Fetch workspace row if needed
     workspace = {}
     if fetch_workspace:
-        workspace_res = db.table("project_workspaces").select(
+        workspace_res = await db.table("project_workspaces").select(
             "tech_stack, dependencies, constraints, deliverables, notes"
         ).eq("project_id", project_id).maybe_single().execute()
         workspace = workspace_res.data or {}
@@ -180,7 +190,7 @@ async def build_shared_context(
     if fetch_github or fetch_drive:
         if connectors.get("github") and fetch_github:
             try:
-                github_res = db.table("ai_outputs").select("content").eq(
+                github_res = await db.table("ai_outputs").select("content").eq(
                     "project_id", project_id
                 ).eq("type", "github_snapshot").order("created_at", desc=True).limit(1).execute()
                 if github_res.data and github_res.data[0].get("content"):
@@ -191,7 +201,7 @@ async def build_shared_context(
         
         elif connectors.get("drive") and fetch_drive:
             try:
-                drive_res = db.table("ai_outputs").select("content").eq(
+                drive_res = await db.table("ai_outputs").select("content").eq(
                     "project_id", project_id
                 ).eq("type", "drive_snapshot").order("created_at", desc=True).limit(1).execute()
                 if drive_res.data and drive_res.data[0].get("content"):

@@ -2,7 +2,6 @@ import asyncio
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Optional
-from app.core.supabase import db
 from app.agents.bottleneck import run_bottleneck_agent
 from app.agents.health_agent import run_health_agent
 from app.agents.deadline import run_deadline_agent
@@ -10,16 +9,27 @@ from app.agents.summary import run_summary_agent
 from app.agents.leader_next_step import run_leader_next_step_agent
 
 
-def get_project_last_activity(project_id: str) -> Optional[datetime]:
+async def _get_db():
+    """Get an async Supabase client for use in scheduled jobs."""
+    from dotenv import load_dotenv
+    load_dotenv()
+    from supabase import acreate_client
+    from app.core.supabase import SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+    return await acreate_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+
+
+async def get_project_last_activity(project_id: str) -> Optional[datetime]:
     """
     Query the max(updated_at) or created_at across tasks, conflicts,
     and conflict_messages for a given project_id.
     Falls back gracefully if a table doesn't exist.
     """
+    db = await _get_db()
+    
     try:
         # Try tasks table first (most likely to have updated_at)
         result = (
-            db.table("tasks")
+            await db.table("tasks")
             .select("max(updated_at) as max_updated, max(created_at) as max_created")
             .eq("project_id", project_id)
             .execute()
@@ -32,7 +42,7 @@ def get_project_last_activity(project_id: str) -> Optional[datetime]:
 
         # Try conflicts table
         result = (
-            db.table("conflicts")
+            await db.table("conflicts")
             .select("max(updated_at) as max_updated, max(created_at) as max_created")
             .eq("project_id", project_id)
             .execute()
@@ -45,7 +55,7 @@ def get_project_last_activity(project_id: str) -> Optional[datetime]:
 
         # Try conflict_messages table
         result = (
-            db.table("conflict_messages")
+            await db.table("conflict_messages")
             .select("max(created_at) as max_created")
             .eq("project_id", project_id)
             .execute()
@@ -75,10 +85,11 @@ def _parse_datetime(dt_str: str) -> Optional[datetime]:
         return None
 
 
-def can_force_rebuild(project_id: str, max_per_hour: int = 2) -> bool:
+async def can_force_rebuild(project_id: str, max_per_hour: int = 2) -> bool:
     """Allow at most max_per_hour forced rebuilds per project per hour."""
+    db = await _get_db()
     one_hour_ago = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
-    response = db.table("ai_outputs") \
+    response = await db.table("ai_outputs") \
         .select("id") \
         .eq("project_id", project_id) \
         .eq("type", "insights_bundle") \
@@ -87,8 +98,9 @@ def can_force_rebuild(project_id: str, max_per_hour: int = 2) -> bool:
     return len(response.data or []) < max_per_hour
 
 
-def get_cached_bundle(project_id: str) -> dict | None:
-    response = db.table("ai_outputs") \
+async def get_cached_bundle(project_id: str) -> dict | None:
+    db = await _get_db()
+    response = await db.table("ai_outputs") \
         .select("*") \
         .eq("project_id", project_id) \
         .eq("type", "insights_bundle") \
@@ -115,7 +127,7 @@ def get_cached_bundle(project_id: str) -> dict | None:
         return None
     
     # Additional stale check: if project data changed recently
-    project_last_activity = get_project_last_activity(project_id)
+    project_last_activity = await get_project_last_activity(project_id)
     if project_last_activity is not None:
         age = now - created_at
         if project_last_activity > created_at and age > timedelta(minutes=30):
@@ -144,11 +156,12 @@ async def _run_with_retry(coro_func, project_id: str, is_bottleneck=False, **kwa
         except Exception as retry_e:
             return {"status": "unavailable", "error": str(retry_e)}
 
-async def build_and_store_bundle(project_id: str) -> dict:
+async def build_and_store_bundle(project_id: str, notify: bool = False) -> dict:
+    db = await _get_db()
     results = await asyncio.gather(
-        _run_with_retry(run_bottleneck_agent, project_id, is_bottleneck=True),
+        _run_with_retry(run_bottleneck_agent, project_id, is_bottleneck=True, notify=notify),
         _run_with_retry(run_health_agent, project_id),
-        _run_with_retry(run_deadline_agent, project_id),
+        _run_with_retry(run_deadline_agent, project_id, notify=notify),
         _run_with_retry(run_summary_agent, project_id, summary_type="leader"),
         _run_with_retry(run_leader_next_step_agent, project_id),
         return_exceptions=True
@@ -175,7 +188,7 @@ async def build_and_store_bundle(project_id: str) -> dict:
         "leader_next_step": safe_result(leader_next_step_result),
     }
     
-    db.table("ai_outputs").insert({
+    await db.table("ai_outputs").insert({
         "id": str(uuid.uuid4()),
         "type": "insights_bundle",
         "project_id": project_id,
@@ -186,12 +199,12 @@ async def build_and_store_bundle(project_id: str) -> dict:
     return bundle
 
 
-async def get_or_build_bundle(project_id: str, force: bool = False) -> dict:
+async def get_or_build_bundle(project_id: str, force: bool = False, notify: bool = False) -> dict:
     if force:
-        return await build_and_store_bundle(project_id)
+        return await build_and_store_bundle(project_id, notify=notify)
     
-    cached = get_cached_bundle(project_id)
+    cached = await get_cached_bundle(project_id)
     if cached is not None:
         return cached
         
-    return await build_and_store_bundle(project_id)
+    return await build_and_store_bundle(project_id, notify=notify)

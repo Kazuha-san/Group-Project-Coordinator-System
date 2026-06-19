@@ -44,7 +44,7 @@ async def async_generate(model: str, prompt: str, config, timeout: float = 25.0)
         Exception: On non-quota errors after fallback attempts
     """
     logger.info(f"[ai_utils] Calling {model} (timeout={timeout}s)")
-    
+
     try:
         async with asyncio.timeout(timeout):
             response = await client.aio.models.generate_content(
@@ -52,7 +52,29 @@ async def async_generate(model: str, prompt: str, config, timeout: float = 25.0)
                 contents=prompt,
                 config=config
             )
-        result_text = getattr(response, "text", getattr(response, "content", ""))
+        try:
+            result_text = getattr(response, "text", None) or getattr(response, "content", "") or ""
+        except ValueError:
+            # google-genai raises ValueError from the .text accessor when there are
+            # no text parts to return (e.g. the response was safety-blocked).
+            result_text = ""
+
+        if not result_text:
+            # Surface *why* nothing came back instead of silently falling through
+            # to the generic fallback value — this is the difference between
+            # "the model declined to answer" and "the model returned nothing".
+            block_reason = getattr(getattr(response, "prompt_feedback", None), "block_reason", None)
+            finish_reason = None
+            safety_ratings = None
+            candidates = getattr(response, "candidates", None) or []
+            if candidates:
+                finish_reason = getattr(candidates[0], "finish_reason", None)
+                safety_ratings = getattr(candidates[0], "safety_ratings", None)
+            logger.warning(
+                "[ai_utils] %s returned empty text — block_reason=%s finish_reason=%s safety_ratings=%s",
+                model, block_reason, finish_reason, safety_ratings,
+            )
+
         logger.info(f"[ai_utils] Response received: {len(result_text)} chars")
         return result_text
     

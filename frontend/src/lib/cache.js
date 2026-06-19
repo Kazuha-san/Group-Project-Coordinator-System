@@ -86,6 +86,7 @@ export function invalidateProjectCache(projectId, userId) {
     `nexus_broadcasts_${projectId}`,
     `nexus_chat_history_${projectId}`,
     `nexus_ai_report_${projectId}`,
+    `nexus_insights_bundle_${projectId}`,
   ]
   if (userId) {
     keys.push(`nexus_projects_${userId}`)

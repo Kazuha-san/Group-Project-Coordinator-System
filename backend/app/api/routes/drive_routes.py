@@ -19,7 +19,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from app.core.auth import get_current_user
 from app.core.limiter import limiter
 from app.core.project_utils import normalize_project_connectors
-from app.core.supabase import db
+from app.core.database import get_db
+
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -27,24 +28,6 @@ logger = logging.getLogger(__name__)
 CACHE_WINDOW_MINUTES = 30
 DRIVE_REFRESH_TIMEOUT_SECONDS = float(os.environ.get("DRIVE_REFRESH_TIMEOUT_SECONDS", "60"))
 
-
-def _ensure_project_member(project_id: str, user_id: str) -> None:
-    result = (
-        db.table("project_members")
-        .select("role")
-        .eq("project_id", project_id)
-        .eq("user_id", user_id)
-        .maybe_single()
-        .execute()
-    )
-    membership = result.data or {}
-    if not membership:
-        raise HTTPException(status_code=403, detail="You are not a member of this project")
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -62,10 +45,10 @@ def _minutes_since(timestamp: Optional[str]) -> float:
         return float("inf")
 
 
-def _get_latest_snapshot_row(project_id: str) -> Optional[dict]:
+async def _get_latest_snapshot_row(project_id: str, db) -> Optional[dict]:
     """Return the most-recent ai_outputs row with type='drive_snapshot'."""
     result = (
-        db.table("ai_outputs")
+        await db.table("ai_outputs")
         .select("id, content, created_at")
         .eq("project_id", project_id)
         .eq("type", "drive_snapshot")
@@ -96,9 +79,14 @@ def _is_fresh(snapshot: Optional[dict]) -> bool:
     return _minutes_since(ts) <= CACHE_WINDOW_MINUTES
 
 
-async def refresh_project_snapshot(project_id: str, force: bool = False) -> dict:
+async def refresh_project_snapshot(project_id: str, force: bool = False, db=None) -> dict:
     """Return a Drive snapshot, using cache unless a force refresh is requested."""
-    row = _get_latest_snapshot_row(project_id)
+    if db is None:
+        from app.core.database import get_db
+        from fastapi import Depends
+        db = await get_db()
+
+    row = await _get_latest_snapshot_row(project_id, db)
     cached_snapshot = _extract_content(row)
     if not force:
         if _is_fresh(cached_snapshot):
@@ -139,6 +127,20 @@ async def refresh_project_snapshot(project_id: str, force: bool = False) -> dict
     return snapshot
 
 
+async def _ensure_project_member(project_id: str, user_id: str, db) -> None:
+    result = (
+        await db.table("project_members")
+        .select("role")
+        .eq("project_id", project_id)
+        .eq("user_id", user_id)
+        .maybe_single()
+        .execute()
+    )
+    membership = result.data or {}
+    if not membership:
+        raise HTTPException(status_code=403, detail="You are not a member of this project")
+
+
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
@@ -149,15 +151,16 @@ async def get_snapshot(
     request: Request,
     project_id: str,
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
-    _ensure_project_member(project_id, current_user["user_id"])
+    await _ensure_project_member(project_id, current_user["user_id"], db)
     """Return the Drive snapshot for this project.
 
     Uses the cached version if it's younger than 30 minutes, otherwise
     triggers a fresh run of the agent.
     """
     try:
-        return await refresh_project_snapshot(project_id, force=False)
+        return await refresh_project_snapshot(project_id, force=False, db=db)
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="Drive snapshot timed out. Please try again in a moment.")
     except HTTPException:
@@ -172,11 +175,12 @@ async def refresh_snapshot(
     request: Request,
     project_id: str,
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
-    _ensure_project_member(project_id, current_user["user_id"])
+    await _ensure_project_member(project_id, current_user["user_id"], db)
     """Force-refresh the Drive snapshot, bypassing the cache."""
     try:
-        return await refresh_project_snapshot(project_id, force=True)
+        return await refresh_project_snapshot(project_id, force=True, db=db)
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="Drive refresh timed out. Please try again in a moment.")
     except HTTPException:
@@ -191,8 +195,9 @@ async def get_status(
     request: Request,
     project_id: str,
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
-    _ensure_project_member(project_id, current_user["user_id"])
+    await _ensure_project_member(project_id, current_user["user_id"], db)
     """Lightweight status check — reads project row + latest snapshot row only.
 
     Returns:
@@ -205,7 +210,7 @@ async def get_status(
     # Fetch project metadata
     try:
         proj_res = (
-            db.table("projects")
+            await db.table("projects")
             .select("id, github_repo_url, drive_folder_url, connectors")
             .eq("id", project_id)
             .maybe_single()
@@ -225,7 +230,7 @@ async def get_status(
         folder_url: Optional[str] = connectors.get("drive")
 
         # Fetch latest snapshot row (no Drive API call)
-        row = _get_latest_snapshot_row(project_id)
+        row = await _get_latest_snapshot_row(project_id, db)
         snapshot = _extract_content(row)
 
         return {

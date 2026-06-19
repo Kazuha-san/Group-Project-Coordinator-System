@@ -5,7 +5,7 @@ Everyone imports from here. Models are configured once.
 Available models (June 2026):
   FLASH_MODEL      = gemini-2.5-flash       ← primary for JSON agents
   PRO_MODEL        = gemini-3.5-flash       ← primary for streaming/reasoning
-  FLASH_LITE_MODEL = gemini-3.1-flash-lite  ← auto-fallback for flash
+  FLASH_LITE_MODEL = gemini-2.5-flash-lite  ← auto-fallback for flash
   PRO_LITE_MODEL   = gemini-2.5-flash-lite  ← auto-fallback for pro
 
 Fallback is handled automatically by the wrapper in ai_utils.py.
@@ -16,6 +16,25 @@ import os
 from google import genai
 from google.genai import types
 from dotenv import load_dotenv
+
+MEDIATION_SAFETY_SETTINGS = [
+    types.SafetySetting(
+        category=types.HarmCategory.HARM_CATEGORY_HARASSMENT,
+        threshold=types.HarmBlockThreshold.BLOCK_ONLY_HIGH,
+    ),
+    types.SafetySetting(
+        category=types.HarmCategory.HARM_CATEGORY_HATE_SPEECH,
+        threshold=types.HarmBlockThreshold.BLOCK_ONLY_HIGH,
+    ),
+    types.SafetySetting(
+        category=types.HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT,
+        threshold=types.HarmBlockThreshold.BLOCK_ONLY_HIGH,
+    ),
+    types.SafetySetting(
+        category=types.HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT,
+        threshold=types.HarmBlockThreshold.BLOCK_ONLY_HIGH,
+    ),
+]
 
 load_dotenv()
 
@@ -28,7 +47,7 @@ FLASH_MODEL = "gemini-2.5-flash"       # Bottleneck, Summary, Conflict, Deadline
 PRO_MODEL = "gemini-2.5-flash"         # Step Generator, AI Assistant
 
 # Lite fallbacks — used automatically if primary quota is exhausted
-FLASH_LITE_MODEL = "gemini-3.1-flash-lite"
+FLASH_LITE_MODEL = "gemini-2.5-flash-lite"
 PRO_LITE_MODEL = "gemini-2.5-flash-lite"
 # ───────────────────────────────────────────────────────────
 
@@ -57,6 +76,7 @@ flash_config = types.GenerateContentConfig(
     temperature=0.4,      # Lower = more consistent/factual outputs
     max_output_tokens=4096,
     response_mime_type="application/json",   # forces clean JSON, no markdown fences
+    safety_settings=MEDIATION_SAFETY_SETTINGS,
     system_instruction=(
         "You are an intelligent project management assistant for a student team. "
         "Be concise, specific, and actionable. Always respond in structured JSON "

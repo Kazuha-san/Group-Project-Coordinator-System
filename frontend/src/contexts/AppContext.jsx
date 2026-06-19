@@ -211,25 +211,13 @@ function AppProvider({ children }) {
     }
 
     try {
-      const { data: memberships } = await supabase
-        .from('project_members')
-        .select('project_id, role')
-        .eq('user_id', user.id)
+      const projectsData = await projectApi.getAll()
 
-      if (!memberships?.length) {
+      if (!projectsData?.length) {
         setYourProjects([])
         setAssignedProjects([])
         return
       }
-
-      const projectIds = memberships.map(m => m.project_id)
-
-      const { data: projectsData } = await supabase
-        .from('projects')
-        .select('*, project_members(role, users(id, name, avatar_url))')
-        .in('id', projectIds)
-
-      if (!projectsData) return
 
       const normalizedProjects = projectsData.map(project => normalizeProject(project, user))
       const leader = normalizedProjects.filter(p => p.leader_id === user.id)
@@ -973,6 +961,17 @@ function AppProvider({ children }) {
       return insightsBundleRef.current
     }
 
+    // 1b. If not in memory, check localStorage before hitting the network
+    if (!force) {
+      const localCached = getCache(`nexus_insights_bundle_${projectId}`)
+      if (localCached) {
+        const bundleWithId = { ...localCached, project_id: projectId }
+        setInsightsBundle(bundleWithId)
+        setInsightsLastFetched(new Date())
+        return bundleWithId
+      }
+    }
+
     // 2. DEDUPLICATION: If an identical network request is already flying, reuse it!
     if (activeInsightsRequests.current[projectId]) {
       return activeInsightsRequests.current[projectId]
@@ -991,6 +990,7 @@ function AppProvider({ children }) {
 
         setInsightsBundle(bundleWithId)
         setInsightsLastFetched(new Date())
+        setCache(`nexus_insights_bundle_${projectId}`, bundleWithId, 45 * 60 * 1000)
         return bundleWithId
       } catch (err) {
         console.error(`Failed to fetch insights bundle for project ${projectId}:`, err)
@@ -1203,7 +1203,7 @@ function AppProvider({ children }) {
     const interval = setInterval(async () => {
       const newCount = await refreshUnreadNotifications();
       setServerUnreadCount(prev => (prev !== newCount ? newCount : prev));
-    }, 30000);
+    }, 60000);
     // Fire once immediately
     (async () => {
       const initCount = await refreshUnreadNotifications();

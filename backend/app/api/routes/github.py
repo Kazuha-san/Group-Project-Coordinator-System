@@ -1,4 +1,4 @@
-"""github.py — FastAPI routes for cached GitHub snapshot polling."""
+"""github.py � FastAPI routes for cached GitHub snapshot polling."""
 
 from __future__ import annotations
 
@@ -18,11 +18,26 @@ from github.GithubException import GithubException
 
 from app.core.auth import get_current_user
 from app.core.project_utils import normalize_project_connectors
-from app.core.supabase import db
+from app.core.database import get_db
+
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+async def _ensure_project_member(project_id: str, user_id: str, db) -> None:
+    result = (
+        await db.table("project_members")
+        .select("role")
+        .eq("project_id", project_id)
+        .eq("user_id", user_id)
+        .maybe_single()
+        .execute()
+    )
+    membership = result.data or {}
+    if not membership:
+        raise HTTPException(status_code=403, detail="You are not a member of this project")
 
 CACHE_WINDOW_MINUTES = 15
 GITHUB_REQUEST_TIMEOUT_SECONDS = int(os.environ.get("GITHUB_REQUEST_TIMEOUT_SECONDS", "10"))
@@ -194,9 +209,9 @@ def _serialize_snapshot(repo: Any) -> dict:
     }
 
 
-def _store_snapshot(project_id: str, snapshot: dict) -> dict:
+async def _store_snapshot(project_id: str, snapshot: dict, db) -> dict:
     result = (
-        db.table("ai_outputs")
+        await db.table("ai_outputs")
         .insert(
             {
                 "id": str(uuid.uuid4()),
@@ -214,10 +229,10 @@ def _store_snapshot(project_id: str, snapshot: dict) -> dict:
     return snapshot
 
 
-def _get_latest_snapshot_row(project_id: str) -> dict | None:
+async def _get_latest_snapshot_row(project_id: str, db) -> dict | None:
     try:
         result = (
-            db.table("ai_outputs")
+            await db.table("ai_outputs")
             .select("id, content, created_at")
             .eq("project_id", project_id)
             .eq("type", "github_snapshot")
@@ -247,9 +262,14 @@ def _is_snapshot_fresh(snapshot: dict | None) -> bool:
     return _minutes_since(snapshot.get("polled_at")) <= CACHE_WINDOW_MINUTES
 
 
-def refresh_project_snapshot(project_id: str, force: bool = False) -> dict:
+async def refresh_project_snapshot(project_id: str, force: bool = False, db=None) -> dict:
+    if db is None:
+        from app.core.database import get_db
+        from fastapi import Depends
+        db = await get_db()
+
     project_result = (
-        db.table("projects")
+        await db.table("projects")
         .select("id, github_repo_url, drive_folder_url")
         .eq("id", project_id)
         .maybe_single()
@@ -261,7 +281,7 @@ def refresh_project_snapshot(project_id: str, force: bool = False) -> dict:
     if not repo_url:
         raise HTTPException(status_code=404, detail="Project does not have a GitHub repository configured")
 
-    cached_row = _get_latest_snapshot_row(project_id)
+    cached_row = await _get_latest_snapshot_row(project_id, db)
     cached_snapshot = _extract_cached_snapshot(cached_row)
     if not force and _is_snapshot_fresh(cached_snapshot):
         return cached_snapshot
@@ -311,23 +331,23 @@ def refresh_project_snapshot(project_id: str, force: bool = False) -> dict:
             }
         raise HTTPException(status_code=502, detail=f"GitHub snapshot failed: {exc}") from exc
 
-    return _store_snapshot(project_id, snapshot)
+    return await _store_snapshot(project_id, snapshot, db)
 
 
-def _get_snapshot_response(project_id: str) -> dict:
-    cached_row = _get_latest_snapshot_row(project_id)
+async def _get_snapshot_response(project_id: str, db) -> dict:
+    cached_row = await _get_latest_snapshot_row(project_id, db)
     cached_snapshot = _extract_cached_snapshot(cached_row)
     if _is_snapshot_fresh(cached_snapshot):
         return cached_snapshot
-    return refresh_project_snapshot(project_id, force=True)
+    return await refresh_project_snapshot(project_id, force=True, db=db)
 
 
 @router.get("/snapshot/{project_id}")
 @limiter.limit("30/minute")
-def get_snapshot(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
-    _ensure_project_member(project_id, current_user["user_id"])
+async def get_snapshot(request: Request, project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
+    await _ensure_project_member(project_id, current_user["user_id"], db)
     try:
-        return _get_snapshot_response(project_id)
+        return await _get_snapshot_response(project_id, db)
     except HTTPException:
         raise
     except Exception as exc:
@@ -337,10 +357,10 @@ def get_snapshot(request: Request, project_id: str, current_user: dict = Depends
 
 @router.post("/poll/{project_id}")
 @limiter.limit("3/minute")
-def poll_snapshot(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
-    _ensure_project_member(project_id, current_user["user_id"])
+async def poll_snapshot(request: Request, project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
+    await _ensure_project_member(project_id, current_user["user_id"], db)
     try:
-        return refresh_project_snapshot(project_id, force=True)
+        return await refresh_project_snapshot(project_id, force=True, db=db)
     except HTTPException:
         raise
     except Exception as exc:
@@ -348,15 +368,6 @@ def poll_snapshot(request: Request, project_id: str, current_user: dict = Depend
         raise HTTPException(status_code=502, detail=f"GitHub refresh failed: {exc}") from exc
 
 
-def _ensure_project_member(project_id: str, user_id: str) -> None:
-    result = (
-        db.table("project_members")
-        .select("role")
-        .eq("project_id", project_id)
-        .eq("user_id", user_id)
-        .maybe_single()
-        .execute()
-    )
-    membership = result.data or {}
-    if not membership:
-        raise HTTPException(status_code=403, detail="You are not a member of this project")
+
+
+

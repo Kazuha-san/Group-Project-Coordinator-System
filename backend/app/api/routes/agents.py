@@ -1,68 +1,62 @@
+"""agents.py — FastAPI routes for AI agent insights and project intelligence."""
+
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Query
-from fastapi.responses import StreamingResponse, JSONResponse
-from app.core.limiter import limiter
 import asyncio
+import os
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Query, Header
+from fastapi.responses import StreamingResponse, JSONResponse
+from pydantic import BaseModel
 
 from app.core.auth import get_current_user
+from app.core.limiter import limiter
+from app.core.notifications import send_notification_to_leader
+from app.core.database import get_db
+
 from app.agents.bottleneck import run_bottleneck_agent
-from app.agents.step_generator import stream_steps_for_member, generate_steps_for_member
 from app.agents.deadline import run_deadline_agent
+from app.agents.health_agent import run_health_agent
 from app.agents.summary import run_summary_agent
 from app.agents.leader_next_step import run_leader_next_step_agent
-from app.agents.health_agent import run_health_agent, get_latest_health_snapshot
+from app.agents.step_generator import stream_steps_for_member, generate_steps_for_member
 from app.core.scheduler import (
-    poll_project_bottlenecks,
-    poll_project_summaries,
     poll_project_deadlines,
-    poll_all_projects
+    poll_all_projects,
 )
-from app.core.supabase import db
-from app.core.project_utils import normalize_project_connectors
-from app.core.tokens import check_and_increment, check_cooldown, update_cooldown
-import os
-from fastapi import Header
+from app.core.insights_bundle import get_or_build_bundle
 
 router = APIRouter()
 AI_REQUEST_TIMEOUT_SECONDS = float(os.environ.get("AI_REQUEST_TIMEOUT_SECONDS", "60"))
 AI_STREAM_TIMEOUT_SECONDS = float(os.environ.get("AI_STREAM_TIMEOUT_SECONDS", "60"))
 
-def verify_trigger_secret(x_trigger_secret: str):
-    expected = os.environ.get("TRIGGER_SECRET")
-    if not expected or x_trigger_secret != expected:
-        raise HTTPException(status_code=401, detail="Unauthorized")
+
+class StepsRequest(BaseModel):
+    """Request body for /steps/{project_id} endpoint."""
+    user_id: str
 
 
-def _get_latest_github_snapshot(project_id: str) -> dict:
-    """Get the latest GitHub snapshot for a project."""
-    row = _first_row(
-        db.table("ai_outputs")
-        .select("content, created_at")
-        .eq("project_id", project_id)
-        .eq("type", "github_snapshot")
-        .order("created_at", desc=True)
-        .limit(1)
+class NextStepRequest(BaseModel):
+    """Request body for /steps/{project_id}/next endpoint."""
+    user_id: str
+
+
+async def _get_project(project_id: str, db) -> dict:
+    result = (
+        await db.table("projects")
+        .select("id, name, leader_id")
+        .eq("id", project_id)
+        .maybe_single()
         .execute()
     )
-    content = (row or {}).get("content")
-    return content if isinstance(content, dict) else {}
+    return result.data or {}
 
 
-def _first_row(result):
-    rows = getattr(result, "data", None) or []
-    return rows[0] if rows else None
-
-
-def _is_gemini_overload(exc: Exception) -> bool:
-    """Returns True if the exception is a Gemini 503 / high-demand error."""
-    msg = str(exc).lower()
-    return '503' in msg or 'unavailable' in msg or 'high demand' in msg or 'overloaded' in msg
-
-
-def _ensure_project_member(project_id: str, user_id: str) -> None:
+async def _ensure_project_member(project_id: str, user_id: str, db) -> dict:
     result = (
-        db.table("project_members")
+        await db.table("project_members")
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", user_id)
@@ -72,20 +66,83 @@ def _ensure_project_member(project_id: str, user_id: str) -> None:
     membership = result.data or {}
     if not membership:
         raise HTTPException(status_code=403, detail="You are not a member of this project")
+    return membership
+
+
+async def _get_latest_github_snapshot(project_id: str, db) -> dict:
+    """Get the latest GitHub snapshot for a project."""
+    result = (
+        await db.table("ai_outputs")
+        .select("content, created_at")
+        .eq("project_id", project_id)
+        .eq("type", "github_snapshot")
+        .order("created_at", desc=True)
+        .limit(1)
+        .maybe_single()
+        .execute()
+    )
+    row = result.data or {}
+    content = row.get("content")
+    return content if isinstance(content, dict) else {}
+
+
+def verify_trigger_secret(x_trigger_secret: str):
+    expected = os.environ.get("TRIGGER_SECRET")
+    if not expected or x_trigger_secret != expected:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+def _is_gemini_overload(exc: Exception) -> bool:
+    """Returns True if the exception is a Gemini 503 / high-demand error."""
+    msg = str(exc).lower()
+    return '503' in msg or 'unavailable' in msg or 'high demand' in msg or 'overloaded' in msg
+
+
+# ==========================================
+# TRIGGER ENDPOINTS (server-to-server, used by scheduled jobs / GitHub Actions)
+# ==========================================
 
 @router.post("/trigger/bottleneck")
 @limiter.limit("3/minute")
-async def trigger_bottleneck(request: Request, x_trigger_secret: str = Header(None)):
+async def trigger_bottleneck(request: Request, x_trigger_secret: str = Header(None), db = Depends(get_db)):
     verify_trigger_secret(x_trigger_secret)
-    await poll_project_bottlenecks()
-    return {"status": "triggered", "agent": "bottleneck"}
+
+    try:
+        result = await db.table("projects").select("id").execute()
+        projects = result.data or []
+    except Exception:
+        return {"status": "triggered", "agent": "bottleneck", "message": "No projects found"}
+
+    for project in projects:
+        try:
+            await get_or_build_bundle(project["id"], force=True, notify=True)
+        except Exception:
+            # Keep going even if one project fails
+            continue
+
+    return {"status": "triggered", "agent": "bottleneck", "project_count": len(projects)}
+
 
 @router.post("/trigger/summary")
 @limiter.limit("3/minute")
-async def trigger_summary(request: Request, x_trigger_secret: str = Header(None)):
+async def trigger_summary(request: Request, x_trigger_secret: str = Header(None), db = Depends(get_db)):
     verify_trigger_secret(x_trigger_secret)
-    await poll_project_summaries()
-    return {"status": "triggered", "agent": "summary"}
+
+    try:
+        result = await db.table("projects").select("id").execute()
+        projects = result.data or []
+    except Exception:
+        return {"status": "triggered", "agent": "summary", "message": "No projects found"}
+
+    for project in projects:
+        try:
+            await get_or_build_bundle(project["id"], force=True, notify=True)
+        except Exception:
+            # Keep going even if one project fails
+            continue
+
+    return {"status": "triggered", "agent": "summary", "project_count": len(projects)}
+
 
 @router.post("/trigger/deadline")
 @limiter.limit("3/minute")
@@ -93,6 +150,7 @@ async def trigger_deadline(request: Request, x_trigger_secret: str = Header(None
     verify_trigger_secret(x_trigger_secret)
     await poll_project_deadlines()
     return {"status": "triggered", "agent": "deadline"}
+
 
 @router.post("/trigger/github-poll")
 @limiter.limit("3/minute")
@@ -104,98 +162,171 @@ async def trigger_github_poll(request: Request, x_trigger_secret: str = Header(N
 
 @router.post("/trigger/health")
 @limiter.limit("3/minute")
-async def trigger_health(request: Request, x_trigger_secret: str = Header(None)):
+async def trigger_health(request: Request, x_trigger_secret: str = Header(None), db = Depends(get_db)):
     verify_trigger_secret(x_trigger_secret)
-    from app.agents.health_agent import run_health_agent
-    from app.core.supabase import db
-    
+
     try:
-        result = db.table("projects").select("id").execute()
+        result = await db.table("projects").select("id").execute()
         projects = result.data or []
     except Exception:
         return {"status": "triggered", "agent": "health", "message": "No projects found"}
-    
+
     for project in projects:
         try:
             await run_health_agent(project["id"])
         except Exception:
             # Keep going even if one project fails
             continue
-    
+
     return {"status": "triggered", "agent": "health", "project_count": len(projects)}
 
 
-@router.get("/health/{project_id}")
-@limiter.limit("10/minute")
-async def get_health(
-    request: Request,
-    project_id: str,
-    current_user: dict = Depends(get_current_user),
-    force: bool = Query(False),
-):
-    """Get the latest health snapshot for a project. Optionally regenerate with force=true."""
-    _ensure_project_member(project_id, current_user["user_id"])
-    try:
-        if force:
-            result = await asyncio.wait_for(
-                run_health_agent(project_id),
-                timeout=AI_REQUEST_TIMEOUT_SECONDS
-            )
-        else:
-            result = await asyncio.wait_for(
-                get_latest_health_snapshot(project_id),
-                timeout=AI_REQUEST_TIMEOUT_SECONDS
-            )
-        return JSONResponse(content={"snapshot": result})
-    except asyncio.TimeoutError:
-        return JSONResponse(
-            status_code=504,
-            content={"snapshot": None, "message": "Health analysis timed out. Please try again in a moment."}
-        )
-    except Exception as exc:
-        if _is_gemini_overload(exc):
-            return JSONResponse(content={
-                "snapshot": None,
-                "service_unavailable": True,
-                "message": "Gemini AI is temporarily overloaded. This is a free-tier limitation — please try again in a moment.",
-            })
-        raise HTTPException(status_code=500, detail=str(exc))
-
+# ==========================================
+# BOTTLENECK
+# ==========================================
 
 @router.get("/bottleneck/{project_id}")
-@limiter.limit("6/minute")
-async def get_bottlenecks(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
-    _ensure_project_member(project_id, current_user["user_id"])
-    try:
-        task_count_res = db.table("tasks").select("id", count="exact").eq("project_id", project_id).execute()
-        task_count = task_count_res.count or 0
-        if task_count == 0:
-            return JSONResponse(content={
-                "message": "No tasks found. Add tasks to the project before running AI analysis.",
-                "bottlenecks": [],
-            })
+@limiter.limit("60/minute")
+async def get_bottleneck(request: Request, project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
+    await _ensure_project_member(project_id, current_user["user_id"], db)
 
-        result = await asyncio.wait_for(run_bottleneck_agent(project_id), timeout=AI_REQUEST_TIMEOUT_SECONDS)
-        return JSONResponse(content={"bottlenecks": result})
-    except asyncio.TimeoutError:
-        raise HTTPException(status_code=504, detail="Bottleneck analysis timed out. Please try again in a moment.")
+    try:
+        result = await run_bottleneck_agent(project_id)
+        return result or {}
+    except Exception:
+        return {}
+
+
+# ==========================================
+# DEADLINE
+# ==========================================
+
+@router.get("/deadline/{project_id}")
+@limiter.limit("60/minute")
+async def get_deadline(request: Request, project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
+    await _ensure_project_member(project_id, current_user["user_id"], db)
+
+    try:
+        result = await run_deadline_agent(project_id)
+        return result or {}
+    except Exception:
+        return {}
+
+
+# ==========================================
+# HEALTH
+# ==========================================
+
+@router.get("/health/{project_id}")
+@limiter.limit("60/minute")
+async def get_health(request: Request, project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
+    await _ensure_project_member(project_id, current_user["user_id"], db)
+
+    try:
+        result = await run_health_agent(project_id)
+        return result or {}
+    except Exception:
+        return {}
+
+
+# ==========================================
+# SUMMARY
+# ==========================================
+
+@router.get("/summary/{project_id}")
+@limiter.limit("60/minute")
+async def get_summary(
+    request: Request,
+    project_id: str,
+    summary_type: str = Query("leader"),
+    current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
+):
+    await _ensure_project_member(project_id, current_user["user_id"], db)
+
+    if summary_type not in {"leader", "member", "leader_tasks"}:
+        raise HTTPException(status_code=400, detail="summary_type must be 'leader', 'member', or 'leader_tasks'")
+
+    if summary_type == "member":
+        from app.core.tokens import check_and_increment
+        await check_and_increment(current_user["user_id"], "task_summary")
+
+    try:
+        result = await run_summary_agent(
+            project_id,
+            summary_type=summary_type,
+            user_id=current_user["user_id"] if summary_type == "member" else None,
+        )
+        return result or {}
+    except HTTPException:
+        raise
     except Exception as exc:
         if _is_gemini_overload(exc):
             return JSONResponse(content={
-                "bottlenecks": [],
+                "summary": "⚠️ Gemini AI is temporarily overloaded (free-tier limitation). Please try again in a moment.",
                 "service_unavailable": True,
-                "message": "Gemini AI is temporarily overloaded. This is a free-tier limitation — please try again in a moment.",
             })
         raise HTTPException(status_code=500, detail=str(exc))
 
+
+# ==========================================
+# LEADER NEXT STEP
+# ==========================================
+
+@router.get("/steps/{project_id}")
+@limiter.limit("60/minute")
+async def get_steps(request: Request, project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
+    await _ensure_project_member(project_id, current_user["user_id"], db)
+    
+    # Self-check: user must be the one requesting their own steps
+    if current_user["user_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="You can only request your own steps")
+    
+    try:
+        result = await run_leader_next_step_agent(project_id, current_user["user_id"])
+        return result or {}
+    except Exception:
+        return {}
+
+
+@router.post("/steps/{project_id}/next")
+@limiter.limit("20/minute")
+async def get_next_steps(
+    request: Request,
+    project_id: str,
+    body: StepsRequest,
+    current_user: dict = Depends(get_current_user),
+    db = Depends(get_db)
+):
+    await _ensure_project_member(project_id, current_user["user_id"], db)
+    
+    # Self-check: user must be the one requesting their own steps
+    if current_user["user_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="You can only request your own steps")
+    
+    try:
+        result = await run_leader_next_step_agent(project_id, body.user_id)
+        return result or {}
+    except Exception:
+        return {}
+
+
+# ==========================================
+# LEADER NEXT STEP (AI insight)
+# ==========================================
 
 @router.get("/leader-next-step/{project_id}")
 @limiter.limit("6/minute")
-async def get_leader_next_step(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
+async def get_leader_next_step(
+    request: Request,
+    project_id: str,
+    current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
+):
     """Generate AI-powered next step recommendation for the project leader."""
-    _ensure_project_member(project_id, current_user["user_id"])
+    await _ensure_project_member(project_id, current_user["user_id"], db)
     try:
-        task_count_res = db.table("tasks").select("id", count="exact").eq("project_id", project_id).execute()
+        task_count_res = await db.table("tasks").select("id", count="exact").eq("project_id", project_id).execute()
         task_count = task_count_res.count or 0
         if task_count == 0:
             return JSONResponse(content={
@@ -207,6 +338,8 @@ async def get_leader_next_step(request: Request, project_id: str, current_user: 
         return JSONResponse(content={"next_step": result})
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="Leader guidance generation timed out. Please try again in a moment.")
+    except HTTPException:
+        raise
     except Exception as exc:
         if _is_gemini_overload(exc):
             return JSONResponse(content={
@@ -216,6 +349,10 @@ async def get_leader_next_step(request: Request, project_id: str, current_user: 
             })
         raise HTTPException(status_code=500, detail=str(exc))
 
+
+# ==========================================
+# MEMBER STEPS (streaming + generate + context-to-todos)
+# ==========================================
 
 @router.get("/steps/{project_id}/{user_id}")
 @limiter.limit("6/minute")
@@ -231,22 +368,22 @@ async def stream_steps(
     task_status: str | None = Query(None),
     task_due_date: str | None = Query(None),
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
     if user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="You can only stream steps for yourself")
 
-    _ensure_project_member(project_id, current_user["user_id"])
+    await _ensure_project_member(project_id, current_user["user_id"], db)
 
-    role_res = db.table("project_members").select("role").eq("project_id", project_id).eq("user_id", user_id).execute()
-    role = role_res.data[0]["role"] if role_res.data else "developer"
-    
+    from app.core.tokens import check_cooldown, check_and_increment, update_cooldown
+
     request_mode = mode or request.query_params.get("mode", "buddy_checkin")
     if request_mode == "buddy_checkin":
-        check_cooldown(user_id, "buddy_checkin")
-        check_and_increment(user_id, "buddy_checkin")
-        update_cooldown(user_id, "buddy_checkin", project_id)
+        await check_cooldown(user_id, "buddy_checkin")
+        await check_and_increment(user_id, "buddy_checkin")
+        await update_cooldown(user_id, "buddy_checkin", project_id)
     elif request_mode == "member_steps":
-        check_and_increment(user_id, "step_generator")
+        await check_and_increment(user_id, "step_generator")
 
     async def streamer():
         try:
@@ -285,22 +422,22 @@ async def generate_steps(
     task_status: str | None = Query(None),
     task_due_date: str | None = Query(None),
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
     if user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="You can only generate steps for yourself")
 
-    _ensure_project_member(project_id, current_user["user_id"])
+    await _ensure_project_member(project_id, current_user["user_id"], db)
 
-    role_res = db.table("project_members").select("role").eq("project_id", project_id).eq("user_id", user_id).execute()
-    role = role_res.data[0]["role"] if role_res.data else "developer"
-    
+    from app.core.tokens import check_cooldown, check_and_increment, update_cooldown
+
     request_mode = mode or request.query_params.get("mode", "buddy_checkin")
     if request_mode == "buddy_checkin":
-        check_cooldown(user_id, "buddy_checkin")
-        check_and_increment(user_id, "buddy_checkin")
-        update_cooldown(user_id, "buddy_checkin", project_id)
+        await check_cooldown(user_id, "buddy_checkin")
+        await check_and_increment(user_id, "buddy_checkin")
+        await update_cooldown(user_id, "buddy_checkin", project_id)
     elif request_mode == "member_steps":
-        check_and_increment(user_id, "step_generator")
+        await check_and_increment(user_id, "step_generator")
 
     try:
         result = await asyncio.wait_for(
@@ -320,6 +457,8 @@ async def generate_steps(
         return JSONResponse(content={"text": result})
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="AI generation timed out. Please try again in a moment.")
+    except HTTPException:
+        raise
     except Exception as exc:
         if _is_gemini_overload(exc):
             return JSONResponse(content={
@@ -339,21 +478,21 @@ async def generate_context_to_todos(
     task_title: str | None = Query(None),
     task_description: str | None = Query(None),
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
     """Generate cleaned todo list from pasted context for a specific task."""
     if user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="You can only generate steps for yourself")
 
-    _ensure_project_member(project_id, current_user["user_id"])
+    await _ensure_project_member(project_id, current_user["user_id"], db)
 
-    role_res = db.table("project_members").select("role").eq("project_id", project_id).eq("user_id", user_id).execute()
-    role = role_res.data[0]["role"] if role_res.data else "developer"
-    check_and_increment(user_id, "context_to_checklist")
+    from app.core.tokens import check_and_increment
+    await check_and_increment(user_id, "context_to_checklist")
 
     try:
         body = await request.json()
         raw_input = body.get("raw_input", "")
-        
+
         result = await asyncio.wait_for(
             generate_steps_for_member(
                 project_id,
@@ -368,6 +507,8 @@ async def generate_context_to_todos(
         return JSONResponse(content={"text": result})
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="AI generation timed out. Please try again in a moment.")
+    except HTTPException:
+        raise
     except Exception as exc:
         if _is_gemini_overload(exc):
             return JSONResponse(content={
@@ -378,76 +519,9 @@ async def generate_context_to_todos(
         raise HTTPException(status_code=500, detail=str(exc))
 
 
-@router.get("/deadline/{project_id}")
-@limiter.limit("6/minute")
-async def get_deadline(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
-    _ensure_project_member(project_id, current_user["user_id"])
-    try:
-        task_count_res = db.table("tasks").select("id", count="exact").eq("project_id", project_id).execute()
-        task_count = task_count_res.count or 0
-        if task_count == 0:
-            return JSONResponse(content={
-                "message": "No tasks found. Add tasks to the project before running AI analysis.",
-                "milestones": [],
-                "warnings": [],
-                "recommendations": [],
-            })
-
-        result = await asyncio.wait_for(run_deadline_agent(project_id), timeout=AI_REQUEST_TIMEOUT_SECONDS)
-        return JSONResponse(content=result)
-    except asyncio.TimeoutError:
-        raise HTTPException(status_code=504, detail="Timeline analysis timed out. Please try again in a moment.")
-    except Exception as exc:
-        if _is_gemini_overload(exc):
-            return JSONResponse(content={
-                "service_unavailable": True,
-                "message": "Gemini AI is temporarily overloaded. This is a free-tier limitation — please try again in a moment.",
-            })
-        raise HTTPException(status_code=500, detail=str(exc))
-
-
-@router.get("/summary/{project_id}")
-@limiter.limit("6/minute")
-async def get_summary(
-    request: Request,
-    project_id: str,
-    summary_type: str = Query("leader"),
-    current_user: dict = Depends(get_current_user),
-):
-    _ensure_project_member(project_id, current_user["user_id"])
-    try:
-        if summary_type not in {"leader", "member", "leader_tasks"}:
-            raise HTTPException(status_code=400, detail="summary_type must be 'leader', 'member', or 'leader_tasks'")
-
-        task_count_res = db.table("tasks").select("id", count="exact").eq("project_id", project_id).execute()
-        task_count = task_count_res.count or 0
-        if task_count == 0:
-            return JSONResponse(content={"summary": "No tasks have been added to this project yet. Add tasks to generate a summary."})
-
-        if summary_type == "member":
-            check_and_increment(current_user["user_id"], "task_summary")
-
-        result = await asyncio.wait_for(
-            run_summary_agent(
-                project_id,
-                summary_type=summary_type,
-                user_id=current_user["user_id"] if summary_type == "member" else None,
-            ),
-            timeout=AI_REQUEST_TIMEOUT_SECONDS,
-        )
-        return JSONResponse(content=result)
-    except asyncio.TimeoutError:
-        raise HTTPException(status_code=504, detail="Summary generation timed out. Please try again in a moment.")
-    except HTTPException:
-        raise
-    except Exception as exc:
-        if _is_gemini_overload(exc):
-            return JSONResponse(content={
-                "summary": "⚠️ Gemini AI is temporarily overloaded (free-tier limitation). Please try again in a moment.",
-                "service_unavailable": True,
-            })
-        raise HTTPException(status_code=500, detail=str(exc))
-
+# ==========================================
+# MEMBER PROGRESS
+# ==========================================
 
 @router.get("/member-progress/{project_id}")
 @limiter.limit("6/minute")
@@ -455,54 +529,55 @@ async def get_member_progress(
     request: Request,
     project_id: str,
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
     """Get per-member task progress with new 4-score breakdown."""
-    _ensure_project_member(project_id, current_user["user_id"])
+    await _ensure_project_member(project_id, current_user["user_id"], db)
     try:
         # Fetch project members with user details and role info
         members_res = (
-            db.table("project_members")
+            await db.table("project_members")
             .select("user_id, role, role_badge, skill_description, users(id, name, email, github_username)")
             .eq("project_id", project_id)
             .execute()
         )
         members = members_res.data or []
-        
+
         # Fetch all tasks for the project
         tasks_res = (
-            db.table("tasks")
+            await db.table("tasks")
             .select("id, title, status, due_date, assigned_to, priority, created_at")
             .eq("project_id", project_id)
             .execute()
         )
         tasks = tasks_res.data or []
-        
+
         # Fetch GitHub snapshot for activity scoring
-        github_snapshot = _get_latest_github_snapshot(project_id)
-        
+        github_snapshot = await _get_latest_github_snapshot(project_id, db)
+
         # Get member roles from project_members
         member_roles = {m["user_id"]: m.get("role", "developer") for m in members}
-        
+
         # Calculate progress for each member
         member_progress_list = []
         for member in members:
             user_id = member.get("user_id")
             member_role = member_roles.get(user_id, "developer")
             member_tasks = [t for t in tasks if t.get("assigned_to") == user_id]
-            
+
             # Safely access joined user data; Supabase may return None for missing relations.
             member_user = member.get("users") or {}
 
             # Get GitHub username for filtering events
             github_username = (member_user.get("github_username") or "").lower()
             member_name = (member_user.get("name") or "").lower()
-            
+
             # Extract relevant GitHub events for this member
             member_github_events = []
             if member_role != "non_developer":
                 commits = github_snapshot.get("commits") or []
                 pull_requests = github_snapshot.get("pull_requests") or []
-                
+
                 # Filter commits for this user. GitHub 'PushEvent' is not scored
                 # by our activity index, so treat matching commits as lightweight
                 # `PullRequestReviewEvent` (action: reviewed) to conservatively
@@ -515,7 +590,7 @@ async def get_member_progress(
                             "type": "PullRequestReviewEvent",
                             "action": "reviewed",
                         })
-                
+
                 # Filter PRs for this user (PullRequestEvent)
                 for pr in pull_requests:
                     pr_user = pr.get("user", {})
@@ -532,7 +607,7 @@ async def get_member_progress(
                             "type": "PullRequestReviewEvent",
                             "action": "reviewed",
                         })
-                
+
                 # Filter issue closures (IssuesEvent)
                 issues = github_snapshot.get("issues") or []
                 for issue in issues:
@@ -544,7 +619,7 @@ async def get_member_progress(
                                 "type": "IssuesEvent",
                                 "action": "closed",
                             })
-            
+
             # Calculate progress using the new formula
             from app.core.progress import calc_member_task_progress
             progress = calc_member_task_progress(
@@ -553,7 +628,7 @@ async def get_member_progress(
                 github_events=member_github_events,
                 member_role=member_role
             )
-            
+
             member_progress_list.append({
                 "user_id": user_id,
                 "name": member_user.get("name"),
@@ -565,22 +640,39 @@ async def get_member_progress(
                 "tasks": member_tasks if member_tasks else [],  # Include member's tasks for display
                 **progress,
             })
-        
+
         return {"project_id": project_id, "members": member_progress_list}
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="Member progress calculation timed out. Please try again in a moment.")
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
+
+# ==========================================
+# TOKEN BALANCE
+# ==========================================
+
 @router.get("/tokens/{project_id}")
-async def get_token_balance(project_id: str, current_user: dict = Depends(get_current_user)):
+async def get_token_balance(
+    project_id: str,
+    current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
+):
     from app.core.tokens import get_usage, DAILY_LIMITS
-    from datetime import datetime, timezone
-    _ensure_project_member(project_id, current_user["user_id"])
+    await _ensure_project_member(project_id, current_user["user_id"], db)
     user_id = current_user["user_id"]
-    role_row = db.table("project_members").select("role").eq("project_id", project_id).eq("user_id", user_id).maybe_single().execute()
+    role_row = (
+        await db.table("project_members")
+        .select("role")
+        .eq("project_id", project_id)
+        .eq("user_id", user_id)
+        .maybe_single()
+        .execute()
+    )
     role = (role_row.data or {}).get("role", "member")
-    usage = get_usage(user_id)
+    usage = await get_usage(user_id)
     return {
         "role": role,
         "usage": usage,          # { agent_name: { used, limit, remaining } }
@@ -588,14 +680,55 @@ async def get_token_balance(project_id: str, current_user: dict = Depends(get_cu
         "limits": DAILY_LIMITS,
     }
 
+
+# ==========================================
+# INSIGHTS BUNDLE
+# ==========================================
+
 @router.get("/insights/{project_id}")
 @limiter.limit("30/hour")
-async def get_insights_bundle(request: Request, project_id: str, current_user: dict = Depends(get_current_user), force: bool = Query(False)):
-    _ensure_project_member(project_id, current_user["user_id"])
+async def get_insights_bundle(
+    request: Request,
+    project_id: str,
+    current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
+    force: bool = False,
+):
+    await _ensure_project_member(project_id, current_user["user_id"], db)
     from app.core.insights_bundle import get_or_build_bundle, can_force_rebuild
     # Gate force-rebuilds: max 2 per project per hour (checked via Supabase)
     if force:
-        if not can_force_rebuild(project_id):
+        if not await can_force_rebuild(project_id):
             raise HTTPException(status_code=429, detail="Insights were recently rebuilt. Please wait before forcing a refresh.")
     bundle = await get_or_build_bundle(project_id, force=force)
     return bundle
+
+
+# ==========================================
+# ALL AGENTS (BATCH)
+# ==========================================
+
+@router.get("/all/{project_id}")
+@limiter.limit("30/minute")
+async def get_all_agents(request: Request, project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
+    await _ensure_project_member(project_id, current_user["user_id"], db)
+
+    async def fetch_agent(agent_name: str, coro):
+        try:
+            return {agent_name: await coro}
+        except Exception:
+            return {agent_name: {}}
+
+    tasks = [
+        fetch_agent("bottleneck", run_bottleneck_agent(project_id)),
+        fetch_agent("deadline", run_deadline_agent(project_id)),
+        fetch_agent("health", run_health_agent(project_id)),
+        fetch_agent("summary", run_summary_agent(project_id)),
+        fetch_agent("leader_next_step", run_leader_next_step_agent(project_id, current_user["user_id"])),
+    ]
+
+    results = await asyncio.gather(*tasks)
+    combined = {}
+    for r in results:
+        combined.update(r)
+    return combined

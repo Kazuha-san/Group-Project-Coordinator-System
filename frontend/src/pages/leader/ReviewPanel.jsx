@@ -334,6 +334,25 @@ function ReviewQueueList({ queue, onTaskSelect }) {
   )
 }
 
+const MAX_DAILY_DRAFTS = 10
+
+function getDraftRejectionCount(projectId) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(`nexus_draft_rejection_${projectId}`) || '{}')
+    const today = new Date().toDateString()
+    if (raw.date !== today) return 0
+    return raw.count || 0
+  } catch { return 0 }
+}
+
+function incrementDraftRejectionCount(projectId) {
+  try {
+    const today = new Date().toDateString()
+    const count = getDraftRejectionCount(projectId) + 1
+    localStorage.setItem(`nexus_draft_rejection_${projectId}`, JSON.stringify({ date: today, count }))
+  } catch {}
+}
+
 export default function ReviewPanel() {
   const navigate = useNavigate()
   const { getProjectById } = useApp()
@@ -350,6 +369,7 @@ export default function ReviewPanel() {
   const [rejectionReason, setRejectionReason] = useState('')
   const [correctionDeadline, setCorrectionDeadline] = useState('')
   const [draftLoading, setDraftLoading] = useState(false)
+  const [draftsUsedToday, setDraftsUsedToday] = useState(() => getDraftRejectionCount(projectId))
 
   const project = getProjectById(projectId)
 
@@ -440,10 +460,17 @@ export default function ReviewPanel() {
 
   const handleDraftRejection = async () => {
     if (!selectedTask?.id) return
+    const used = getDraftRejectionCount(projectId)
+    if (used >= MAX_DAILY_DRAFTS) {
+      alert(`Daily AI draft limit reached (${MAX_DAILY_DRAFTS}/day). Try again tomorrow.`)
+      return
+    }
     try {
       setDraftLoading(true)
       const data = await taskApi.draftRejection(selectedTask.id)
       setRejectionReason(data.draft || '')
+      incrementDraftRejectionCount(projectId)
+      setDraftsUsedToday(getDraftRejectionCount(projectId))
     } catch (err) {
       console.error('Failed to draft rejection:', err)
       setRejectionReason('')
@@ -665,6 +692,7 @@ export default function ReviewPanel() {
                     <><span className="material-symbols-outlined text-[16px]">psychology</span>Draft from AI Analysis</>
                   )}
                 </button>
+                <p className="text-xs text-[#777587] mt-1">{draftsUsedToday}/{MAX_DAILY_DRAFTS} AI drafts used today</p>
               </div>
               <div className="p-6 border-t border-[#c7c4d8] flex gap-3">
                 <button onClick={() => setShowRejectModal(false)} className="flex-1 px-4 py-2 border border-[#c7c4d8] hover:bg-[#f2f3ff] text-[#464555] rounded-lg font-medium transition-colors">Cancel</button>

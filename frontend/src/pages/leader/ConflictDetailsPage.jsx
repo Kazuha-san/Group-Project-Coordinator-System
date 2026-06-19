@@ -1,8 +1,10 @@
 import { useParams, useNavigate } from 'react-router-dom'
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
 import { conflictApi } from '@/services/api'
+
+const REGENERATE_COOLDOWN_MS = 15000
 
 function formatTimeLabel(value) {
   if (!value) return 'Just now'
@@ -47,6 +49,21 @@ function parseResolutionPayload(message) {
   return { title: '', body: message }
 }
 
+function getLastAnalyzedAt(conflictId) {
+  try {
+    const raw = JSON.parse(localStorage.getItem('nexus_conflict_analyzed') || '{}')
+    return raw[conflictId] || null
+  } catch { return null }
+}
+
+function setLastAnalyzedAt(conflictId) {
+  try {
+    const raw = JSON.parse(localStorage.getItem('nexus_conflict_analyzed') || '{}')
+    raw[conflictId] = Date.now()
+    localStorage.setItem('nexus_conflict_analyzed', JSON.stringify(raw))
+  } catch {}
+}
+
 export default function ConflictDetailsPage() {
   const navigate = useNavigate()
   const { conflictId } = useParams()
@@ -65,6 +82,10 @@ export default function ConflictDetailsPage() {
   const [finalResolutionTitle, setFinalResolutionTitle] = useState('')
   const [finalResolutionDetails, setFinalResolutionDetails] = useState('')
   const [auditEditMode, setAuditEditMode] = useState(false)
+  const [regenerating, setRegenerating] = useState(false)
+  const [regenerateError, setRegenerateError] = useState(null)
+  const [cooldownRemaining, setCooldownRemaining] = useState(0)
+  const cooldownTimerRef = useRef(null)
 
   const conflict = contextConflict || detail?.conflict || null
   const isTaskConflict = conflict?.type === 'task_conflict'
@@ -150,6 +171,78 @@ export default function ConflictDetailsPage() {
       cancelled = true
     }
   }, [conflictId])
+
+  const startCooldown = useCallback(() => {
+    if (cooldownTimerRef.current) clearInterval(cooldownTimerRef.current)
+    setCooldownRemaining(Math.ceil(REGENERATE_COOLDOWN_MS / 1000))
+    cooldownTimerRef.current = setInterval(() => {
+      setCooldownRemaining(prev => {
+        if (prev <= 1) {
+          clearInterval(cooldownTimerRef.current)
+          cooldownTimerRef.current = null
+          return 0
+        }
+        return prev - 1
+      })
+    }, 1000)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (cooldownTimerRef.current) clearInterval(cooldownTimerRef.current)
+    }
+  }, [])
+
+  const handleRegenerateAI = useCallback(async () => {
+    if (!conflict?.id || !isTaskConflict || regenerating || cooldownRemaining > 0) return
+    setRegenerating(true)
+    setRegenerateError(null)
+    try {
+      const response = await conflictApi.regenerate(conflict.id)
+      if (response?.ai_suggestion) {
+        setDetail(prev => prev ? { ...prev, ai_suggestion: response.ai_suggestion } : prev)
+        setLastAnalyzedAt(conflict.id)
+      }
+    } catch (err) {
+      setRegenerateError(err.message || 'Failed to generate AI analysis. Please try again.')
+    } finally {
+      setRegenerating(false)
+      startCooldown()
+    }
+  }, [conflict?.id, isTaskConflict, regenerating, cooldownRemaining, startCooldown])
+
+  useEffect(() => {
+    if (!detail || !conflictId || !conflict?.id) return
+    // AI mediation is intentionally not generated for member-to-member conflicts —
+    // these need direct leader judgment, not an automated suggestion.
+    if (!isTaskConflict) return
+
+    const suggestion = detail?.ai_suggestion || null
+    const log = detail?.audit_log || []
+
+    // Case 1: No AI analysis exists at all — generate immediately
+    if (!suggestion) {
+      handleRegenerateAI()
+      return
+    }
+
+    // Case 2: Audit log has entries newer than last known AI generation
+    const lastAnalyzed = getLastAnalyzedAt(conflictId)
+    if (!lastAnalyzed) {
+      // No record of ever generating — set it now and don't re-trigger
+      // (suggestion already exists from when the conflict was raised)
+      setLastAnalyzedAt(conflictId)
+      return
+    }
+
+    const latestLogEntry = log
+      .filter(e => e.created_at)
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0]
+
+    if (latestLogEntry && new Date(latestLogEntry.created_at).getTime() > lastAnalyzed) {
+      handleRegenerateAI()
+    }
+  }, [detail, conflictId, isTaskConflict, handleRegenerateAI])
 
   if (!conflict && detailLoading) {
     return (
@@ -258,9 +351,16 @@ export default function ConflictDetailsPage() {
   const handleDeleteAuditEntry = async (logId) => {
     try {
       await conflictApi.deleteAuditLog(conflict.id, logId)
-      const response = await conflictApi.getById(conflict.id)
-      setDetail(response || null)
+      // Optimistically remove from local state immediately
+      setDetail(prev => prev ? {
+        ...prev,
+        audit_log: (prev.audit_log || []).filter(e => e.id !== logId)
+      } : prev)
       showToast('Audit trail entry removed.', 'success')
+      // Then sync with server in background
+      conflictApi.getById(conflict.id).then(response => {
+        if (response) setDetail(response)
+      }).catch(() => {})
     } catch (err) {
       showToast(err?.message || 'Failed to remove audit trail entry.', 'error')
     }
@@ -356,45 +456,87 @@ export default function ConflictDetailsPage() {
             </blockquote>
           </div>
 
-          {/* AI Resolution Hub */}
-          <div className="bg-[#eaedff] rounded-xl border border-[#c3c0ff] p-6">
-            <div className="flex items-center gap-2 mb-4 text-[#3525cd]">
-              <span className="material-symbols-outlined fill" style={{fontVariationSettings: "'FILL' 1"}}>auto_awesome</span>
-              <h3 className="text-[20px] font-semibold">AI Resolution Hub</h3>
-            </div>
-            {detailLoading ? (
-              <p className="text-[16px] text-[#464555] italic">Loading AI analysis from the backend...</p>
-            ) : aiSuggestion ? (
-              <>
-                <p className="text-[16px] text-[#464555] mb-6 italic">
-                  {aiSuggestion.neutral_summary || 'The backend returned AI analysis for this conflict, but no summary text was provided.'}
-                </p>
-                {aiSuggestions.length > 0 ? (
-                  <ol className="space-y-4">
-                    {aiSuggestions.map((suggestion, index) => (
-                      <li key={`${suggestion.action || 'suggestion'}-${index}`} className="bg-[#ffffff] p-4 rounded-lg border border-[#c7c4d8] shadow-sm">
-                        <div className="flex justify-between items-start gap-3 mb-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#dae2fd] text-[#131b2e] text-[12px] font-semibold shrink-0">{index + 1}</span>
-                            <h4 className="text-[14px] font-medium text-[#131b2e] truncate">{suggestion.action || `Suggestion ${index + 1}`}</h4>
-                          </div>
-                          <span className="material-symbols-outlined text-[#3525cd]">lightbulb</span>
-                        </div>
-                        <p className="text-[14px] text-[#464555] mb-2">{suggestion.rationale || 'No rationale was returned for this suggestion.'}</p>
-                        <p className="text-[12px] text-[#777587]">Impact: {suggestion.impact || 'No impact was returned for this suggestion.'}</p>
-                      </li>
-                    ))}
-                  </ol>
-                ) : (
-                  <div className="bg-[#ffffff] p-4 rounded-lg border border-[#c7c4d8] shadow-sm">
-                    <p className="text-[14px] text-[#464555]">The backend created an AI analysis, but no structured suggestions were returned.</p>
-                  </div>
+          {/* AI Resolution Hub — only generated for task_conflict. Member-to-member
+              conflicts are interpersonal and intentionally skip AI mediation. */}
+          {isTaskConflict ? (
+            <div className="bg-[#eaedff] rounded-xl border border-[#c3c0ff] p-6">
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-2 text-[#3525cd]">
+                  <span className="material-symbols-outlined fill" style={{fontVariationSettings: "'FILL' 1"}}>auto_awesome</span>
+                  <h3 className="text-[20px] font-semibold">AI Resolution Hub</h3>
+                </div>
+                {aiSuggestion && (
+                  <button
+                    onClick={handleRegenerateAI}
+                    disabled={regenerating || cooldownRemaining > 0}
+                    title={cooldownRemaining > 0 ? `Wait ${cooldownRemaining}s before refreshing again` : 'Refresh AI analysis'}
+                    className="flex items-center gap-1 px-3 py-1.5 text-[13px] font-medium text-[#3525cd] bg-white hover:bg-[#dae2fd] disabled:opacity-50 disabled:cursor-not-allowed rounded-lg border border-[#c3c0ff] transition-colors"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">refresh</span>
+                    {regenerating ? 'Refreshing…' : cooldownRemaining > 0 ? `Refresh (${cooldownRemaining}s)` : 'Refresh'}
+                  </button>
                 )}
-              </>
-            ) : (
-              <p className="text-[16px] text-[#464555] italic">No AI analysis is available for this conflict yet.</p>
-            )}
-          </div>
+              </div>
+              {detailLoading ? (
+                <p className="text-[16px] text-[#464555] italic">Loading AI analysis from the backend...</p>
+              ) : aiSuggestion ? (
+                <>
+                  <p className="text-[16px] text-[#464555] mb-6 italic">
+                    {aiSuggestion.neutral_summary || 'The backend returned AI analysis for this conflict, but no summary text was provided.'}
+                  </p>
+                  {aiSuggestions.length > 0 ? (
+                    <ol className="space-y-4">
+                      {aiSuggestions.map((suggestion, index) => (
+                        <li key={`${suggestion.action || 'suggestion'}-${index}`} className="bg-[#ffffff] p-4 rounded-lg border border-[#c7c4d8] shadow-sm">
+                          <div className="flex justify-between items-start gap-3 mb-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#dae2fd] text-[#131b2e] text-[12px] font-semibold shrink-0">{index + 1}</span>
+                              <h4 className="text-[14px] font-medium text-[#131b2e] truncate">{suggestion.action || `Suggestion ${index + 1}`}</h4>
+                            </div>
+                            <span className="material-symbols-outlined text-[#3525cd]">lightbulb</span>
+                          </div>
+                          <p className="text-[14px] text-[#464555] mb-2">{suggestion.rationale || 'No rationale was returned for this suggestion.'}</p>
+                          <p className="text-[12px] text-[#777587]">Impact: {suggestion.impact || 'No impact was returned for this suggestion.'}</p>
+                        </li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <div className="bg-[#ffffff] p-4 rounded-lg border border-[#c7c4d8] shadow-sm">
+                      <p className="text-[14px] text-[#464555]">The backend created an AI analysis, but no structured suggestions were returned.</p>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-[16px] text-[#464555] italic">No AI analysis is available for this conflict yet.</p>
+                  {regenerateError && (
+                    <p className="text-[13px] text-red-600">{regenerateError}</p>
+                  )}
+                  <button
+                    onClick={handleRegenerateAI}
+                    disabled={regenerating || cooldownRemaining > 0}
+                    className="flex items-center gap-2 px-4 py-2 text-[14px] font-semibold text-white bg-[#3525cd] hover:bg-[#3323cc] disabled:opacity-60 disabled:cursor-not-allowed rounded-lg transition-colors"
+                  >
+                    <span className="material-symbols-outlined text-[18px]" style={{fontVariationSettings: "'FILL' 1"}}>auto_awesome</span>
+                    {regenerating ? 'Generating analysis…' : cooldownRemaining > 0 ? `Try again in ${cooldownRemaining}s` : 'Generate AI Analysis'}
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="bg-[#f4f4f6] rounded-xl border border-[#c7c4d8] p-6">
+              <div className="flex items-center gap-2 text-[#464555] mb-3">
+                <span className="material-symbols-outlined">groups</span>
+                <h3 className="text-[20px] font-semibold text-[#131b2e]">AI Resolution Hub</h3>
+              </div>
+              <p className="text-[15px] text-[#464555]">
+                AI suggestions aren't generated for member-to-member conflicts. This is an
+                interpersonal matter between teammates, and it deserves your direct judgment
+                as the project leader rather than an automated recommendation. Use the
+                discussion thread and audit trail below to work it through with both people involved.
+              </p>
+            </div>
+          )}
 
           {isLeaderView ? (
             <div className="bg-[#ffffff] rounded-xl border border-[#c7c4d8] p-6 shadow-sm">
@@ -537,15 +679,15 @@ export default function ConflictDetailsPage() {
               <div className="text-sm text-[#777587]">Loading audit trail...</div>
             ) : auditLog.length > 0 ? (
               <div className="relative border-l border-[#c7c4d8] ml-3 space-y-6">
-                {auditLog.map(entry => (
-                  <div key={entry.id} className="relative pl-6">
+                {auditLog.map((entry, idx) => (
+                  <div key={entry.id || `audit-${idx}`} className="relative pl-6">
                     <span className="absolute -left-[5px] top-1 w-2.5 h-2.5 rounded-full bg-[#515f74] ring-4 ring-[#faf8ff]"></span>
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <div className="text-[14px] font-medium text-[#131b2e]">{entry.action_taken || 'Audit event'}</div>
                         <div className="text-[14px] text-[#464555]">{entry.action_by_user?.name || 'System'} • {formatTimeLabel(entry.created_at)}</div>
                       </div>
-                      {auditEditMode && entry.action_taken !== 'Conflict Created' ? (
+                      {auditEditMode && entry.action_taken && entry.action_taken !== 'Conflict Created' ? (
                         <button
                           type="button"
                           onClick={() => handleDeleteAuditEntry(entry.id)}
@@ -660,4 +802,3 @@ export default function ConflictDetailsPage() {
     </div>
   )
 }
-

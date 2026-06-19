@@ -16,7 +16,8 @@ from pydantic import BaseModel
 
 from app.core.auth import get_current_user
 from app.core.limiter import limiter
-from app.core.supabase import db
+from app.core.database import get_db
+
 from app.core.notifications import send_notification
 
 router = APIRouter()
@@ -43,6 +44,7 @@ async def send_invite(
     project_id: str,
     body: SendInviteRequest,
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
     """Leader sends an invite to a user by user_id or email."""
     if not body.invitee_id and not body.email:
@@ -50,7 +52,7 @@ async def send_invite(
 
     # Verify requester is leader
     membership = _first_row(
-        db.table("project_members")
+        await db.table("project_members")
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", current_user["user_id"])
@@ -63,7 +65,7 @@ async def send_invite(
     # Resolve invitee
     if body.email:
         user_res = _first_row(
-            db.table("users")
+            await db.table("users")
             .select("id, name, email")
             .eq("email", body.email.strip().lower())
             .limit(1)
@@ -71,7 +73,7 @@ async def send_invite(
         )
     else:
         user_res = _first_row(
-            db.table("users")
+            await db.table("users")
             .select("id, name, email")
             .eq("id", body.invitee_id)
             .limit(1)
@@ -85,7 +87,7 @@ async def send_invite(
 
     # Already a member?
     existing_member = _first_row(
-        db.table("project_members")
+        await db.table("project_members")
         .select("user_id")
         .eq("project_id", project_id)
         .eq("user_id", invitee_id)
@@ -97,7 +99,7 @@ async def send_invite(
 
     # Already a pending invite?
     existing_invite = _first_row(
-        db.table("project_invites")
+        await db.table("project_invites")
         .select("id, status")
         .eq("project_id", project_id)
         .eq("invitee_id", invitee_id)
@@ -109,10 +111,10 @@ async def send_invite(
 
     # Get project name and leader name for notification
     project_row = _first_row(
-        db.table("projects").select("name").eq("id", project_id).limit(1).execute()
+        await db.table("projects").select("name").eq("id", project_id).limit(1).execute()
     ) or {}
     leader_row = _first_row(
-        db.table("users")
+        await db.table("users")
         .select("name, email")
         .eq("id", current_user["user_id"])
         .limit(1)
@@ -125,14 +127,14 @@ async def send_invite(
     # Upsert invite (re-invite after previous ignore)
     invite_id = str(uuid.uuid4())
     if existing_invite:
-        db.table("project_invites").update({
+        await db.table("project_invites").update({
             "status": "pending",
             "inviter_id": current_user["user_id"],
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }).eq("id", existing_invite["id"]).execute()
         invite_id = existing_invite["id"]
     else:
-        db.table("project_invites").insert({
+        await db.table("project_invites").insert({
             "id": invite_id,
             "project_id": project_id,
             "inviter_id": current_user["user_id"],
@@ -158,10 +160,11 @@ async def send_invite(
 async def get_inbox(
     request: Request,
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
     """Get all pending invites for the current user."""
     result = (
-        db.table("project_invites")
+        await db.table("project_invites")
         .select(
             "id, project_id, status, created_at, "
             "projects(id, name, description), "
@@ -182,13 +185,14 @@ async def respond_to_invite(
     invite_id: str,
     body: RespondInviteRequest,
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
     """Accept or ignore an invite."""
     if body.action not in ("accept", "ignore"):
         raise HTTPException(status_code=400, detail="action must be 'accept' or 'ignore'")
 
     invite = _first_row(
-        db.table("project_invites")
+        await db.table("project_invites")
         .select("*")
         .eq("id", invite_id)
         .eq("invitee_id", current_user["user_id"])
@@ -201,7 +205,7 @@ async def respond_to_invite(
 
     new_status = "accepted" if body.action == "accept" else "ignored"
 
-    db.table("project_invites").update({
+    await db.table("project_invites").update({
         "status": new_status,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }).eq("id", invite_id).execute()
@@ -209,7 +213,7 @@ async def respond_to_invite(
     if body.action == "accept":
         # Check not already a member (race condition guard)
         existing = _first_row(
-            db.table("project_members")
+            await db.table("project_members")
             .select("user_id")
             .eq("project_id", invite["project_id"])
             .eq("user_id", current_user["user_id"])
@@ -217,14 +221,14 @@ async def respond_to_invite(
             .execute()
         )
         if not existing:
-            db.table("project_members").insert({
+            await db.table("project_members").insert({
                 "project_id": invite["project_id"],
                 "user_id": current_user["user_id"],
                 "role": "member",
             }).execute()
 
         project_row = _first_row(
-            db.table("projects")
+            await db.table("projects")
             .select("name")
             .eq("id", invite["project_id"])
             .limit(1)
@@ -250,10 +254,11 @@ async def get_pending_invites_for_project(
     request: Request,
     project_id: str,
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
     """Leader: see all pending invites for their project."""
     membership = _first_row(
-        db.table("project_members")
+        await db.table("project_members")
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", current_user["user_id"])
@@ -264,7 +269,7 @@ async def get_pending_invites_for_project(
         raise HTTPException(status_code=403, detail="Only the leader can view pending invites")
 
     result = (
-        db.table("project_invites")
+        await db.table("project_invites")
         .select("id, invitee_id, status, created_at, users!project_invites_invitee_id_fkey(id, name, email)")
         .eq("project_id", project_id)
         .eq("status", "pending")

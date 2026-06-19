@@ -9,10 +9,18 @@ from datetime import datetime, timezone, timedelta
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-from app.core.supabase import db
+from supabase import acreate_client
 from app.core.project_utils import normalize_project_connectors
 
 scheduler = AsyncIOScheduler()
+
+
+async def _get_db():
+    """Get an async Supabase client for use in scheduled jobs."""
+    from dotenv import load_dotenv
+    load_dotenv()
+    from app.core.supabase import SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+    return await acreate_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
 
 
 
@@ -20,8 +28,10 @@ async def poll_all_projects() -> None:
     from app.api.routes.github import refresh_project_snapshot as refresh_github_snapshot
     from app.api.routes.drive_routes import refresh_project_snapshot as refresh_drive_snapshot
 
+    db = await _get_db()
+
     try:
-        result = db.table("projects").select("id, github_repo_url, drive_folder_url, connectors").execute()
+        result = await db.table("projects").select("id, github_repo_url, drive_folder_url, connectors").execute()
         projects = result.data or []
     except Exception:
         return
@@ -52,8 +62,10 @@ async def drive_poll_all_projects() -> None:
     """
     from app.agents.drive_agent import run_drive_snapshot_agent
 
+    db = await _get_db()
+
     try:
-        result = db.table("projects").select("id, github_repo_url, drive_folder_url, connectors").execute()
+        result = await db.table("projects").select("id, github_repo_url, drive_folder_url, connectors").execute()
         projects = result.data or []
     except Exception as exc:
         import logging
@@ -77,31 +89,14 @@ async def drive_poll_all_projects() -> None:
             continue
 
 
-async def poll_project_bottlenecks() -> None:
-    """Run the bottleneck agent for every project (scheduled job)."""
-    # Import inside function to avoid import-time overhead
-    from app.agents.bottleneck import run_bottleneck_agent
-
-    try:
-        result = db.table("projects").select("id").execute()
-        projects = result.data or []
-    except Exception:
-        return
-
-    for project in projects:
-        try:
-            await run_bottleneck_agent(project["id"])
-        except Exception:
-            # Keep going even if one project fails
-            continue
-
-
 async def poll_project_deadlines() -> None:
     """Refresh the timeline agent for every project (scheduled job)."""
     from app.agents.deadline import run_deadline_agent
 
+    db = await _get_db()
+
     try:
-        result = db.table("projects").select("id").execute()
+        result = await db.table("projects").select("id").execute()
         projects = result.data or []
     except Exception:
         return
@@ -113,29 +108,14 @@ async def poll_project_deadlines() -> None:
             continue
 
 
-async def poll_project_summaries() -> None:
-    """Run the summary agent for every project (scheduled job)."""
-    from app.agents.summary import run_summary_agent
-
-    try:
-        result = db.table("projects").select("id").execute()
-        projects = result.data or []
-    except Exception:
-        return
-
-    for project in projects:
-        try:
-            await run_summary_agent(project["id"])
-        except Exception:
-            continue
-
-
 async def poll_project_health() -> None:
     """Run the health agent for every project (scheduled job)."""
     from app.agents.health_agent import run_health_agent
 
+    db = await _get_db()
+
     try:
-        result = db.table("projects").select("id").execute()
+        result = await db.table("projects").select("id").execute()
         projects = result.data or []
     except Exception:
         return
@@ -155,8 +135,10 @@ async def rebuild_all_project_memories() -> None:
     """Rebuild the realtime context for every project (scheduled job)."""
     from app.core.memory import rebuild_realtime_context
 
+    db = await _get_db()
+
     try:
-        result = db.table("projects").select("id").execute()
+        result = await db.table("projects").select("id").execute()
         projects = result.data or []
     except Exception:
         return
@@ -176,8 +158,10 @@ async def verify_pending_completions() -> None:
 
     logger = logging.getLogger(__name__)
 
+    db = await _get_db()
+
     try:
-        result = db.table("task_completions").select("*").eq("verification_status", "pending").execute()
+        result = await db.table("task_completions").select("*").eq("verification_status", "pending").execute()
         pending_reports = result.data or []
     except Exception as exc:
         logger.warning("verify_pending_completions: failed to fetch pending reports: %s", exc)
@@ -192,15 +176,15 @@ async def verify_pending_completions() -> None:
             if not task_id:
                 continue
 
-            task_result = db.table("tasks").select("id, title, project_id, assigned_to, status").eq("id", task_id).maybe_single().execute()
+            task_result = await db.table("tasks").select("id, title, project_id, assigned_to, status").eq("id", task_id).maybe_single().execute()
             task = task_result.data or {}
             if not task:
                 continue
 
-            user_result = db.table("users").select("id, name, email, github_username").eq("id", task.get("assigned_to")).maybe_single().execute()
+            user_result = await db.table("users").select("id, name, email, github_username").eq("id", task.get("assigned_to")).maybe_single().execute()
             user = user_result.data or {}
 
-            project_result = db.table("projects").select("id, name, leader_id, github_repo_url, drive_folder_url").eq("id", task.get("project_id")).maybe_single().execute()
+            project_result = await db.table("projects").select("id, name, leader_id, github_repo_url, drive_folder_url").eq("id", task.get("project_id")).maybe_single().execute()
             project = project_result.data or {}
             project_id = project.get("id")
             if not project_id:
@@ -216,7 +200,7 @@ async def verify_pending_completions() -> None:
             github_user_commits = []
             if github_username and github_repo_url:
                 snapshot_row = (
-                    db.table("ai_outputs")
+                    await db.table("ai_outputs")
                     .select("content")
                     .eq("project_id", project_id)
                     .eq("type", "github_snapshot")
@@ -293,7 +277,7 @@ async def verify_pending_completions() -> None:
 
             if failed_paths:
                 update_result = (
-                    db.table("task_completions")
+                    await db.table("task_completions")
                     .update({
                         "verification_status": "failed",
                         "failed_paths": failed_paths,
@@ -326,7 +310,7 @@ async def verify_pending_completions() -> None:
                 ))
             else:
                 update_result = (
-                    db.table("task_completions")
+                    await db.table("task_completions")
                     .update({
                         "verification_status": "verified",
                         "failed_paths": [],
@@ -351,8 +335,10 @@ async def poll_all_insight_bundles() -> None:
     """
     from app.core.insights_bundle import get_or_build_bundle
 
+    db = await _get_db()
+
     try:
-        result = db.table("projects").select("id").execute()
+        result = await db.table("projects").select("id").execute()
         projects = result.data or []
     except Exception as exc:
         logging.getLogger(__name__).warning("poll_all_insight_bundles: failed to fetch projects: %s", exc)
@@ -363,8 +349,9 @@ async def poll_all_insight_bundles() -> None:
     for project in projects:
         project_id = project["id"]
         try:
-            await get_or_build_bundle(project_id, force=False)
+            await get_or_build_bundle(project_id, force=False, notify=True)
             log.debug("poll_all_insight_bundles: refreshed bundle for project %s", project_id)
         except Exception as exc:
             log.warning("poll_all_insight_bundles: failed for project %s: %s", project_id, exc)
             continue
+

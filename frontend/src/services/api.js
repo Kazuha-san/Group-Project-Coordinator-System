@@ -190,6 +190,10 @@ export const userApi = {
 // PROJECTS
 // ─────────────────────────────────────────────
 export const projectApi = {
+  async getAll() {
+    return request('/api/projects')
+  },
+
   async get(projectId) {
     return request(`/api/projects/${projectId}`)
   },
@@ -405,6 +409,12 @@ export const conflictApi = {
   async deleteAuditLog(conflictId, logId) {
     return request(`/api/conflicts/${conflictId}/log/${logId}`, {
       method: 'DELETE',
+    })
+  },
+
+  async regenerate(conflictId) {
+    return request(`/api/conflicts/${conflictId}/regenerate`, {
+      method: 'POST',
     })
   },
 

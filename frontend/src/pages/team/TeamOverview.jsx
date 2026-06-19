@@ -5,6 +5,7 @@ import { useToast } from '@/contexts/ToastContext'
 import { aiApi } from '@/services/api'
 import { setCooldown, timeRemaining, formatCooldown } from '@/lib/cooldown'
 import { isTaskComplete, isTaskOverdue } from '@/lib/taskStatus'
+import { getCache, setCache } from '@/lib/cache'
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -112,6 +113,10 @@ function StatusDot({ status = '' }) {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
+const MEMBER_SUMMARY_TTL = 10 * 60 * 1000 // 10 minutes
+const getMemberSummaryKey = (projectId) => `nexus_summary_member_${projectId}`
+
+// ────────────────────────────────────────────────────────────────────────────
 export default function TeamOverview() {
   const {
     user,
@@ -126,7 +131,10 @@ export default function TeamOverview() {
   const { showToast } = useToast()
   const navigate = useNavigate()
 
-  const [taskSummaries, setTaskSummaries]     = useState([])
+  const [taskSummaries, setTaskSummaries]     = useState(() => {
+    if (!projectId) return []
+    return getCache(getMemberSummaryKey(projectId)) || []
+  })
   const [loadingSummary, setLoadingSummary]   = useState(false)
   const [cooldownLeft, setCooldownLeft]       = useState(0)
   const { tokenUsage, fetchTokenUsage } = useApp()
@@ -172,7 +180,12 @@ export default function TeamOverview() {
     const t = setInterval(update, 1000)
     return () => clearInterval(t)
   }, [projectId, user?.id])
-
+  // ── Load cached summary when projectId changes ────────────────────────────
+  useEffect(() => {
+    if (!projectId) return
+    const cached = getCache(getMemberSummaryKey(projectId))
+    setTaskSummaries(cached || [])
+  }, [projectId])
   // ── Generate personal summary ────────────────────────────────────────────
   const handleGenerateSummary = useCallback(async () => {
     if (!projectId || loadingSummary || cooldownLeft > 0) return
@@ -186,6 +199,7 @@ export default function TeamOverview() {
     try {
       const res = await aiApi.getSummary(projectId, { summaryType: 'member' })
       setTaskSummaries(res.task_summaries || [])
+      setCache(getMemberSummaryKey(projectId), res.task_summaries || [], MEMBER_SUMMARY_TTL)
       showToast('Personal summary generated!', 'success')
       
       // Refresh token usage after AI call

@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 from app.core.gemini import client, flash_config, FLASH_MODEL
 from app.core.groq_client import groq_generate_json_with_backup, GROQ_FAST_MODEL
 from app.core.project_utils import normalize_project_connectors
-from app.core.supabase import db
+from app.core.supabase import get_supabase_client
 from app.core.drive import extract_folder_id, list_folder_files, export_file
 
 logger = logging.getLogger(__name__)
@@ -165,9 +165,10 @@ async def run_drive_snapshot_agent(project_id: str) -> Dict[str, Any]:
     9. Return snapshot dict.
     """
 
+    db = get_supabase_client()
     # ── 1. Fetch project ───────────────────────────────────────────────────
     try:
-        proj_res = (
+        proj_res = await (
             db.table("projects")
             .select("id, name, github_repo_url, drive_folder_url, connectors")
             .eq("id", project_id)
@@ -196,7 +197,7 @@ async def run_drive_snapshot_agent(project_id: str) -> Dict[str, Any]:
             "last_refreshed": _utc_now().isoformat(),
             "message": "No Google Drive folder linked to this project.",
         }
-        _persist_snapshot(project_id, snapshot)
+        await _persist_snapshot(project_id, snapshot)
         return snapshot
 
     # ── 3. Extract folder ID ───────────────────────────────────────────────
@@ -312,7 +313,7 @@ async def run_drive_snapshot_agent(project_id: str) -> Dict[str, Any]:
     }
 
     # ── 8. Persist ─────────────────────────────────────────────────────────
-    _persist_snapshot(project_id, snapshot)
+    await _persist_snapshot(project_id, snapshot)
 
     logger.info(
         "Drive snapshot for project %s: %d files, %d recent changes",
@@ -321,10 +322,11 @@ async def run_drive_snapshot_agent(project_id: str) -> Dict[str, Any]:
     return snapshot
 
 
-def _persist_snapshot(project_id: str, snapshot: Dict[str, Any]) -> None:
+async def _persist_snapshot(project_id: str, snapshot: Dict[str, Any]) -> None:
     """Insert a row into ai_outputs with type='drive_snapshot'."""
+    db = get_supabase_client()
     try:
-        db.table("ai_outputs").insert({
+        await db.table("ai_outputs").insert({
             "id": str(uuid.uuid4()),
             "project_id": project_id,
             "type": "drive_snapshot",

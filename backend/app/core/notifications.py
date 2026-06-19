@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from app.core.supabase import db
+from app.core.supabase import get_supabase_client
 
 logger = logging.getLogger(__name__)
 
@@ -15,8 +15,9 @@ async def send_notification(
     link: str | None = None,
 ) -> None:
     """Create a notification without ever breaking the caller."""
+    db = get_supabase_client()
     try:
-        db.table("notifications").insert(
+        await db.table("notifications").insert(
             {
                 "user_id": user_id,
                 "project_id": project_id,
@@ -40,8 +41,9 @@ async def send_notification_to_team(
     link: str | None = None,
 ) -> None:
     """Send one notification to every project member, optionally excluding one user."""
+    db = get_supabase_client()
     try:
-        members = (
+        members = await (
             db.table("project_members")
             .select("user_id")
             .eq("project_id", project_id)
@@ -74,8 +76,9 @@ async def send_notification_to_leader(
     link: str | None = None,
 ) -> None:
     """Send a notification to the project leader."""
+    db = get_supabase_client()
     try:
-        project = (
+        project = await (
             db.table("projects")
             .select("leader_id")
             .eq("id", project_id)
@@ -94,3 +97,4 @@ async def send_notification_to_leader(
             )
     except Exception as exc:
         logger.warning("Failed to send leader notification for project %s: %s", project_id, exc)
+

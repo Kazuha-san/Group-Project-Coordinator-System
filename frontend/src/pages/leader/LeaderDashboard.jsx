@@ -1,18 +1,30 @@
 import { useParams, useNavigate, Routes, Route, Navigate } from 'react-router-dom'
-import { useEffect } from 'react'
+import { useEffect, lazy, Suspense } from 'react'
 import { useApp } from '@/contexts/AppContext'
 import DashboardLayout from '@/components/layout/DashboardLayout'
 import ProgressDashboard from '@/pages/leader/ProgressDashboard'
 import WorkspacePage from '@/pages/leader/WorkspacePage'
 import TaskManagement from '@/pages/leader/TaskManagement'
 import TeamManagement from '@/pages/leader/TeamManagement'
-import AIInsightsPage from '@/pages/leader/AIInsightsPage'
 import ConflictFeedPage from '@/pages/leader/ConflictFeedPage'
 import ConflictDetailsPage from '@/pages/leader/ConflictDetailsPage'
 import ConnectorMonitorPage from '@/pages/connectors/ConnectorMonitorPage'
 import TimelineManagement from '@/pages/leader/TimelineManagement'
 import BroadcastPage from '@/pages/leader/BroadcastPage'
 import ReviewPanel from '@/pages/leader/ReviewPanel'
+
+// Lazy load AIInsightsPage to defer recharts and other heavy dependencies
+const AIInsightsPage = lazy(() => import('@/pages/leader/AIInsightsPage'))
+
+// Skeleton fallback for lazy-loaded pages
+function PageSkeleton() {
+  return (
+    <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-5">
+      <div><div className="h-9 w-48 bg-[#f2f3ff] rounded-xl animate-pulse mb-2" /><div className="h-4 w-96 bg-[#f2f3ff] rounded animate-pulse" /></div>
+      <div className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm p-6 animate-pulse space-y-4"><div className="h-6 bg-[#e5e7eb] rounded w-2/5" /><div className="space-y-2"><div className="h-3 bg-[#e5e7eb] rounded" /><div className="h-3 bg-[#e5e7eb] rounded" /></div></div>
+    </div>
+  )
+}
 
 const leaderNavItems = [
   { path: 'dashboard', icon: 'dashboard', label: 'Progress Dashboard' },
@@ -99,7 +111,7 @@ export default function LeaderDashboard() {
         <Route path="broadcasts" element={<BroadcastPage />} />
         <Route path="tasks" element={<TaskManagement />} />
         <Route path="team" element={<TeamManagement />} />
-        <Route path="ai-insights" element={<AIInsightsPage />} />
+        <Route path="ai-insights" element={<Suspense fallback={<PageSkeleton />}><AIInsightsPage /></Suspense>} />
         <Route path="conflicts" element={<ConflictFeedPage />} />
         <Route path="conflicts/:conflictId" element={<ConflictDetailsPage />} />
         <Route path="connector" element={<ConnectorMonitorPage />} />

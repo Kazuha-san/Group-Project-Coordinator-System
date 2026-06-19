@@ -14,16 +14,17 @@ from typing import Optional
 
 from app.core.ai_utils import safe_generate_json, safe_generate_text
 from app.core.gemini import flash_config, pro_config, FLASH_MODEL
-from app.core.supabase import db
+from app.core.supabase import get_supabase_client
 from app.core.agent_context import build_shared_context, format_workspace_context
 
 logger = logging.getLogger(__name__)
 
 
-def _get_latest_analysis(project_id: str, analysis_type: str) -> dict:
+async def _get_latest_analysis(project_id: str, analysis_type: str) -> dict:
     """Fetch the most recent analysis result from ai_outputs table."""
+    db = get_supabase_client()
     try:
-        result = db.table("ai_outputs").select(
+        result = await db.table("ai_outputs").select(
             "content, created_at"
         ).eq("project_id", project_id).eq(
             "type", analysis_type
@@ -130,16 +131,17 @@ async def run_leader_next_step_agent(project_id: str) -> Optional[str]:
         A detailed paragraph of leader guidance, or None on error.
     """
     try:
+        db = get_supabase_client()
         # Gather all context
         ctx = await build_shared_context(project_id)
         
         # Fetch latest analyses
-        bottlenecks = _get_latest_analysis(project_id, "bottleneck") or []
+        bottlenecks = await _get_latest_analysis(project_id, "bottleneck") or []
         if isinstance(bottlenecks, dict):
             bottlenecks = []
         
         # Fetch summary for context
-        summary_result = db.table("ai_outputs").select(
+        summary_result = await db.table("ai_outputs").select(
             "content"
         ).eq("project_id", project_id).eq(
             "type", "summary"

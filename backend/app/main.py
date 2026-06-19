@@ -4,10 +4,11 @@ Run with: uvicorn app.main:app --reload
 """
 
 import os
+import logging
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Depends
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -19,6 +20,17 @@ from app.core.limiter import limiter
 from app.core.scheduler import poll_all_projects, drive_poll_all_projects, scheduler
 
 load_dotenv()
+
+# Ensure WARNING/ERROR from every module-level logger (e.g. "nexus.ai") actually
+# reaches the console. Without this, failures inside agents/AI calls are logged
+# but never shown, making them look like silent successes.
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(levelname)s:%(name)s: %(message)s",
+)
+
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 # Environment
 ENV = os.environ.get("ENV", "development").lower()
@@ -43,13 +55,20 @@ async def lifespan(app: FastAPI):
     else:
         logger.info("Gmail notifications ENABLED")
 
+    # Initialize async Supabase client
+    from app.core.supabase import init_supabase, set_supabase_client
+    db = await init_supabase()
+    app.state.db = db
+    set_supabase_client(db)
+    logger.info("Supabase async client initialized")
+    
     # Scheduler is optional for production; control via SCHEDULER_ENABLED env var
     if SCHEDULER_ENABLED:
         if not scheduler.running:
             from apscheduler.triggers.cron import CronTrigger
             from app.core.scheduler import (
-                poll_project_bottlenecks, poll_project_deadlines, 
-                poll_project_summaries, rebuild_all_project_memories, 
+                poll_project_deadlines,
+                rebuild_all_project_memories, 
                 poll_project_health, verify_pending_completions,
                 poll_all_insight_bundles
             )
@@ -57,9 +76,7 @@ async def lifespan(app: FastAPI):
             scheduler.add_job(poll_all_projects,              CronTrigger(hour=2,  minute=0), id="github_drive_poll")
             scheduler.add_job(drive_poll_all_projects,        CronTrigger(hour=2,  minute=30), id="drive_poll")
             scheduler.add_job(poll_project_health,            CronTrigger(hour=6,  minute=0), id="health_poll")
-            scheduler.add_job(poll_project_bottlenecks,       CronTrigger(hour=10, minute=0), id="bottleneck_poll")
             scheduler.add_job(poll_project_deadlines,         CronTrigger(hour=14, minute=0), id="deadline_poll")
-            scheduler.add_job(poll_project_summaries,         CronTrigger(hour=18, minute=0), id="summary_poll")
             scheduler.add_job(verify_pending_completions,     CronTrigger(hour=22, minute=0), id="verify_completions")
             scheduler.add_job(poll_all_insight_bundles,       CronTrigger(hour="*/12", minute=0), id="insights_bundle_poll")
             scheduler.start()
@@ -150,13 +167,20 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         content={"detail": f"{type(exc).__name__}: {str(exc)}"},
     )
 
+
+# Database dependency - gets Supabase client from app state
+def get_db(request: Request):
+    """FastAPI dependency that returns the async Supabase client from app state."""
+    return request.app.state.db
+
+
 # Import route modules after limiter is available to avoid circular imports
 from app.api.routes import notifications
 from app.api.routes import communications, conflicts, github, projects, tasks, drive_routes, invites, workspace, review
 from app.api.routes import agents as agents_router
 from app.api.routes.users import router as user_router
 from app.api.routes import connector_chat
-from app.api.routes import assistant
+# from app.api.routes import assistant
 
 # Register routers after middleware so CORS is applied to all routes
 app.include_router(notifications.router, prefix="/api/notifications", tags=["Notifications"])
@@ -170,7 +194,7 @@ app.include_router(drive_routes.router, prefix="/api/drive", tags=["Drive"])
 app.include_router(user_router, prefix="/api/users", tags=["Users"])
 app.include_router(agents_router.router, prefix="/api/agents", tags=["Agents"])
 app.include_router(connector_chat.router, prefix="/api/connector-chat", tags=["Connector Chat"])
-app.include_router(assistant.router, prefix="/api/assistant", tags=["Assistant"])
+# app.include_router(assistant.router, prefix="/api/assistant", tags=["Assistant"])
 app.include_router(invites.router, prefix="/api/invites", tags=["invites"])
 app.include_router(workspace.router, prefix="/api/workspace", tags=["Workspace"])
 

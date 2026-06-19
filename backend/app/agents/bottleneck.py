@@ -17,9 +17,9 @@ from app.core.ai_utils import safe_generate_json
 from app.core.gemini import flash_config, FLASH_MODEL
 from app.core.groq_client import groq_generate_json_with_backup, GROQ_STRONG_MODEL
 from app.core.project_utils import normalize_project_connectors
-from app.core.supabase import db
+from app.core.supabase import get_supabase_client
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
-from app.core.notifications import send_notification_to_leader, send_notification
+from app.core.notifications import send_notification_to_leader
 from app.core.agent_context import build_shared_context, format_workspace_context
 
 logger = logging.getLogger(__name__)
@@ -146,7 +146,7 @@ Do not return an empty array unless the project is 100% complete with no conflic
 """
 
 
-async def run_bottleneck_agent(project_id: str) -> List[dict]:
+async def run_bottleneck_agent(project_id: str, notify: bool = False) -> List[dict]:
     """Collect data from Supabase, ask Gemini for bottlenecks, persist results.
 
     Args:
@@ -233,9 +233,21 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
     
     logger.info("Detected %d bottleneck(s) for project %s", len(bottlenecks) if isinstance(bottlenecks, list) else 0, ctx.project.get("name"))
 
+    db = get_supabase_client()
+    
+    # Fetch previous bottleneck to compare high severity items
+    prev_high_titles = set()
+    try:
+        prev = await db.table("ai_outputs").select("content").eq("project_id", project_id).eq("type", "bottleneck").order("created_at", desc=True).limit(1).maybe_single().execute()
+        prev_content = (prev.data or {}).get("content")
+        if isinstance(prev_content, list):
+            prev_high_titles = {b.get("title") for b in prev_content if isinstance(b, dict) and str(b.get("severity", "")).lower() == "high"}
+    except Exception:
+        prev_high_titles = set()
+    
     # Persist the result into ai_outputs table
     try:
-        db.table("ai_outputs").insert({
+        await db.table("ai_outputs").insert({
             "id": str(uuid.uuid4()),
             "project_id": project_id,
             "type": "bottleneck",
@@ -246,31 +258,22 @@ async def run_bottleneck_agent(project_id: str) -> List[dict]:
         logger.warning("Failed to insert ai_outputs row: %s", exc)
 
     high_severity = [b for b in bottlenecks if str(b.get("severity", "")).lower() == "high"]
-    if high_severity:
-        # Fetch project members to send role-aware notifications
-        try:
-            members_res = db.table("project_members").select("user_id", "role").eq("project_id", project_id).execute()
-            members = members_res.data or []
-        except Exception as exc:
-            logger.warning("Failed to fetch project members for bottleneck notifications: %s", exc)
-            members = []
-        for member in members:
-            user_id = member.get("user_id")
-            role = member.get("role", "member")
-            if not user_id:
-                continue
-            if role == "leader":
-                link = f"/project/{project_id}/leader/insights"
-            else:
-                link = f"/project/{project_id}/team/overview"
-            asyncio.create_task(send_notification(
-                user_id=user_id,
-                type="bottleneck_found",
-                title=f"{len(high_severity)} high severity bottleneck(s) detected",
-                message=high_severity[0].get("title"),
-                project_id=project_id,
-                link=link,
-            ))
+    if notify and high_severity:
+        new_high = [b for b in high_severity if b.get("title") not in prev_high_titles]
+        if new_high:
+            try:
+                project_row = await db.table("projects").select("leader_id").eq("id", project_id).maybe_single().execute()
+                leader_id = (project_row.data or {}).get("leader_id")
+            except Exception:
+                leader_id = None
+            if leader_id:
+                asyncio.create_task(send_notification_to_leader(
+                    project_id=project_id,
+                    type="bottleneck_found",
+                    title=f"{len(new_high)} new high severity bottleneck(s) detected",
+                    message=new_high[0].get("title"),
+                    link=f"/project/{project_id}/leader/insights",
+                ))
 
     # Store findings in periodic memory
     try:

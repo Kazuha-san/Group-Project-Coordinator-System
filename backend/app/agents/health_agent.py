@@ -17,7 +17,7 @@ from typing import Optional
 from app.core.ai_utils import safe_generate_json
 from app.core.gemini import flash_config, FLASH_MODEL
 from app.core.groq_client import groq_generate_json_with_backup, GROQ_STRONG_MODEL
-from app.core.supabase import db
+from app.core.supabase import get_supabase_client
 from app.core.agent_context import build_shared_context, format_workspace_context
 
 logger = logging.getLogger(__name__)
@@ -176,8 +176,9 @@ async def run_health_agent(project_id: str) -> Optional[dict]:
             },
         }
 
+        db = get_supabase_client()
         # Upsert by project_id + snapshot_date
-        db.table("project_health_snapshots").upsert(
+        await db.table("project_health_snapshots").upsert(
             snapshot,
             on_conflict="project_id,snapshot_date"
         ).execute()
@@ -196,7 +197,8 @@ async def run_health_agent(project_id: str) -> Optional[dict]:
 async def get_latest_health_snapshot(project_id: str) -> Optional[dict]:
     """Fetch the most recent health snapshot. Runs agent if none exists today."""
     try:
-        result = (
+        db = get_supabase_client()
+        result = await (
             db.table("project_health_snapshots")
             .select("*")
             .eq("project_id", project_id)

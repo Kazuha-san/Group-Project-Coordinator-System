@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from app.core.auth import get_current_user
 from app.core.limiter import limiter
-from app.core.supabase import db
+from app.core.database import get_db
 from app.core.tag_definitions import get_tags_for_type
 from app.api.routes.projects import _first_row
 
@@ -30,9 +30,9 @@ class PersonalNotesRequest(BaseModel):
 
 
 @router.get("/{project_id}")
-async def get_workspace(project_id: str, current_user: dict = Depends(get_current_user)):
+async def get_workspace(project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     project = _first_row(
-        db.table("projects")
+        await db.table("projects")
         .select("id")
         .eq("id", project_id)
         .limit(1)
@@ -42,7 +42,7 @@ async def get_workspace(project_id: str, current_user: dict = Depends(get_curren
         raise HTTPException(status_code=404, detail="Project not found")
 
     membership = _first_row(
-        db.table("project_members")
+        await db.table("project_members")
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", current_user["user_id"])
@@ -53,7 +53,7 @@ async def get_workspace(project_id: str, current_user: dict = Depends(get_curren
         raise HTTPException(status_code=403, detail="You are not a member of this project")
 
     workspace = _first_row(
-        db.table("project_workspaces")
+        await db.table("project_workspaces")
         .select("*")
         .eq("project_id", project_id)
         .limit(1)
@@ -66,9 +66,9 @@ async def get_workspace(project_id: str, current_user: dict = Depends(get_curren
 
 
 @router.get("/{project_id}/notes")
-async def get_personal_notes(project_id: str, current_user: dict = Depends(get_current_user)):
+async def get_personal_notes(project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     membership = _first_row(
-        db.table("project_members")
+        await db.table("project_members")
         .select("personal_notes")
         .eq("project_id", project_id)
         .eq("user_id", current_user["user_id"])
@@ -82,9 +82,9 @@ async def get_personal_notes(project_id: str, current_user: dict = Depends(get_c
 
 
 @router.patch("/{project_id}/notes")
-async def update_personal_notes(project_id: str, body: PersonalNotesRequest, current_user: dict = Depends(get_current_user)):
+async def update_personal_notes(project_id: str, body: PersonalNotesRequest, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     membership = _first_row(
-        db.table("project_members")
+        await db.table("project_members")
         .select("personal_notes")
         .eq("project_id", project_id)
         .eq("user_id", current_user["user_id"])
@@ -95,7 +95,7 @@ async def update_personal_notes(project_id: str, body: PersonalNotesRequest, cur
         raise HTTPException(status_code=403, detail="You are not a member of this project")
 
     update_result = (
-        db.table("project_members")
+        await db.table("project_members")
         .update({"personal_notes": body.personal_notes})
         .eq("project_id", project_id)
         .eq("user_id", current_user["user_id"])
@@ -112,9 +112,11 @@ async def update_workspace(
     project_id: str,
     request: UpdateWorkspaceRequest,
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
+    
     project = _first_row(
-        db.table("projects")
+        await db.table("projects")
         .select("id, leader_id")
         .eq("id", project_id)
         .limit(1)
@@ -124,7 +126,7 @@ async def update_workspace(
         raise HTTPException(status_code=404, detail="Project not found")
 
     if project.get("leader_id") != current_user["user_id"]:
-        member_res = db.table("project_members").select("role, can_review").eq("project_id", project_id).eq("user_id", current_user["user_id"]).maybe_single().execute()
+        member_res = await db.table("project_members").select("role, can_review").eq("project_id", project_id).eq("user_id", current_user["user_id"]).maybe_single().execute()
         member_data = member_res.data or {}
         if not (member_data.get("role") == "admin" or member_data.get("can_review")):
             raise HTTPException(status_code=403, detail="Only the project leader or an admin can update the workspace")
@@ -132,10 +134,10 @@ async def update_workspace(
     update_payload = request.dict(exclude_none=True)
     update_payload["updated_at"] = datetime.now(timezone.utc).isoformat()
 
-    db.table("project_workspaces").update(update_payload).eq("project_id", project_id).execute()
+    await db.table("project_workspaces").update(update_payload).eq("project_id", project_id).execute()
 
     workspace = _first_row(
-        db.table("project_workspaces")
+        await db.table("project_workspaces")
         .select("*")
         .eq("project_id", project_id)
         .limit(1)
@@ -153,3 +155,9 @@ async def get_workspace_tags(project_type: str):
         "project_type": project_type,
         "tags": get_tags_for_type(project_type),
     }
+
+
+
+
+
+

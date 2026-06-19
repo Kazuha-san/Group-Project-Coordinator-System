@@ -18,10 +18,10 @@ from pydantic import BaseModel, Field
 
 from app.core.auth import get_current_user
 from app.core.limiter import limiter
-from app.core.gmail import _send_gmail_notification
+
 from app.core.memory import update_realtime_event
 from app.core.notifications import send_notification, send_notification_to_leader
-from app.core.supabase import db
+from app.core.database import get_db
 
 router = APIRouter()
 
@@ -64,9 +64,9 @@ class TaskSubmissionRequest(BaseModel):
     proof_of_work: str = Field(min_length=1, max_length=5000) # links, paths, etc.
 
 
-def _get_task_with_project(task_id: str):
+async def _get_task_with_project(task_id: str, db):
     task_result = (
-        db.table("tasks")
+        await db.table("tasks")
         .select("id, title, assigned_to, project_id, status")
         .eq("id", task_id)
         .maybe_single()
@@ -77,7 +77,7 @@ def _get_task_with_project(task_id: str):
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found")
 
     project_result = (
-        db.table("projects")
+        await db.table("projects")
         .select("leader_id")
         .eq("id", task.get("project_id"))
         .maybe_single()
@@ -86,17 +86,9 @@ def _get_task_with_project(task_id: str):
     return task, project_result.data or {}
 
 
-def _ensure_can_update_task(task: dict, project: dict, current_user: dict):
-    current_user_id = current_user["user_id"]
-    if task.get("assigned_to") != current_user_id and project.get("leader_id") != current_user_id:
-        raise HTTPException(status_code=403, detail="You do not have permission to update this task")
-
-
-# ── Routes ────────────────────────────────────────────────────────────────────
-
-def _ensure_project_member(project_id: str, user_id: str) -> None:
+async def _ensure_project_member(project_id: str, user_id: str, db) -> None:
     result = (
-        db.table("project_members")
+        await db.table("project_members")
         .select("role")
         .eq("project_id", project_id)
         .eq("user_id", user_id)
@@ -110,11 +102,11 @@ def _ensure_project_member(project_id: str, user_id: str) -> None:
 
 @router.get("/project/{project_id}")
 @limiter.limit("60/minute")
-async def get_project_tasks(request: Request, project_id: str, current_user: dict = Depends(get_current_user)):
+async def get_project_tasks(request: Request, project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     """Fetch all tasks for a given project."""
-    _ensure_project_member(project_id, current_user["user_id"])
+    await _ensure_project_member(project_id, current_user["user_id"], db)
     tasks_res = (
-        db.table("tasks")
+        await db.table("tasks")
         .select("*, users(id, name, avatar_url)")
         .eq("project_id", project_id)
         .order("created_at", desc=False)
@@ -126,14 +118,14 @@ async def get_project_tasks(request: Request, project_id: str, current_user: dic
 
 @router.post("/create")
 @limiter.limit("20/minute")
-async def create_task(request: Request, body: CreateTaskRequest, current_user: dict = Depends(get_current_user)):
+async def create_task(request: Request, body: CreateTaskRequest, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     """
     Insert a new task into Supabase (status='todo') and send a Gmail
     notification to the assigned user.
     """
     # 1. Check authorization: user must be leader OR admin OR have can_review=true
     project_result = (
-        db.table("projects")
+        await db.table("projects")
         .select("leader_id")
         .eq("id", body.project_id)
         .maybe_single()
@@ -143,7 +135,7 @@ async def create_task(request: Request, body: CreateTaskRequest, current_user: d
     leader_id = project.get("leader_id")
     
     member_row = (
-        db.table("project_members")
+        await db.table("project_members")
         .select("role, can_review")
         .eq("project_id", body.project_id)
         .eq("user_id", current_user["user_id"])
@@ -159,7 +151,7 @@ async def create_task(request: Request, body: CreateTaskRequest, current_user: d
 
     # 2. Insert task
     task_id = str(uuid.uuid4())
-    insert_result = db.table("tasks").insert({
+    insert_result = await db.table("tasks").insert({
         "id":          task_id,
         "project_id":  body.project_id,
         "assigned_to": body.assigned_to,
@@ -180,7 +172,7 @@ async def create_task(request: Request, body: CreateTaskRequest, current_user: d
 
     # 3. Fetch assigned user
     user_result = (
-        db.table("users")
+        await db.table("users")
         .select("name, email")
         .eq("id", body.assigned_to)
         .maybe_single()
@@ -190,7 +182,7 @@ async def create_task(request: Request, body: CreateTaskRequest, current_user: d
 
     # 4. Fetch project name
     project_result = (
-        db.table("projects")
+        await db.table("projects")
         .select("name")
         .eq("id", body.project_id)
         .maybe_single()
@@ -208,36 +200,23 @@ async def create_task(request: Request, body: CreateTaskRequest, current_user: d
         link=f"/project/{body.project_id}/team/tasks",
     ))
 
-    if user.get("email"):
-        asyncio.create_task(_send_gmail_notification(
-            to_email=user["email"],
-            name=user.get("name", "Team Member"),
-            title=body.title,
-            description=body.description or "",
-            due_date=body.due_date,
-            project_name=project_name,
-        ))
-
-    asyncio.create_task(update_realtime_event(
-        project_id=body.project_id,
-        event={
-            "type": "task_created",
-            "data": {
-                "task_id": task_id,
-                "title": body.title,
-                "assigned_to": user.get('name', 'Unknown')
-            },
-            "triggered_by": current_user.get('email', 'User'),
-            "timestamp": datetime.now(timezone.utc).isoformat()
-        }
-    ))
+    asyncio.create_task(update_realtime_event(project_id=body.project_id, event={
+        "type": "task_created",
+        "data": {
+            "task_id": task_id,
+            "title": body.title,
+            "assigned_to": user.get('name', 'Unknown')
+        },
+        "triggered_by": current_user.get('email', 'User'),
+        "timestamp": datetime.now(timezone.utc).isoformat()
+    }))
 
     # Generate AI review checklist asynchronously (non-blocking)
     # Passes workspace context so checklist reflects tech stack.
     try:
         from app.agents.review_agent import generate_review_checklist
         workspace_res = (
-            db.table("project_workspaces")
+            await db.table("project_workspaces")
             .select("tech_stack, constraints, deliverables")
             .eq("project_id", body.project_id)
             .maybe_single()
@@ -258,10 +237,13 @@ async def update_task(
     task_id: str,
     body: UpdateTaskRequest,
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
     """Update editable details for an existing task."""
-    task, project = _get_task_with_project(task_id)
-    _ensure_can_update_task(task, project, current_user)
+    task, project = await _get_task_with_project(task_id, db)
+    current_user_id = current_user["user_id"]
+    if task.get("assigned_to") != current_user_id and project.get("leader_id") != current_user_id:
+        raise HTTPException(status_code=403, detail="You do not have permission to update this task")
 
     updates = body.dict(exclude_unset=True)
     # Filter out explicitly-set None values so clients can omit fields
@@ -270,7 +252,7 @@ async def update_task(
         raise HTTPException(status_code=400, detail="No task updates were provided")
 
     result = (
-        db.table("tasks")
+        await db.table("tasks")
         .update(updates)
         .eq("id", task_id)
         .execute()
@@ -289,6 +271,7 @@ async def update_task_status(
     task_id: str,
     body: UpdateStatusRequest,
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
     """Update the status of an existing task."""
     valid_statuses = {"todo", "in_progress", "in_review", "done"}
@@ -298,8 +281,10 @@ async def update_task_status(
             detail=f"Invalid status '{body.status}'. Must be one of: {', '.join(valid_statuses)}",
         )
 
-    task, project = _get_task_with_project(task_id)
-    _ensure_can_update_task(task, project, current_user)
+    task, project = await _get_task_with_project(task_id, db)
+    current_user_id = current_user["user_id"]
+    if task.get("assigned_to") != current_user_id and project.get("leader_id") != current_user_id:
+        raise HTTPException(status_code=403, detail="You do not have permission to update this task")
     
     current_status = task.get("status", "")
     # State machine: in_review → done is BLOCKED via this endpoint.
@@ -324,7 +309,7 @@ async def update_task_status(
     member = {}  # Initialize safely before the if block
 
     result = (
-        db.table("tasks")
+        await db.table("tasks")
         .update({"status": body.status})
         .eq("id", task_id)
         .execute()
@@ -332,7 +317,7 @@ async def update_task_status(
 
     if body.status == "done" and not was_done:
         member_result = (
-            db.table("users")
+            await db.table("users")
             .select("name, email")
             .eq("id", current_user["user_id"])
             .maybe_single()
@@ -373,9 +358,10 @@ async def submit_for_review(
     task_id: str,
     body: TaskSubmissionRequest,
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
     """Assignee submits a completion report. Task moves to in_review."""
-    task, project = _get_task_with_project(task_id)
+    task, project = await _get_task_with_project(task_id, db)
 
     if task.get("assigned_to") != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="Only the assigned user can submit this task.")
@@ -388,7 +374,7 @@ async def submit_for_review(
 
     # Get current attempt number (count existing completions for this task)
     existing = (
-        db.table("task_completions")
+        await db.table("task_completions")
         .select("id")
         .eq("task_id", task_id)
         .execute()
@@ -398,7 +384,7 @@ async def submit_for_review(
     now = datetime.now(timezone.utc).isoformat()
 
     # Insert completion row
-    completion_result = db.table("task_completions").insert({
+    completion_result = await db.table("task_completions").insert({
         "task_id": task_id,
         "project_id": task["project_id"],
         "submitted_by": current_user["user_id"],
@@ -416,7 +402,7 @@ async def submit_for_review(
     completion = completion_result.data[0]
 
     # Move task to in_review
-    db.table("tasks").update({
+    await db.table("tasks").update({
         "status": "in_review",
         "last_rejection_reason": None,   # clear any previous rejection
         "correction_deadline": None,     # clear previous correction deadline
@@ -424,7 +410,7 @@ async def submit_for_review(
 
     # Notify all reviewers (leader + members with can_review=true)
     members_res = (
-        db.table("project_members")
+        await db.table("project_members")
         .select("user_id, role, can_review")
         .eq("project_id", task["project_id"])
         .execute()
@@ -436,7 +422,7 @@ async def submit_for_review(
     # Don't notify the submitter even if they have review rights
     reviewer_ids = [rid for rid in reviewer_ids if rid != current_user["user_id"]]
 
-    submitter_res = db.table("users").select("name").eq("id", current_user["user_id"]).maybe_single().execute()
+    submitter_res = await db.table("users").select("name").eq("id", current_user["user_id"]).maybe_single().execute()
     submitter_name = (submitter_res.data or {}).get("name", "A team member")
     task_title = task.get("title", "a task")
 
@@ -478,6 +464,7 @@ async def submit_task_report(
     task_id: str,
     body: 'TaskReportRequest',
     current_user: dict = Depends(get_current_user),
+    db = Depends(get_db),
 ):
     """Submit a task completion report (description + files)."""
     # Import here to avoid forward-reference issues with Pydantic type
@@ -487,7 +474,7 @@ async def submit_task_report(
         description: Optional[str] = Field(default="", max_length=5000)
         files: Optional[list[dict]] = Field(default_factory=list)
 
-    task, project = _get_task_with_project(task_id)
+    task, project = await _get_task_with_project(task_id, db)
 
     # Only the assigned user can submit the completion report for now
     if task.get("assigned_to") != current_user["user_id"]:
@@ -504,8 +491,8 @@ async def submit_task_report(
         "description": body.description,
         "files": body.files,
     }
-
-    res = db.table("task_reports").insert(insert_payload).execute()
+    
+    res = await db.table("task_reports").insert(insert_payload).execute()
     if not res.data:
         raise HTTPException(status_code=500, detail="Failed to save task report")
 
@@ -522,17 +509,16 @@ async def submit_task_report(
 
 
 @router.get("/{task_id}/reports")
-@limiter.limit("60/minute")
-async def get_task_reports(request: Request, task_id: str, current_user: dict = Depends(get_current_user)):
+async def get_task_reports(request: Request, task_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     """Return all reports submitted for a task. Restricted to project leader or assignee."""
-    task, project = _get_task_with_project(task_id)
+    task, project = await _get_task_with_project(task_id, db)
     leader_id = project.get("leader_id")
 
     if current_user["user_id"] != leader_id and current_user["user_id"] != task.get("assigned_to"):
         raise HTTPException(status_code=403, detail="You are not allowed to view reports for this task")
 
     res = (
-        db.table("task_reports")
+        await db.table("task_reports")
         .select("id, task_id, project_id, submitted_by, submitted_at, description, files")
         .eq("task_id", task_id)
         .order("submitted_at", desc=True)

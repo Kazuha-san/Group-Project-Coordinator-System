@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo, useCallback } from 'react'
 import { useNavigate, useLocation, useParams } from 'react-router-dom'
 import UserDropdown from '@/components/common/UserDropdown'
 import Notifications from '@/components/common/Notifications'
@@ -10,7 +10,7 @@ import { useApp } from '@/contexts/AppContext'
 
 export default function DashboardLayout({ children, title = 'Nexus', navItems = [], projectName = '', headerActions = null }) {
   const { user: currentUser, unreadWhisperCount, unreadInboxCount, fetchInbox, tokenUsage } = useApp()
-  const safeUser = currentUser || { initials: '??', name: 'Team Member', role: 'Member' }
+  const safeUser = useMemo(() => currentUser || { initials: '??', name: 'Team Member', role: 'Member' }, [currentUser])
   const navigate = useNavigate()
   const location = useLocation()
   const { projectId } = useParams()
@@ -32,22 +32,34 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
 
   useEffect(() => {
     fetchInbox()
-    const interval = setInterval(fetchInbox, 60000)
+    const interval = setInterval(fetchInbox, 120000)
     return () => clearInterval(interval)
   }, [fetchInbox])
+
+  // Memoize handlers to prevent unnecessary re-renders of child components
+  const handleToggleCollapse = useCallback(() => setCollapsed(c => !c), [])
+  const handleSidebarClose = useCallback(() => setSidebarOpen(false), [])
+  const handleNavClick = useCallback((path) => {
+    navigate(path)
+    setSidebarOpen(false)
+  }, [navigate])
+
+  // Memoize the sidebar width class to avoid recalculation
+  const sidebarWidthClass = useMemo(() => collapsed ? 'w-[72px]' : 'w-[280px]', [collapsed])
+  const contentMarginClass = useMemo(() => collapsed ? 'md:ml-[72px]' : 'md:ml-[280px]', [collapsed])
 
   return (
     <div className="bg-[#faf8ff] text-[#131b2e] font-sans min-h-screen overflow-x-hidden flex">
       {/* Mobile overlay */}
       {sidebarOpen && (
-        <div className="fixed inset-0 bg-black/40 z-30 md:hidden" onClick={() => setSidebarOpen(false)} />
+        <div className="fixed inset-0 bg-black/40 z-30 md:hidden" onClick={handleSidebarClose} />
       )}
 
       {/* Sidebar */}
-      <aside className={`fixed left-0 top-0 h-full ${collapsed ? 'w-[72px]' : 'w-[280px]'} bg-white border-r border-[#c7c4d8] flex flex-col pt-6 pb-2 z-40 transition-all duration-300
+      <aside className={`fixed left-0 top-0 h-full ${sidebarWidthClass} bg-white border-r border-[#c7c4d8] flex flex-col pt-6 pb-2 z-40 transition-all duration-300
         ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0`}>
         {/* Logo */}
-        <div className={`${collapsed ? 'justify-center px-0' : 'px-6'} mb-6 flex items-center gap-3`}>
+          <div className={`${collapsed ? 'justify-center px-0' : 'px-6'} mb-6 flex items-center gap-3`}>
           <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-white/70 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.08)] flex items-center justify-center">
             <img src="/nexus-logo.png" alt="Nexus" className="h-full w-full object-contain" />
           </div>
@@ -77,7 +89,7 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
             return (
               <button
                 key={item.path}
-                onClick={() => { navigate(item.path); setSidebarOpen(false) }}
+                onClick={() => handleNavClick(item.path)}
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium transition-all duration-200 border-l-4
                   ${active
                     ? 'bg-[#e2e7ff] text-[#3525cd] border-[#3525cd] font-bold'
@@ -119,14 +131,14 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
       </aside>
 
       {/* Main Content */}
-      <div className={`flex-1 flex flex-col h-full overflow-hidden ${collapsed ? 'md:ml-[72px]' : 'md:ml-[280px]'}`}>
+      <div className={`flex-1 flex flex-col h-full overflow-hidden ${contentMarginClass}`}>
         {/* Top Bar */}
         <header className="bg-white border-b border-[#c7c4d8] flex justify-between items-center px-4 md:px-8 h-16 z-10 shrink-0">
           <div className="flex items-center gap-4">
             <button className="md:hidden p-2 text-[#464555] hover:bg-[#eaedff] rounded-lg" onClick={() => setSidebarOpen(true)}>
               <span className="material-symbols-outlined">menu</span>
             </button>
-            <button className="hidden md:inline-flex p-2 text-[#464555] hover:bg-[#eaedff] rounded-lg" onClick={() => setCollapsed(c => !c)} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+            <button className="hidden md:inline-flex p-2 text-[#464555] hover:bg-[#eaedff] rounded-lg" onClick={handleToggleCollapse} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
               <span className="material-symbols-outlined">{collapsed ? 'chevron_right' : 'chevron_left'}</span>
             </button>
             <h2 className="font-bold text-lg text-[#131b2e] hidden sm:block">{title}</h2>

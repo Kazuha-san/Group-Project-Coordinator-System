@@ -1,5 +1,5 @@
 import os
-from app.core.supabase import db
+from app.core.supabase import get_supabase_client
 from datetime import datetime, timezone
 from fastapi import HTTPException
 from typing import Dict, Any, Optional
@@ -28,14 +28,15 @@ def _today_key() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
-def get_usage(user_id: str) -> Dict[str, Any]:
+async def get_usage(user_id: str) -> Dict[str, Any]:
     """
     Return today's call counts for every tracked agent.
     Returns a dict: { agent_name: { used: int, limit: int, remaining: int } }
     """
+    db = get_supabase_client()
     today = _today_key()
     try:
-        result = (
+        result = await (
             db.table("user_ai_usage")
             .select("*")
             .eq("user_id", user_id)
@@ -59,7 +60,7 @@ def get_usage(user_id: str) -> Dict[str, Any]:
     return result
 
 
-def check_and_increment(user_id: str, agent_name: str) -> None:
+async def check_and_increment(user_id: str, agent_name: str) -> None:
     """
     Gate + increment a member agent call.
     - No-ops outside production.
@@ -74,11 +75,12 @@ def check_and_increment(user_id: str, agent_name: str) -> None:
         # Agent not tracked — allow freely
         return
 
+    db = get_supabase_client()
     today = _today_key()
 
     # Fetch current count
     try:
-        result = (
+        result = await (
             db.table("user_ai_usage")
             .select("call_count")
             .eq("user_id", user_id)
@@ -100,7 +102,7 @@ def check_and_increment(user_id: str, agent_name: str) -> None:
         )
 
     # Upsert incremented count
-    db.table("user_ai_usage").upsert(
+    await db.table("user_ai_usage").upsert(
         {
             "user_id": user_id,
             "agent_name": agent_name,
@@ -113,15 +115,16 @@ def check_and_increment(user_id: str, agent_name: str) -> None:
 
 # ── Cooldown helpers (unchanged behaviour) ────────────────────────────────────
 
-def check_cooldown(user_id: str, agent_name: str) -> None:
+async def check_cooldown(user_id: str, agent_name: str) -> None:
     if ENV != "production":
         return
     if agent_name not in AGENT_COOLDOWNS_SECONDS:
         return
 
+    db = get_supabase_client()
     cooldown = AGENT_COOLDOWNS_SECONDS[agent_name]
     try:
-        result = (
+        result = await (
             db.table("agent_cooldowns")
             .select("*")
             .eq("user_id", user_id)
@@ -148,8 +151,9 @@ def check_cooldown(user_id: str, agent_name: str) -> None:
             )
 
 
-def update_cooldown(user_id: str, agent_name: str, project_id: Optional[str] = None) -> None:
-    db.table("agent_cooldowns").upsert(
+async def update_cooldown(user_id: str, agent_name: str, project_id: Optional[str] = None) -> None:
+    db = get_supabase_client()
+    await db.table("agent_cooldowns").upsert(
         {
             "user_id": user_id,
             "agent_name": agent_name,
@@ -161,7 +165,7 @@ def update_cooldown(user_id: str, agent_name: str, project_id: Optional[str] = N
 
 
 # ── Legacy shim so old call sites don't crash before they're updated ──────────
-def check_and_deduct(user_id: str, agent_name: str, role: str) -> None:
+async def check_and_deduct(user_id: str, agent_name: str, role: str) -> None:
     """Deprecated — routes now call check_and_increment directly."""
     # Map old agent names to new ones
     _name_map = {
@@ -173,14 +177,15 @@ def check_and_deduct(user_id: str, agent_name: str, role: str) -> None:
     }
     new_name = _name_map.get(agent_name, agent_name)
     if new_name:
-        check_and_increment(user_id, new_name)
+        await check_and_increment(user_id, new_name)
 
 
-def get_or_create_wallet(user_id: str, role: str) -> Dict[str, Any]:
+async def get_or_create_wallet(user_id: str, role: str) -> Dict[str, Any]:
     """Legacy shim — returns usage shaped like the old wallet for the token endpoint."""
-    usage = get_usage(user_id)
+    usage = await get_usage(user_id)
     return {
         "user_id": user_id,
         "usage": usage,
         "last_refreshed_at": datetime.now(timezone.utc).isoformat(),
     }
+
