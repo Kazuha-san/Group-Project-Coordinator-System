@@ -26,6 +26,14 @@ from app.core.notifications import send_notification_to_team
 logger = logging.getLogger(__name__)
 
 
+def _strip_fences(text: str) -> str:
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = cleaned.rsplit("```", 1)[0].strip()
+    return cleaned
+
+
 def _parse_datetime(value: str | None):
     if not value:
         return None
@@ -414,67 +422,6 @@ def _fallback_leader_task_summaries(tasks: List[dict], member_names: dict) -> Li
     return [_leader_task_summary_for_task(task, member_names) for task in tasks]
 
 
-def _parse_member_task_summaries(raw: str, tasks: List[dict]) -> List[dict]:
-    try:
-        parsed = json.loads(_strip_fences(raw))
-        items = parsed.get("tasks", []) if isinstance(parsed, dict) else []
-    except Exception:
-        return _fallback_member_task_summaries(tasks)
-
-    task_by_id = {str(task.get("id")): task for task in tasks}
-    task_by_title = {(task.get("title") or "").strip().lower(): task for task in tasks}
-    summaries = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        task = task_by_id.get(str(item.get("task_id"))) or task_by_title.get((item.get("title") or "").strip().lower())
-        if not task:
-            continue
-        summaries.append({
-            "task_id": task.get("id"),
-            "title": task.get("title") or item.get("title") or "Untitled task",
-            "summary": item.get("summary") or task.get("description") or "No summary available yet.",
-            "status": item.get("status") or "No status was generated for this task yet.",
-        })
-
-    return summaries or _fallback_member_task_summaries(tasks)
-
-
-def _parse_leader_task_summaries(raw: str, tasks: List[dict], member_names: dict) -> List[dict]:
-    try:
-        parsed = json.loads(_strip_fences(raw))
-        items = parsed.get("tasks", []) if isinstance(parsed, dict) else []
-    except Exception:
-        return _fallback_leader_task_summaries(tasks, member_names)
-
-    task_by_id = {str(task.get("id")): task for task in tasks}
-    task_by_title = {(task.get("title") or "").strip().lower(): task for task in tasks}
-    summaries = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        task = task_by_id.get(str(item.get("task_id"))) or task_by_title.get((item.get("title") or "").strip().lower())
-        if not task:
-            continue
-        assignee = item.get("assignee") or member_names.get(task.get("assigned_to"), "Unassigned")
-        fallback = _leader_task_summary_for_task(task, member_names)
-        summary = item.get("summary") or fallback["summary"]
-        status = item.get("status") or fallback["status"]
-        task_description = (task.get("description") or "").strip().lower()
-        if _is_placeholder_task_text(task_description) and task_description and task_description in summary.lower():
-            summary = fallback["summary"]
-            status = fallback["status"]
-        summaries.append({
-            "task_id": task.get("id"),
-            "title": task.get("title") or item.get("title") or "Untitled task",
-            "assignee": assignee,
-            "summary": summary,
-            "status": status,
-        })
-
-    return summaries or _fallback_leader_task_summaries(tasks, member_names)
-
-
 async def run_summary_agent(project_id: str, summary_type: str = "leader", user_id: str | None = None) -> dict:
     logger.info("SUMMARY AGENT - %s", summary_type)
     db = get_supabase_client()
@@ -685,16 +632,17 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
             except Exception:
                 reports_map = {}
 
-            response = await client.aio.models.generate_content(
-                model=FLASH_MODEL,
-                contents=_build_leader_task_summary_prompt(project, all_tasks, member_names, reports_map),
-                config=flash_config,
+            task_summaries = await groq_generate_json_with_backup(
+                primary_model=GROQ_STRONG_MODEL,
+                system="You are an intelligent project management assistant. Always respond with valid JSON only.",
+                user=_build_leader_task_summary_prompt(project, all_tasks, member_names, reports_map),
+                fallback=_fallback_leader_task_summaries(all_tasks, member_names),
             )
-            task_summaries = _parse_leader_task_summaries(
-                getattr(response, "text", getattr(response, "content", "")),
-                all_tasks,
-                member_names,
-            )
+            # groq_generate_json_with_backup returns the fallback directly on error, but we need parsed list
+            if isinstance(task_summaries, dict) and "tasks" in task_summaries:
+                task_summaries = task_summaries["tasks"]
+            elif not isinstance(task_summaries, list):
+                task_summaries = _fallback_leader_task_summaries(all_tasks, member_names)
         except Exception as exc:
             logger.warning("Gemini leader task summary call failed, using deterministic task summaries: %s", exc)
             task_summaries = _fallback_leader_task_summaries(all_tasks, member_names)
