@@ -303,10 +303,13 @@ export default function TimelineWorkspace() {
           <h2 className="text-3xl font-bold text-[#131b2e]">Project Timeline</h2>
           <p className="text-base text-[#515f74] mt-1">{timelineData?.project?.name || project?.name || 'Current project'} timeline, task dates, and milestone record.</p>
         </div>
-        <button onClick={handleRefreshTimeline} disabled={loading || cooldownRemaining > 0} className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
-          <span className={`material-symbols-outlined text-lg ${loading ? 'animate-spin' : ''}`}>{loading ? 'progress_activity' : 'sync'}</span>
-          {loading ? 'Refreshing...' : (cooldownRemaining > 0 ? formatCooldown(cooldownRemaining) : 'Refresh Insights')}
-        </button>
+        <div className="flex flex-col items-end gap-1">
+          <button onClick={handleRefreshTimeline} disabled={loading || cooldownRemaining > 0} className="bg-[#3525cd] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-[#4f46e5] transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
+            <span className={`material-symbols-outlined text-lg ${loading ? 'animate-spin' : ''}`}>{loading ? 'progress_activity' : 'sync'}</span>
+            {loading ? 'Refreshing...' : (cooldownRemaining > 0 ? formatCooldown(cooldownRemaining) : 'Refresh')}
+          </button>
+          <div className="text-[10px] text-[#9ca3af]">Only press during errors or failed loads</div>
+        </div>
       </div>
 
       <section className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm p-6 overflow-hidden">

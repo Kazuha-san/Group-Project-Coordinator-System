@@ -65,7 +65,7 @@ def get_current_user(
 
     if token == "mock-token" and ENV != "production":
         return {
-            "user_id": "00000000-0000-0000-0000-000000000000",
+            "user_id": "3357944e-0ac1-43a5-a5e9-b1467dd0a708",
             "email": "dev@nexus.local"
         }
 

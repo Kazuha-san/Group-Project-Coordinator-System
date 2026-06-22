@@ -10,10 +10,12 @@ import { useApp } from '@/contexts/AppContext'
  *   <Route path="/projects" element={<ProtectedRoute><ProjectView /></ProtectedRoute>} />
  */
 export default function ProtectedRoute({ children }) {
-  const { isLoggedIn, authLoading } = useApp()
+  const { isLoggedIn, authLoading, readyToRoute, needsAccountSetup, setupEmail } = useApp()
 
-  // Only block rendering if we don't have a user yet
-  if (authLoading && !isLoggedIn) {
+
+
+  // Block rendering until profile sync and session state are fully resolved.
+  if (!readyToRoute || authLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#0B0F19]">
         <div className="flex flex-col items-center gap-3">
@@ -22,6 +24,12 @@ export default function ProtectedRoute({ children }) {
         </div>
       </div>
     )
+  }
+
+  // If account setup is required, redirect to the signup flow instead of rendering protected content.
+  if (needsAccountSetup && isLoggedIn) {
+    const emailParam = setupEmail ? `&email=${encodeURIComponent(setupEmail)}` : ''
+    return <Navigate to={`/signup?setup=1${emailParam}`} replace />
   }
 
   if (!isLoggedIn) {

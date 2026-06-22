@@ -14,6 +14,7 @@ from datetime import date, datetime, timezone
 import logging
 from typing import Any, Dict, List
 
+from app.core.db_utils import maybe_single_data
 from app.core.project_utils import normalize_project_connectors
 from app.core.memory import get_project_memory, build_memory_context_string
 

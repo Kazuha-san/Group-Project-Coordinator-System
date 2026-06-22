@@ -4,8 +4,8 @@ import { createPortal } from 'react-dom'
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function getDotColor(tokenUsage) {
-  if (!tokenUsage || tokenUsage.role !== 'member' || !tokenUsage.usage) {
-    return '#1a6b3c' // dark green as fallback
+  if (!tokenUsage || !tokenUsage.usage) {
+    return '#d3f4e2' // light green as fallback
   }
 
   const agents = tokenUsage.usage

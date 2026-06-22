@@ -23,8 +23,27 @@ function ProviderIcon({ provider }) {
   )
 }
 
+function BackIcon({ className = '' }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <path d="M19 12H5" />
+      <path d="M12 19L5 12L12 5" />
+    </svg>
+  )
+}
+
 export default function LoginPage() {
-  const { login, oauthLogin, isLoggedIn, authLoading, needsAccountSetup } = useApp()
+  const { login, oauthLogin, isLoggedIn, authLoading, needsAccountSetup, readyToRoute } = useApp()
   const { showToast } = useToast()
   const navigate = useNavigate()
   const canvasRef = useRef(null)
@@ -39,11 +58,11 @@ export default function LoginPage() {
   const subtitle = 'Coordinate the project before it coordinates you.'
 
   useEffect(() => {
-    if (authLoading || needsAccountSetup) return
+    if (!readyToRoute || authLoading || needsAccountSetup) return
     if (isLoggedIn) {
       navigate('/projects', { replace: true })
     }
-  }, [authLoading, isLoggedIn, needsAccountSetup, navigate])
+  }, [readyToRoute, authLoading, isLoggedIn, needsAccountSetup, navigate])
 
   useEffect(() => {
     panelVisibleRef.current = panelVisible
@@ -288,7 +307,7 @@ export default function LoginPage() {
       if (res.ok && data.exists) {
         setShowPassword(true)
       } else {
-        showToast('No Nexus account found. Continue with Google to create one first.', 'error')
+        showToast('No Nexus account found. Continue with Google to create one.', 'error')
       }
     } catch (err) {
       showToast('Unable to check email. Try again later.', 'error')
@@ -385,7 +404,7 @@ export default function LoginPage() {
                 className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full bg-primary-fixed text-primary transition hover:bg-primary-fixed-dim focus:outline-none focus:ring-2 focus:ring-primary/30"
                 aria-label="Back to landing page"
               >
-                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_back</span>
+                <BackIcon className="h-5 w-5 text-primary" />
               </button>
 
               <div className="mb-6">

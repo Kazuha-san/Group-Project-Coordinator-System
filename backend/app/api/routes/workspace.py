@@ -12,6 +12,7 @@ from app.core.auth import get_current_user
 from app.core.limiter import limiter
 from app.core.database import get_db
 from app.core.tag_definitions import get_tags_for_type
+from app.core.db_utils import maybe_single_data
 from app.api.routes.projects import _first_row
 
 router = APIRouter()
@@ -127,7 +128,7 @@ async def update_workspace(
 
     if project.get("leader_id") != current_user["user_id"]:
         member_res = await db.table("project_members").select("role, can_review").eq("project_id", project_id).eq("user_id", current_user["user_id"]).maybe_single().execute()
-        member_data = member_res.data or {}
+        member_data = maybe_single_data(member_res) or {}
         if not (member_data.get("role") == "admin" or member_data.get("can_review")):
             raise HTTPException(status_code=403, detail="Only the project leader or an admin can update the workspace")
 
@@ -155,7 +156,6 @@ async def get_workspace_tags(project_type: str):
         "project_type": project_type,
         "tags": get_tags_for_type(project_type),
     }
-
 
 
 

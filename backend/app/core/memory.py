@@ -2,6 +2,7 @@ import asyncio
 from datetime import datetime, timezone
 import logging
 from typing import Dict, List, Any
+from app.core.db_utils import maybe_single_data
 
 
 async def _get_db():
@@ -115,7 +116,7 @@ async def rebuild_realtime_context(project_id: str) -> None:
         db_client = await _get_db()
         # Fetch everything needed
         project_res = await db_client.table('projects').select('*').eq('id', project_id).maybe_single().execute()
-        project = project_res.data or {}
+        project = maybe_single_data(project_res) or {}
         
         try:
             tasks_res = await db_client.table('tasks').select(
@@ -404,8 +405,9 @@ async def update_realtime_event(project_id: str, event: dict) -> None:
         # Recalculate health (simplified fetch of project deadline for expected rate)
         db_client = await _get_db()
         project_res = await db_client.table('projects').select('created_at, deadline').eq('id', project_id).maybe_single().execute()
-        if project_res.data:
-            expected_rate = _calculate_expected_rate(project_res.data)
+        project_row = maybe_single_data(project_res)
+        if project_row:
+            expected_rate = _calculate_expected_rate(project_row)
             realtime['project']['health'] = _calculate_health(
                 realtime['tasks'].get('completion_rate', 0.0),
                 expected_rate,
@@ -537,5 +539,4 @@ def build_memory_context_string(realtime: dict, periodic: dict) -> str:
         lines.append(f"Projected completion: {trends['projected_completion_date']} ({on_time})")
     
     return "\n".join(lines)
-
 

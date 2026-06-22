@@ -1,6 +1,6 @@
 const COOLDOWNS = {
   bottleneck: 20000,
-  summary: 30 * 60 * 1000, // 30 minutes for manual refresh
+  summary: 60 * 60 * 1000, // 60 minutes for manual refresh
   member_summary: 10 * 60 * 1000, // 10 minutes for manual refresh
   deadline: 20000,
   steps: 20000,

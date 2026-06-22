@@ -20,6 +20,7 @@ from app.core.groq_client import groq_generate_json_with_backup, GROQ_FAST_MODEL
 from app.core.supabase import get_supabase_client
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 from app.core.notifications import send_notification_to_leader
+from app.core.db_utils import maybe_single_data
 
 logger = logging.getLogger(__name__)
 
@@ -567,7 +568,7 @@ async def run_deadline_agent(project_id: str, notify: bool = False) -> dict:
     db = get_supabase_client()
 
     project_res = await db.table("projects").select("id, name, description, deadline, created_at").eq("id", project_id).maybe_single().execute()
-    project = project_res.data or {"id": project_id, "name": "Unknown", "deadline": None, "created_at": None}
+    project = maybe_single_data(project_res) or {"id": project_id, "name": "Unknown", "deadline": None, "created_at": None}
 
     # 0) Fetch project memory first
     memory = await get_project_memory(project_id)
@@ -608,7 +609,7 @@ async def run_deadline_agent(project_id: str, notify: bool = False) -> dict:
     if notify:
         try:
             prev = await db.table("ai_outputs").select("content").eq("project_id", project_id).eq("type", "timeline").order("created_at", desc=True).limit(1).maybe_single().execute()
-            prev_content = (prev.data or {}).get("content") if prev.data else {}
+            prev_content = (maybe_single_data(prev) or {}).get("content") if maybe_single_data(prev) else {}
             prev_check = (prev_content or {}).get("check") or {}
             prev_was_behind = bool(prev_check.get("is_behind"))
             prev_milestone_ids = {

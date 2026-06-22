@@ -506,10 +506,11 @@ async def create_project(request: Request, body: CreateProjectRequest, current_u
     if ENV == "production":
         existing_led = await db.table("projects").select("id", count="exact").eq("leader_id", leader_id).execute()
         led_count = getattr(existing_led, "count", None) or len(existing_led.data or [])
-        if led_count >= 1:
+        # Allow up to 2 projects per leader in production
+        if led_count >= 2:
             raise HTTPException(
                 status_code=403,
-                detail="You can only lead one project at a time. Delete your existing project to create a new one."
+                detail="You can only lead two projects at a time. Delete an existing project to create a new one."
             )
 
     # 1. Validate GitHub repo URL if provided

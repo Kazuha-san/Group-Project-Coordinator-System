@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from app.core.auth import get_current_user
 from app.core.database import get_db
 from app.core.gmail import _send_account_created_email, _send_account_deleted_email
+from app.core.db_utils import maybe_single_data
 
 
 router = APIRouter()
@@ -67,14 +68,14 @@ async def _find_user_profile(current_user: dict, db) -> dict | None:
     email = (current_user.get("email") or "").strip().lower()
 
     by_id = await db.table("users").select("*").eq("id", user_id).maybe_single().execute()
-    if by_id.data:
-        return by_id.data
+    if maybe_single_data(by_id):
+        return maybe_single_data(by_id)
 
     if not email:
         return None
 
     by_email = await db.table("users").select("*").eq("email", email).maybe_single().execute()
-    return by_email.data or None
+    return maybe_single_data(by_email) or None
 
 
 async def _save_user_profile(current_user: dict, updates: dict | None = None, db=None) -> dict:
@@ -226,7 +227,7 @@ class CheckEmailRequest(BaseModel):
 @router.post("/check-email")
 async def check_email(body: CheckEmailRequest, db = Depends(get_db)):
     result = await db.table("users").select("id").eq("email", body.email).maybe_single().execute()
-    exists = result.data is not None
+    exists = maybe_single_data(result) is not None
     return {"exists": exists}
 
 

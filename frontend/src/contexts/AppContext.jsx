@@ -23,8 +23,59 @@ const apiBase = API_BASE_URL
 const DEV_PROJECTS_KEY = 'nexus_dev_projects'
 const DEV_TASKS_KEY = 'nexus_dev_tasks'
 
+// Session persistence keys
+const SESSION_USER_KEY = 'nexus_session_user'
+const SESSION_DATA_KEY = 'nexus_session_data'
+const SESSION_LAST_ACTIVE_KEY = 'nexus_session_last_active'
+
 function isDevBypassSession() {
   return false
+}
+
+// Session persistence helpers
+function saveSessionToStorage(user, session) {
+  try {
+    if (user) {
+      localStorage.setItem(SESSION_USER_KEY, JSON.stringify(user))
+    }
+    if (session) {
+      localStorage.setItem(SESSION_DATA_KEY, JSON.stringify(session))
+    }
+    localStorage.setItem(SESSION_LAST_ACTIVE_KEY, Date.now().toString())
+  } catch (e) {
+    console.warn('Failed to save session to localStorage:', e)
+  }
+}
+
+function loadSessionFromStorage() {
+  try {
+    const userStr = localStorage.getItem(SESSION_USER_KEY)
+    const sessionStr = localStorage.getItem(SESSION_DATA_KEY)
+    const lastActive = localStorage.getItem(SESSION_LAST_ACTIVE_KEY)
+    
+    const user = userStr ? JSON.parse(userStr) : null
+    const session = sessionStr ? JSON.parse(sessionStr) : null
+    
+    return { user, session, lastActive: lastActive ? parseInt(lastActive) : null }
+  } catch (e) {
+    console.warn('Failed to load session from localStorage:', e)
+    return { user: null, session: null, lastActive: null }
+  }
+}
+
+function clearSessionFromStorage() {
+  try {
+    localStorage.removeItem(SESSION_USER_KEY)
+    localStorage.removeItem(SESSION_DATA_KEY)
+    localStorage.removeItem(SESSION_LAST_ACTIVE_KEY)
+  } catch (e) {
+    console.warn('Failed to clear session from localStorage:', e)
+  }
+}
+
+function isSessionStale(lastActive, maxAgeMs = 30 * 60 * 1000) {
+  // Session is stale if last active was more than 30 minutes ago
+  return !lastActive || (Date.now() - lastActive > maxAgeMs)
 }
 
 function readLocalJson(key, fallback) {
@@ -99,13 +150,30 @@ function normalizeProject(project, fallbackUser) {
 }
 
 function AppProvider({ children }) {
-  const syncedSessionRef = useRef('')
+  // Try to restore session from localStorage first (for instant restore on page load)
+  const restoredSession = loadSessionFromStorage()
+  const initialSessionStale = isSessionStale(restoredSession.lastActive)
+  const loadedFromStorage = !!restoredSession.user && !initialSessionStale
+  
   // ─── Auth State ──────────────────────────────────────────
-  const [user, setUser] = useState(null)
-  const [session, setSession] = useState(null)
-  const [isLoggedIn, setIsLoggedIn] = useState(false)
-  const [authLoading, setAuthLoading] = useState(true)
-  const [sessionResolved, setSessionResolved] = useState(false)
+  // Initialize from localStorage if session is not stale
+  const [user, setUser] = useState(initialSessionStale ? null : restoredSession.user)
+  const [session, setSession] = useState(initialSessionStale ? null : restoredSession.session)
+  const [isLoggedIn, setIsLoggedIn] = useState(!!restoredSession.user && !initialSessionStale)
+  const [authLoading, setAuthLoading] = useState(false) // Start as not loading since we have cached session
+  const [sessionResolved, setSessionResolved] = useState(!!restoredSession.user && !initialSessionStale)
+  const [profileResolved, setProfileResolved] = useState(!!restoredSession.user && !initialSessionStale)
+  const [readyToRoute, setReadyToRoute] = useState(!!restoredSession.user && !initialSessionStale)
+
+  // Track if we loaded from storage for conditional restore
+  const didLoadFromStorage = useRef(loadedFromStorage)
+  
+  // Ref to track current session for onAuthStateChange comparison
+  const currentSessionRef = useRef(session)
+
+  useEffect(() => {
+    setReadyToRoute(profileResolved)
+  }, [profileResolved])
   const [needsAccountSetup, setNeedsAccountSetup] = useState(false)
   const [setupEmail, setSetupEmail] = useState('')
   const [activeProjectId, setActiveProjectId] = useState(null)
@@ -1257,17 +1325,12 @@ function AppProvider({ children }) {
   }, [user?.id, session?.access_token])
 
   const syncUserProfile = async (sessionInstance) => {
+    setProfileResolved(false)
     try {
-      const syncKey = `${sessionInstance?.user?.id || ''}:${sessionInstance?.access_token || ''}`
-      if (syncKey && syncedSessionRef.current === syncKey) {
-        return
-      }
-      syncedSessionRef.current = syncKey
-
       const provider = sessionInstance?.user?.app_metadata?.provider || sessionInstance?.user?.identities?.[0]?.provider || ''
       const setupComplete = sessionInstance?.user?.user_metadata?.account_setup_complete === true
 
-      // Safety net user sync — capture response headers to detect newly-created users
+      // Call sync endpoint to ensure user exists in database
       const syncRes = await apiFetch(`${apiBase}/api/users/sync`, {
         method: 'POST',
         headers: {
@@ -1276,51 +1339,16 @@ function AppProvider({ children }) {
         },
       })
 
-      let syncedProfile = null
-      if (syncRes.ok) {
-        try {
-          syncedProfile = await syncRes.json()
-        } catch (_) {}
-      } else {
-        console.warn('Sync failed with status', syncRes.status, '— proceeding with current session state')
-      }
-
-      const wasCreated = syncRes?.ok && syncRes?.headers?.get && syncRes.headers.get('x-user-created') === 'true'
-
-      if (provider && provider !== 'email' && (wasCreated || !setupComplete)) {
+      const wasCreated = syncRes?.ok && syncRes?.headers?.get('x-user-created') === 'true'
+      const isOAuthProvider = provider && provider !== 'email'
+      
+      // Only OAuth users need setup if they're newly created or haven't completed setup
+      // Email users signup directly with password, so no setup needed
+      const requiresSetup = isOAuthProvider && (wasCreated || !setupComplete)
+      
+      if (requiresSetup) {
         setNeedsAccountSetup(true)
         setSetupEmail(sessionInstance?.user?.email || '')
-        setUser({
-          id: syncedProfile?.id || sessionInstance.user.id,
-          email: syncedProfile?.email || sessionInstance.user.email,
-          name: syncedProfile?.name || sessionInstance.user.email?.split('@')[0] || 'User',
-          username: syncedProfile?.name || sessionInstance.user.email?.split('@')[0] || 'User',
-          created_at: syncedProfile?.created_at || sessionInstance.user?.created_at || undefined,
-          role: 'member',
-        })
-        return
-      }
-
-      setNeedsAccountSetup(false)
-      setSetupEmail('')
-
-      // Fetch user profile
-      const res = await apiFetch(`${apiBase}/api/users/me`, {
-        headers: { 'Authorization': `Bearer ${sessionInstance.access_token}` },
-      })
-      if (res.ok) {
-        const profile = await res.json()
-        setUser({
-          id: profile.id || sessionInstance.user.id,
-          email: profile.email || sessionInstance.user.email,
-          name: profile.name || sessionInstance.user.email.split('@')[0],
-          username: profile.name || sessionInstance.user.email.split('@')[0],
-          github_username: profile.github_username,
-          avatar_url: profile.avatar_url,
-          created_at: profile.created_at,
-          role: profile.role || 'member',
-        })
-      } else {
         setUser({
           id: sessionInstance.user.id,
           email: sessionInstance.user.email,
@@ -1328,6 +1356,35 @@ function AppProvider({ children }) {
           username: sessionInstance.user.email?.split('@')[0] || 'User',
           role: 'member',
         })
+      } else {
+        setNeedsAccountSetup(false)
+        setSetupEmail('')
+
+        // Fetch user profile
+        const res = await apiFetch(`${apiBase}/api/users/me`, {
+          headers: { 'Authorization': `Bearer ${sessionInstance.access_token}` },
+        })
+        if (res.ok) {
+          const profile = await res.json()
+          setUser({
+            id: profile.id || sessionInstance.user.id,
+            email: profile.email || sessionInstance.user.email,
+            name: profile.name || sessionInstance.user.email.split('@')[0],
+            username: profile.name || sessionInstance.user.email.split('@')[0],
+            github_username: profile.github_username,
+            avatar_url: profile.avatar_url,
+            created_at: profile.created_at,
+            role: profile.role || 'member',
+          })
+        } else {
+          setUser({
+            id: sessionInstance.user.id,
+            email: sessionInstance.user.email,
+            name: sessionInstance.user.email?.split('@')[0] || 'User',
+            username: sessionInstance.user.email?.split('@')[0] || 'User',
+            role: 'member',
+          })
+        }
       }
     } catch (err) {
       console.error('Profile sync failed:', err)
@@ -1340,11 +1397,65 @@ function AppProvider({ children }) {
         username: sessionInstance.user.email?.split('@')[0] || 'User',
         role: 'member',
       })
+    } finally {
+      setProfileResolved(true)
     }
   }
 
   useEffect(() => {
+    // Track if component is still mounted to prevent state updates after unmount
+    let isMounted = true
+    let hasRestored = false
+    
     const restoreSession = async () => {
+      // Prevent multiple restore attempts
+      if (hasRestored) {
+        console.debug('restoreSession: already ran, skipping')
+        return
+      }
+      hasRestored = true
+      // If we already loaded valid session from localStorage, skip Supabase restore
+      if (didLoadFromStorage.current) {
+        console.debug('restoreSession: using cached session from localStorage')
+        // Still verify session with Supabase in background
+        try {
+          const { data: { session }, error } = await supabase.auth.getSession()
+          if (!isMounted) return
+          
+          if (error || !session) {
+            // Session expired, clear cache and let user re-auth
+            console.debug('restoreSession: cached session expired, clearing')
+            clearSessionFromStorage()
+            setUser(null)
+            setSession(null)
+            setIsLoggedIn(false)
+            setReadyToRoute(false)
+            setAuthLoading(false)
+            setSessionResolved(true)
+            setProfileResolved(true)
+            return
+          }
+          // Session still valid, sync profile
+          setSession(session)
+          setIsLoggedIn(true)
+          await syncUserProfile(session)
+        } catch (err) {
+          console.error('restoreSession: error verifying cached session', err)
+          if (!isMounted) return
+          clearSessionFromStorage()
+          setUser(null)
+          setSession(null)
+          setIsLoggedIn(false)
+        }
+        if (!isMounted) return
+        setAuthLoading(false)
+        setSessionResolved(true)
+        setProfileResolved(true)
+        return
+      }
+
+      // No valid cached session, do full restore from Supabase
+      console.debug('restoreSession: no cached session, restoring from Supabase')
       let currentSession = null
 
       try {
@@ -1352,10 +1463,34 @@ function AppProvider({ children }) {
         const search = window.location.search || ''
         const hasAuthParams = hash.includes('access_token') || hash.includes('refresh_token') || hash.includes('type=') ||
           search.includes('access_token') || search.includes('refresh_token') || search.includes('type=')
+        const hasAuthError = hash.includes('error=') || search.includes('error=')
 
-        if (hasAuthParams && typeof supabase.auth._getSessionFromURL === 'function') {
-          const result = await supabase.auth._getSessionFromURL()
-          currentSession = result?.data?.session || null
+        if (hasAuthParams || hasAuthError) {
+          let result = null
+
+          if (!hasAuthError) {
+            try {
+              if (typeof supabase.auth.getSessionFromUrl === 'function') {
+                result = await supabase.auth.getSessionFromUrl()
+              } else if (typeof supabase.auth._getSessionFromURL === 'function') {
+                result = await supabase.auth._getSessionFromURL()
+              } else {
+                console.warn('Supabase auth session restore is unavailable for this SDK version.')
+              }
+            } catch (err) {
+              console.error('Error restoring Supabase OAuth session from URL:', err)
+            }
+          } else {
+            console.warn('OAuth URL contained error parameters; skipping Supabase URL session restore.')
+          }
+
+          try {
+            currentSession = result?.data?.session || null
+          } catch (e) {
+            console.debug('restoreSession: result parsing error', e)
+            currentSession = null
+          }
+
           const cleanSearch = search.replace(/([?&])(access_token|refresh_token|expires_in|token_type|type|error_description|error)=.*?(?=&|$)/g, '$1')
             .replace(/([?&])$/, '')
           const cleanUrl = window.location.pathname + (cleanSearch ? `?${cleanSearch}` : '')
@@ -1384,38 +1519,135 @@ function AppProvider({ children }) {
 
       setSession(currentSession)
       setIsLoggedIn(!!currentSession)
+      setProfileResolved(false)
+      
       if (currentSession?.user) {
         await syncUserProfile(currentSession)
+      } else {
+        setProfileResolved(true)
       }
+      
       setAuthLoading(false)
       setSessionResolved(true)
     }
 
     restoreSession()
 
+    // Cleanup on unmount
+    return () => {
+      isMounted = false
+    }
+  }, [])
+
+  // ─── Separate effect for onAuthStateChange ─────────────────────────────────
+  // This runs once on mount and persists for the component lifetime
+  useEffect(() => {
+    // Track last synced session to prevent duplicate syncs
+    let lastSyncedUserId = null
+    let isSyncing = false
+
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, newSession) => {
-      setSession(newSession)
-      setIsLoggedIn(!!newSession)
-      setSessionResolved(true)
-      
-      // Don't re-sync profile on silent token refresh — that's what causes the blank flash
+      // Skip TOKEN_REFRESHED - it's just a token update, not a real auth change
       if (event === 'TOKEN_REFRESHED') {
-        setAuthLoading(false)  // ensure it's cleared
+        setSession(newSession)
+        setIsLoggedIn(!!newSession)
+        setAuthLoading(false)
         return
       }
-      
-      if (newSession?.user) {
-        syncUserProfile(newSession).finally(() => setAuthLoading(false))
-      } else {
+
+      // If same session we already have, skip everything
+      if (newSession?.user?.id === currentSessionRef.current?.user?.id && currentSessionRef.current?.user) {
+        return
+      }
+
+      setSession(newSession)
+      setIsLoggedIn(!!newSession)
+
+      // Only trigger profile sync if user actually changed (different user ID)
+      const currentUserId = newSession?.user?.id
+      const shouldSync = currentUserId && currentUserId !== lastSyncedUserId
+
+      if (currentUserId && shouldSync && !isSyncing) {
+        lastSyncedUserId = currentUserId
+        isSyncing = true
+        setSessionResolved(false)
+        setProfileResolved(false)
+        
+        syncUserProfile(newSession).then(() => {
+          isSyncing = false
+          setAuthLoading(false)
+          setSessionResolved(true)
+          setProfileResolved(true)
+        }).catch(err => {
+          isSyncing = false
+          console.error('Profile sync error:', err)
+          setAuthLoading(false)
+          setSessionResolved(true)
+          setProfileResolved(true)
+        })
+      } else if (!currentUserId) {
+        // User logged out
         setUser(null)
         setNeedsAccountSetup(false)
         setSetupEmail('')
+        clearSessionFromStorage()
+        setAuthLoading(false)
+        setSessionResolved(true)
+        setProfileResolved(true)
+      } else {
+        // Same user, just refresh the states
+        setSessionResolved(true)
+        setProfileResolved(true)
         setAuthLoading(false)
       }
     })
 
     return () => subscription.unsubscribe()
   }, [])
+
+  // ─── Session Persistence & Heartbeat ─────────────────────────────────
+  
+  // Keep session ref in sync for onAuthStateChange comparison
+  useEffect(() => {
+    currentSessionRef.current = session
+  }, [session])
+  
+  // Save session to localStorage whenever it updates
+  useEffect(() => {
+    if (user && session) {
+      saveSessionToStorage(user, session)
+    }
+  }, [user, session])
+
+  // Keep session alive with visibility API heartbeat
+  useEffect(() => {
+    if (!session) return
+    
+    const updateLastActive = () => {
+      localStorage.setItem(SESSION_LAST_ACTIVE_KEY, Date.now().toString())
+    }
+    
+    // Update last active on visibility change (tab switch back)
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        updateLastActive()
+      }
+    }
+    
+    // Also update periodically while tab is active
+    const heartbeatInterval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        updateLastActive()
+      }
+    }, 60000) // Every minute
+    
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      clearInterval(heartbeatInterval)
+    }
+  }, [session])
 
   useEffect(() => {
     if (!user?.id || !activeProjectId || isDevBypassSession()) return
@@ -1940,6 +2172,8 @@ function AppProvider({ children }) {
   dashboardStats,
   fetchProjectDashboard,
   fetchMemberProgress,
+  profileResolved,
+  readyToRoute,
 }), [
   user,
   setUser,
@@ -2027,6 +2261,8 @@ function AppProvider({ children }) {
   dashboardStats,
   fetchProjectDashboard,
   fetchMemberProgress,
+  profileResolved,
+  readyToRoute,
 ])
     
 

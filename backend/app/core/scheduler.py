@@ -11,6 +11,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from supabase import acreate_client
 from app.core.project_utils import normalize_project_connectors
+from app.core.db_utils import maybe_single_data
 
 scheduler = AsyncIOScheduler()
 
@@ -177,15 +178,15 @@ async def verify_pending_completions() -> None:
                 continue
 
             task_result = await db.table("tasks").select("id, title, project_id, assigned_to, status").eq("id", task_id).maybe_single().execute()
-            task = task_result.data or {}
+            task = maybe_single_data(task_result) or {}
             if not task:
                 continue
 
             user_result = await db.table("users").select("id, name, email, github_username").eq("id", task.get("assigned_to")).maybe_single().execute()
-            user = user_result.data or {}
+            user = maybe_single_data(user_result) or {}
 
             project_result = await db.table("projects").select("id, name, leader_id, github_repo_url, drive_folder_url").eq("id", task.get("project_id")).maybe_single().execute()
-            project = project_result.data or {}
+            project = maybe_single_data(project_result) or {}
             project_id = project.get("id")
             if not project_id:
                 continue
@@ -354,4 +355,3 @@ async def poll_all_insight_bundles() -> None:
         except Exception as exc:
             log.warning("poll_all_insight_bundles: failed for project %s: %s", project_id, exc)
             continue
-

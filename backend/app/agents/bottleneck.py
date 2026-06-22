@@ -21,6 +21,7 @@ from app.core.supabase import get_supabase_client
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 from app.core.notifications import send_notification_to_leader
 from app.core.agent_context import build_shared_context, format_workspace_context
+from app.core.db_utils import maybe_single_data
 
 logger = logging.getLogger(__name__)
 
@@ -239,7 +240,7 @@ async def run_bottleneck_agent(project_id: str, notify: bool = False) -> List[di
     prev_high_titles = set()
     try:
         prev = await db.table("ai_outputs").select("content").eq("project_id", project_id).eq("type", "bottleneck").order("created_at", desc=True).limit(1).maybe_single().execute()
-        prev_content = (prev.data or {}).get("content")
+        prev_content = (maybe_single_data(prev) or {}).get("content")
         if isinstance(prev_content, list):
             prev_high_titles = {b.get("title") for b in prev_content if isinstance(b, dict) and str(b.get("severity", "")).lower() == "high"}
     except Exception:
@@ -263,7 +264,7 @@ async def run_bottleneck_agent(project_id: str, notify: bool = False) -> List[di
         if new_high:
             try:
                 project_row = await db.table("projects").select("leader_id").eq("id", project_id).maybe_single().execute()
-                leader_id = (project_row.data or {}).get("leader_id")
+                leader_id = (maybe_single_data(project_row) or {}).get("leader_id")
             except Exception:
                 leader_id = None
             if leader_id:

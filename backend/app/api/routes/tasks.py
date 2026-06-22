@@ -22,6 +22,7 @@ from app.core.limiter import limiter
 from app.core.memory import update_realtime_event
 from app.core.notifications import send_notification, send_notification_to_leader
 from app.core.database import get_db
+from app.core.db_utils import maybe_single_data
 
 router = APIRouter()
 
@@ -423,7 +424,7 @@ async def submit_for_review(
     reviewer_ids = [rid for rid in reviewer_ids if rid != current_user["user_id"]]
 
     submitter_res = await db.table("users").select("name").eq("id", current_user["user_id"]).maybe_single().execute()
-    submitter_name = (submitter_res.data or {}).get("name", "A team member")
+    submitter_name = (maybe_single_data(submitter_res) or {}).get("name", "A team member")
     task_title = task.get("title", "a task")
 
     for reviewer_id in reviewer_ids:

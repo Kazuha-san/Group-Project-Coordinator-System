@@ -156,6 +156,17 @@ async def custom_rate_limit_handler(request: Request, exc: RateLimitExceeded):
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     print(f"[UNHANDLED] {request.method} {request.url.path}: {type(exc).__name__}: {exc}")
+    response = JSONResponse(
+        status_code=500,
+        content={"detail": "An internal server error occurred."},
+    )
+    origin = request.headers.get("origin")
+    if origin:
+        if "*" in allow_origins or origin in allow_origins:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Access-Control-Allow-Credentials"] = "true"
+    elif "*" in allow_origins:
+        response.headers["Access-Control-Allow-Origin"] = "*"
     # Only include full error details in non-production environments
     if ENV == "production":
         return JSONResponse(

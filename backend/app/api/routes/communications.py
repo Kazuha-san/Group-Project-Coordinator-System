@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from app.core.auth import get_current_user
 from app.core.notifications import send_notification, send_notification_to_team
 from app.core.database import get_db
+from app.core.db_utils import maybe_single_data
 
 router = APIRouter()
 
@@ -37,7 +38,7 @@ async def _get_project(project_id: str, db) -> dict:
         .maybe_single()
         .execute()
     )
-    return result.data or {}
+    return maybe_single_data(result) or {}
 
 
 async def _ensure_project_member(project_id: str, user_id: str, db) -> dict:
@@ -49,7 +50,7 @@ async def _ensure_project_member(project_id: str, user_id: str, db) -> dict:
         .maybe_single()
         .execute()
     )
-    membership = result.data or {}
+    membership = maybe_single_data(result) or {}
     if not membership:
         raise HTTPException(status_code=403, detail="You are not a member of this project")
     return membership
@@ -132,10 +133,11 @@ async def pin_broadcast(
 ):
     # Verify leader
     broadcast = await db.table("broadcasts").select("project_id").eq("id", broadcast_id).maybe_single().execute()
-    if not broadcast.data:
+    broadcast_data = maybe_single_data(broadcast)
+    if not broadcast_data:
         raise HTTPException(status_code=404, detail="Broadcast not found")
         
-    project = await _get_project(broadcast.data["project_id"], db)
+    project = await _get_project(broadcast_data["project_id"], db)
     if project.get("leader_id") != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="Only leader can pin broadcasts")
         
@@ -148,10 +150,11 @@ async def delete_broadcast(
     broadcast_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)
 ):
     broadcast = await db.table("broadcasts").select("project_id").eq("id", broadcast_id).maybe_single().execute()
-    if not broadcast.data:
+    broadcast_data = maybe_single_data(broadcast)
+    if not broadcast_data:
         raise HTTPException(status_code=404, detail="Broadcast not found")
         
-    project = await _get_project(broadcast.data["project_id"], db)
+    project = await _get_project(broadcast_data["project_id"], db)
     if project.get("leader_id") != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="Only leader can delete broadcasts")
         
@@ -282,7 +285,7 @@ async def send_whisper(
     created_whisper = result.data[0] if result.data else {}
 
     sender_result = await db.table("users").select("name, email").eq("id", current_user["user_id"]).maybe_single().execute()
-    sender = sender_result.data or {}
+    sender = maybe_single_data(sender_result) or {}
     sender_name = sender.get("name") or sender.get("email") or "a teammate"
 
     asyncio.create_task(send_notification(
@@ -295,7 +298,6 @@ async def send_whisper(
     ))
 
     return created_whisper
-
 
 
 

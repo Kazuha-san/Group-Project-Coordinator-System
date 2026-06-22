@@ -22,6 +22,7 @@ from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import get_supabase_client
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 from app.core.notifications import send_notification_to_team
+from app.core.db_utils import maybe_single_data
 
 logger = logging.getLogger(__name__)
 
@@ -427,7 +428,7 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
     db = get_supabase_client()
 
     project_res = await db.table("projects").select("id, name, deadline, project_type, github_repo_url, drive_folder_url").eq("id", project_id).maybe_single().execute()
-    project = project_res.data or {"id": project_id, "name": "Unknown", "deadline": None, "project_type": "software"}
+    project = maybe_single_data(project_res) or {"id": project_id, "name": "Unknown", "deadline": None, "project_type": "software"}
     project["connectors"] = normalize_project_connectors(project)
     
     # 0) Fetch project memory first

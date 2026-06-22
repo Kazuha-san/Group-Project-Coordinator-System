@@ -19,6 +19,7 @@ from app.core.gemini import client, pro_config, PRO_MODEL, get_fallback_model, i
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import get_supabase_client
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
+from app.core.db_utils import maybe_single_data
 
 ALLOWED_MODES = {"buddy_checkin", "context_to_todos", "member_steps"}
 AI_STREAM_TIMEOUT_SECONDS = float(os.environ.get("AI_STREAM_TIMEOUT_SECONDS", "45"))
@@ -57,7 +58,7 @@ async def _collect_member_context(project_id: str, user_id: str) -> dict:
     db = get_supabase_client()
     # Fetch project type and connectors
     project_res = await db.table("projects").select("project_type, github_repo_url, drive_folder_url").eq("id", project_id).maybe_single().execute()
-    project = project_res.data or {}
+    project = maybe_single_data(project_res) or {}
     project_type = project.get("project_type", "software")
     connectors = normalize_project_connectors(project)
     
@@ -68,7 +69,7 @@ async def _collect_member_context(project_id: str, user_id: str) -> dict:
         user_res = await db.table("users").select("id, name, github_username, skills").eq("id", user_id).maybe_single().execute()
     except Exception:
         user_res = await db.table("users").select("id, name, github_username").eq("id", user_id).maybe_single().execute()
-    user = user_res.data or {"name": "Member", "github_username": "", "skills": ""}
+    user = maybe_single_data(user_res) or {"name": "Member", "github_username": "", "skills": ""}
 
     try:
         membership_res = await (

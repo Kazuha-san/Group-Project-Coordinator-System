@@ -12,15 +12,17 @@ import ProtectedRoute from './components/common/ProtectedRoute'
 
 export default function App() {
   const navigate = useNavigate()
-  const { sessionResolved, isLoggedIn, needsAccountSetup, setupEmail } = useApp()
+  const { readyToRoute, isLoggedIn, needsAccountSetup, setupEmail } = useApp()
+
+
 
   useEffect(() => {
-    if (!sessionResolved || !needsAccountSetup || !isLoggedIn) return
+    if (!readyToRoute || !needsAccountSetup || !isLoggedIn) return
     const emailParam = setupEmail ? `&email=${encodeURIComponent(setupEmail)}` : ''
     navigate(`/signup?setup=1${emailParam}`, { replace: true })
-  }, [sessionResolved, needsAccountSetup, isLoggedIn, setupEmail, navigate])
+  }, [readyToRoute, needsAccountSetup, isLoggedIn, setupEmail, navigate])
 
-  if (!sessionResolved) {
+  if (!readyToRoute) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#0B0F19]">
         <div className="flex flex-col items-center gap-3">

@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from app.core.auth import get_current_user
 from app.core.database import get_db
+from app.core.db_utils import maybe_single_data
 from app.core.limiter import limiter
 
 
@@ -29,7 +30,7 @@ class HistoryResponse(BaseModel):
 
 async def _get_project_member(user_id: str, project_id: str, db) -> dict | None:
     result = await db.table("project_members").select("*").eq("user_id", user_id).eq("project_id", project_id).maybe_single().execute()
-    return result.data or {}
+    return maybe_single_data(result) or {}
 
 
 # ════════════════════════════════════════════════════════════
@@ -73,7 +74,7 @@ async def connector_chat(
         
         # Fetch basic project state
         project_res = await db.table("projects").select("name, deadline").eq("id", project_id).maybe_single().execute()
-        project_data = project_res.data or {}
+        project_data = maybe_single_data(project_res) or {}
         
         # Fetch memory for health context
         memory = await get_project_memory(project_id)
@@ -234,7 +235,7 @@ async def get_chat_history(
             .execute()
         
         messages = []
-        for row in (result.data or []):
+        for row in (maybe_single_data(result) or []):
             messages.append(ChatMessage(
                 role=row.get("role", ""),
                 message=row.get("message", ""),

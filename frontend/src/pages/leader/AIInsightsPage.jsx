@@ -63,9 +63,10 @@ function incrementRefreshCount(projectId) {
 
 function getCachedReport(projectId) {
   try {
-    const data = getCache(`nexus_ai_report_${projectId}`)
-    return data || null
-  } catch (e) { return null }
+    return getCache(`nexus_ai_report_${projectId}`) || null
+  } catch (e) {
+    return null
+  }
 }
 
 function cacheReport(projectId, data) {
@@ -76,7 +77,9 @@ function formatAIText(value) {
   if (!value && value !== 0) return null
   if (typeof value === 'object') {
     const keys = ['leader_action', 'next_step', 'summary', 'text']
-    for (const k of keys) if (value[k]) return value[k]
+    for (const k of keys) {
+      if (value[k]) return value[k]
+    }
     return Object.values(value).filter(Boolean).join(' ')
   }
   if (typeof value === 'string') {
@@ -85,8 +88,12 @@ function formatAIText(value) {
       const parsed = JSON.parse(trimmed)
       if (typeof parsed === 'string') return parsed
       const keys = ['leader_action', 'next_step', 'summary', 'text']
-      for (const k of keys) if (parsed && parsed[k]) return parsed[k]
-      if (parsed && typeof parsed === 'object') return Object.values(parsed).filter(Boolean).join(' ')
+      for (const k of keys) {
+        if (parsed && parsed[k]) return parsed[k]
+      }
+      if (parsed && typeof parsed === 'object') {
+        return Object.values(parsed).filter(Boolean).join(' ')
+      }
     } catch (e) {
       const m1 = trimmed.match(/['"]?leader_action['"]?\s*:\s*['\"]([\s\S]+?)['\"]/i)
       if (m1) return m1[1]
@@ -101,17 +108,9 @@ function formatAIText(value) {
   return String(value)
 }
 
-// ─────────────────────────────────────────────
-// SkeletonCard
-// ─────────────────────────────────────────────
-
 function SkeletonCard({ height = 'h-32' }) {
   return <div className={`bg-[#f2f3ff] rounded-xl animate-pulse ${height}`} />
 }
-
-// ─────────────────────────────────────────────
-// HealthVisual
-// ─────────────────────────────────────────────
 
 function HealthVisual({ overallProgress, expectedProgress, daysRemaining }) {
   return (
@@ -148,7 +147,7 @@ function HealthVisual({ overallProgress, expectedProgress, daysRemaining }) {
   )
 }
 
-function ProjectHealthCard({ projectId, overallProgress }) {
+function ProjectHealthCard({ projectId, overallProgress, refreshKey }) {
   const [snapshot, setSnapshot] = useState(null)
   const [loading, setLoading] = useState(true)
   const [serviceUnavailable, setServiceUnavailable] = useState(false)
@@ -178,7 +177,11 @@ function ProjectHealthCard({ projectId, overallProgress }) {
 
   useEffect(() => { loadSnapshot() }, [loadSnapshot])
 
-  const refreshLabel = refreshing ? 'Refreshing...' : 'Refresh'
+  useEffect(() => {
+    if (refreshKey > 0) {
+      loadSnapshot(true)
+    }
+  }, [loadSnapshot, refreshKey])
 
   if (loading) {
     return (
@@ -204,34 +207,26 @@ function ProjectHealthCard({ projectId, overallProgress }) {
   if (serviceUnavailable) {
     return (
       <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-        <div className="flex items-start justify-between gap-4">
+        <div className="space-y-3">
           <div>
             <h3 className="text-base font-semibold text-[#131b2e]">Project Health</h3>
-            <p className="text-sm text-[#515f74] mt-2">Health snapshot is currently unavailable. Please try again.</p>
+            <p className="text-sm text-[#515f74] mt-2">Health snapshot is currently unavailable. Use the top-right Refresh button to retry.</p>
           </div>
-          <button
-            onClick={() => loadSnapshot(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#4f46e5] text-white text-sm font-semibold hover:bg-[#4338ca] transition"
-          >
-            <span className="material-symbols-outlined text-[18px]">refresh</span>
-            Retry
-          </button>
+          {refreshing && (
+            <div className="text-xs text-[#4f46e5]">Refreshing health snapshot...</div>
+          )}
         </div>
       </div>
     )
   }
 
-  const badge = getHealthBadge(snapshot?.health_label)
-  const actual = overallProgress ?? 0
+  const actual = snapshot?.actual_progress ?? overallProgress ?? 0
   const expected = snapshot?.expected_progress ?? 0
-  const gapValue = Math.round((actual - expected) * 10) / 10
-  const gapLabel = actual === expected
-    ? 'On schedule'
-    : actual > expected
-      ? `${Math.abs(gapValue)}% ahead`
-      : `${Math.abs(gapValue)}% behind schedule`
+  const gapValue = Math.round(actual - expected)
+  const gapLabel = actual === expected ? 'On schedule' : (actual > expected ? `${Math.abs(gapValue)}% ahead` : `${Math.abs(gapValue)}% behind schedule`)
   const projected = snapshot?.raw_data?.projected_completion?.replace(/_/g, ' ') || 'on time'
   const updatedAt = snapshot?.snapshot_date ? new Date(snapshot.snapshot_date).toLocaleDateString() : null
+  const badge = getHealthBadge(getHealthStatus(actual, expected, snapshot?.open_conflicts || 0))
 
   return (
     <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6 space-y-6">
@@ -244,16 +239,11 @@ function ProjectHealthCard({ projectId, overallProgress }) {
           <span className="px-3 py-1 rounded-full text-xs font-semibold" style={{ backgroundColor: badge.bg, color: badge.text }}>
             {badge.label}
           </span>
-          <button
-            onClick={() => loadSnapshot(true)}
-            className="inline-flex items-center gap-1 rounded-xl border border-[#e5e7eb] bg-white px-3 py-2 text-xs font-semibold text-[#374151] hover:bg-[#f8fafc] transition"
-          >
-            <span className="material-symbols-outlined text-[18px]">refresh</span>
-            {refreshLabel}
-          </button>
+          {refreshing && (
+            <span className="text-xs text-[#4f46e5]">Refreshing health snapshot...</span>
+          )}
         </div>
       </div>
-
       <div className="space-y-4">
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between text-sm text-[#374151]">
@@ -808,6 +798,7 @@ export default function AIInsightsPage() {
 
   // Refresh button cooldown (30 minutes for manual refresh)
   const [cooldownRemaining, setCooldownRemaining] = useState(0)
+  const [healthRefreshKey, setHealthRefreshKey] = useState(0)
   const refreshCooldownRemaining = cooldownRemaining
   const refreshAvailable = refreshCooldownRemaining <= 0
 
@@ -825,6 +816,7 @@ export default function AIInsightsPage() {
     fetchInsightsBundle(projectId, true)
     setCooldown('summary', projectId, user?.id)
     setCooldownRemaining(timeRemaining('summary', projectId, user?.id))
+    setHealthRefreshKey(prev => prev + 1)
     showToast('Refreshing insights...', 'success')
   }, [projectId, fetchInsightsBundle, showToast])
 
@@ -858,16 +850,19 @@ export default function AIInsightsPage() {
             </span>
           </div>
         </div>
-        <button
-          onClick={handleRefresh}
-          disabled={!refreshAvailable}
-          title={!refreshAvailable ? `You can refresh again in ${formatCooldown(refreshCooldownRemaining)}` : 'Refresh insights'}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl font-semibold text-sm transition-all
-            ${refreshAvailable ? 'bg-[#4f46e5] text-white hover:bg-[#4338ca] shadow-sm' : 'bg-[#c7c4d8] text-[#6b7280] cursor-not-allowed'}`}
-        >
-          <span className="material-symbols-outlined text-[18px]">refresh</span>
-          {refreshAvailable ? 'Refresh Insights' : formatCooldown(refreshCooldownRemaining)}
-        </button>
+        <div className="flex flex-col items-end gap-2">
+          <button
+            onClick={handleRefresh}
+            disabled={!refreshAvailable}
+            title={!refreshAvailable ? `You can refresh again in ${formatCooldown(refreshCooldownRemaining)}` : 'Refresh'}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl font-semibold text-sm transition-all
+              ${refreshAvailable ? 'bg-[#4f46e5] text-white hover:bg-[#4338ca] shadow-sm' : 'bg-[#c7c4d8] text-[#6b7280] cursor-not-allowed'}`}
+          >
+            <span className="material-symbols-outlined text-[18px]">refresh</span>
+            {refreshAvailable ? 'Refresh' : formatCooldown(refreshCooldownRemaining)}
+          </button>
+          <div className="text-xs text-[#9ca3af]">Only press for errors and failed loads.</div>
+        </div>
       </div>
 
       {/* ── Loading skeleton (only on first load) ───────────────────── */}
@@ -885,7 +880,11 @@ export default function AIInsightsPage() {
       ) : (
         <div className="space-y-6">
 
-          <ProjectHealthCard projectId={projectId} overallProgress={dashboard.overallProgress} />
+          <ProjectHealthCard
+            projectId={projectId}
+            overallProgress={dashboard.overallProgress}
+            refreshKey={healthRefreshKey}
+          />
 
           {/* ── Work Item Charts ──────────────────── */}
           <WorkItemCharts kanbanColumns={kanbanColumns} />
