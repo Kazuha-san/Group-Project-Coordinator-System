@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, useMemo } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
-import { aiApi } from '@/services/api'
+import { aiApi, taskApi } from '@/services/api'
 import { setCooldown, timeRemaining, formatCooldown } from '@/lib/cooldown'
 import { isTaskComplete, isTaskOverdue } from '@/lib/taskStatus'
 import { getCache, setCache } from '@/lib/cache'
@@ -125,6 +125,7 @@ export default function TeamOverview() {
     memberProgress,
     conflictList,
     unreadWhisperCount,
+    fetchTasksForProject,
   } = useApp()
 
   const { projectId } = useParams()
@@ -211,6 +212,20 @@ export default function TeamOverview() {
       setLoadingSummary(false)
     }
   }, [projectId, loadingSummary, cooldownLeft, showToast, fetchTokenUsage])
+
+  const handleActiveTaskClick = useCallback(async (task) => {
+    try {
+      if (task?.status === 'todo') {
+        await taskApi.updateStatus(task.id, 'in_progress')
+        // Refresh global task list so leader views update immediately
+        try { await fetchTasksForProject(projectId) } catch (e) { /* ignore */ }
+      }
+    } catch (err) {
+      console.warn('Failed to auto-transition task to in_progress from overview:', err)
+    } finally {
+      navigate('../tasks')
+    }
+  }, [navigate, fetchTasksForProject, projectId])
 
   // ─────────────────────────────────────────────────────────────────────────
   return (
@@ -432,9 +447,9 @@ export default function TeamOverview() {
                 const isOverdue = days !== null && days < 0 && (t.status || '').toLowerCase() !== 'done'
                 return (
                   <div
-                    key={i}
-                    onClick={() => navigate('../tasks')}
-                    className={`p-3 rounded-lg border cursor-pointer hover:shadow-sm transition-all group ${
+                      key={i}
+                      onClick={() => handleActiveTaskClick(t)}
+                      className={`p-3 rounded-lg border cursor-pointer hover:shadow-sm transition-all group ${
                       isOverdue ? 'border-[#fecaca] bg-[#fef2f2]' : 'border-[#e9e9f0] bg-[#f9fafb] hover:border-[#c7c4d8]'
                     }`}
                   >

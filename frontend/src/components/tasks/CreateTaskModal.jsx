@@ -4,18 +4,18 @@ import { workspaceApi } from '@/services/api'
 
 // Pure string formatting — zero AI, zero Gemini calls
 // Returns the display paragraph shown in task cards / detail views
-function formatTaskForDisplay({ title, description, expectedOutput, dependencies }) {
+function formatTaskForDisplay({ title, description, expectedOutput, prerequisites }) {
   const parts = []
   if (description) parts.push(description.trim())
   if (expectedOutput) parts.push(`**Expected output:** ${expectedOutput.trim()}`)
-  if (dependencies) parts.push(`**Prerequisites:** ${dependencies.trim()}`)
+  if (prerequisites) parts.push(`**Prerequisites:** ${prerequisites.trim()}`)
   return parts.join('\n\n')
 }
 
 // Returns the structured JSON object passed to AI agents as context
-function formatTaskForAI({ title, description, expectedOutput, dependencies, tags }) {
-  const depList = dependencies
-    ? dependencies.split(/[,;\n]+/).map(s => s.trim()).filter(Boolean)
+function formatTaskForAI({ title, description, expectedOutput, prerequisites, tags }) {
+  const depList = prerequisites
+    ? prerequisites.split(/[,;\n]+/).map(s => s.trim()).filter(Boolean)
     : []
 
   return {
@@ -99,11 +99,11 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
     try {
       const displayDescription = isEditing
         ? desc
-        : formatTaskForDisplay({ title: trimmedTitle, description: desc, expectedOutput, dependencies })
+        : formatTaskForDisplay({ title: trimmedTitle, description: desc, expectedOutput, prerequisites })
 
       const aiContext = isEditing
         ? (task?.ai_context || undefined)
-        : formatTaskForAI({ title: trimmedTitle, description: desc, expectedOutput, dependencies: prerequisites, tags: selectedTags })
+        : formatTaskForAI({ title: trimmedTitle, description: desc, expectedOutput, prerequisites, tags: selectedTags })
 
       const payload = isEditing
         ? {
@@ -153,7 +153,7 @@ export default function CreateTaskModal({ onClose, onSubmit, task }) {
         <form className="flex flex-col gap-3" onSubmit={handleSubmit}>
           <div className="flex flex-col gap-2">
             <label className="text-sm font-medium text-[#464555]" htmlFor="task-title">Task Title</label>
-            <input id="task-title" className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors" placeholder="e.g., Review Literature Drafts" type="text" value={title} onChange={e => setTitle(e.target.value)} required />
+            <input id="task-title" className="w-full rounded-lg border border-[#c7c4d8] bg-white px-4 py-2.5 text-sm text-[#131b2e] focus:border-[#3525cd] focus:ring-1 focus:ring-[#3525cd] outline-none transition-colors" placeholder="Write the title of the task" type="text" value={title} onChange={e => setTitle(e.target.value)} required />
           </div>
 
           <div className="flex flex-col gap-2">

@@ -1721,6 +1721,11 @@ function AppProvider({ children }) {
         table: 'tasks',
         filter: `project_id=eq.${activeProjectId}`,
       }, () => {
+        try {
+          invalidateCache(`nexus_tasks_${activeProjectId}`)
+        } catch (e) {
+          /* ignore cache errors */
+        }
         fetchTasksForProject(activeProjectId)
       })
       .subscribe()
@@ -2124,6 +2129,7 @@ function AppProvider({ children }) {
   fetchWorkspace,
   // Tasks / Kanban
   kanbanColumns,
+  fetchTasksForProject,
   addTask,
   updateTask,
   moveTask,
@@ -2227,6 +2233,7 @@ function AppProvider({ children }) {
   workspaceData,
   fetchWorkspace,
   kanbanColumns,
+  fetchTasksForProject,
   addTask,
   updateTask,
   moveTask,
