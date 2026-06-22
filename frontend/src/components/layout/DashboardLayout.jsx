@@ -61,7 +61,7 @@ export default function DashboardLayout({ children, title = 'Nexus', navItems = 
         {/* Logo */}
           <div className={`${collapsed ? 'justify-center px-0' : 'px-6'} mb-6 flex items-center gap-3`}>
           <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-white/70 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.08)] flex items-center justify-center">
-            <img src="/nexus-logo.png" alt="Nexus" className="h-full w-full object-contain" />
+            <img src="/nexus-logo.webp" alt="Nexus" className="h-full w-full object-contain" />
           </div>
           {!collapsed && (
             <div>

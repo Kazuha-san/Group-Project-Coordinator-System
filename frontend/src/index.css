@@ -95,10 +95,6 @@ body {
   position: fixed;
   inset: 0;
   z-index: 0;
-  background:
-    radial-gradient(circle at 74% 18%, rgba(147, 51, 234, 0.28), transparent 34%),
-    radial-gradient(circle at 84% 78%, rgba(6, 182, 212, 0.28), transparent 32%),
-    linear-gradient(135deg, #f5f8ff 0%, #efeaff 46%, #e4fbff 100%);
 }
 
 .typing-caret {

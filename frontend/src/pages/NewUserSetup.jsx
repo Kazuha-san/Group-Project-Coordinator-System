@@ -166,7 +166,7 @@ export default function NewUserSetup() {
         <div className="flex items-center gap-3">
           <Link to="/" className="flex items-center gap-3">
           <div className="h-9 w-9 rounded-lg overflow-hidden shadow-sm">
-            <img src="/nexus-logo.png" alt="Nexus" className="h-9 w-9 object-cover" />
+            <img src="/nexus-logo.webp" alt="Nexus" className="h-9 w-9 object-cover" />
           </div>
           <div>
             <p className="text-[17px] font-extrabold tracking-tight text-primary">Nexus Connect</p>

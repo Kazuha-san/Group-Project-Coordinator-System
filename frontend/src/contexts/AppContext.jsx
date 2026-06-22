@@ -170,6 +170,9 @@ function AppProvider({ children }) {
   
   // Ref to track current session for onAuthStateChange comparison
   const currentSessionRef = useRef(session)
+  
+  // Ref to prevent concurrent syncUserProfile calls
+  const syncInProgress = useRef(false)
 
   useEffect(() => {
     setReadyToRoute(profileResolved)
@@ -1325,11 +1328,20 @@ function AppProvider({ children }) {
   }, [user?.id, session?.access_token])
 
   const syncUserProfile = async (sessionInstance) => {
+    // Guard against concurrent calls
+    if (syncInProgress.current) {
+      return
+    }
+    syncInProgress.current = true
+    
     setProfileResolved(false)
+    
+    // Hoist these for use in catch block
+    const provider = sessionInstance?.user?.app_metadata?.provider || sessionInstance?.user?.identities?.[0]?.provider || ''
+    const isOAuthProvider = provider && provider !== 'email'
+    const setupComplete = sessionInstance?.user?.user_metadata?.account_setup_complete === true
+    
     try {
-      const provider = sessionInstance?.user?.app_metadata?.provider || sessionInstance?.user?.identities?.[0]?.provider || ''
-      const setupComplete = sessionInstance?.user?.user_metadata?.account_setup_complete === true
-
       // Call sync endpoint to ensure user exists in database
       const syncRes = await apiFetch(`${apiBase}/api/users/sync`, {
         method: 'POST',
@@ -1340,7 +1352,6 @@ function AppProvider({ children }) {
       })
 
       const wasCreated = syncRes?.ok && syncRes?.headers?.get('x-user-created') === 'true'
-      const isOAuthProvider = provider && provider !== 'email'
       
       // Only OAuth users need setup if they're newly created or haven't completed setup
       // Email users signup directly with password, so no setup needed
@@ -1388,8 +1399,13 @@ function AppProvider({ children }) {
       }
     } catch (err) {
       console.error('Profile sync failed:', err)
-      setNeedsAccountSetup(false)
-      setSetupEmail('')
+      // Restore needsAccountSetup based on OAuth status and setup state
+      setNeedsAccountSetup(isOAuthProvider && !setupComplete)
+      if (isOAuthProvider && !setupComplete) {
+        setSetupEmail(sessionInstance?.user?.email || '')
+      } else {
+        setSetupEmail('')
+      }
       setUser({
         id: sessionInstance.user.id,
         email: sessionInstance.user.email,
@@ -1398,6 +1414,7 @@ function AppProvider({ children }) {
         role: 'member',
       })
     } finally {
+      syncInProgress.current = false
       setProfileResolved(true)
     }
   }
@@ -1414,8 +1431,21 @@ function AppProvider({ children }) {
         return
       }
       hasRestored = true
-      // If we already loaded valid session from localStorage, skip Supabase restore
-      if (didLoadFromStorage.current) {
+
+      // Always check for OAuth callback params in the URL FIRST, before
+      // trusting any localStorage cache. If we have auth params, the user
+      // just came back from Google — we must process the callback regardless
+      // of any previously cached session.
+      const hash = window.location.hash || ''
+      const search = window.location.search || ''
+      const hasAuthParams = hash.includes('access_token') || hash.includes('refresh_token') || hash.includes('type=') ||
+        search.includes('access_token') || search.includes('refresh_token') || search.includes('type=')
+      const hasAuthError = hash.includes('error=') || search.includes('error=')
+      const hasOAuthCallback = hasAuthParams || hasAuthError
+
+      // If we already loaded valid session from localStorage AND there is no
+      // incoming OAuth callback, we can skip the full Supabase restore.
+      if (didLoadFromStorage.current && !hasOAuthCallback) {
         console.debug('restoreSession: using cached session from localStorage')
         // Still verify session with Supabase in background
         try {
@@ -1459,12 +1489,6 @@ function AppProvider({ children }) {
       let currentSession = null
 
       try {
-        const hash = window.location.hash || ''
-        const search = window.location.search || ''
-        const hasAuthParams = hash.includes('access_token') || hash.includes('refresh_token') || hash.includes('type=') ||
-          search.includes('access_token') || search.includes('refresh_token') || search.includes('type=')
-        const hasAuthError = hash.includes('error=') || search.includes('error=')
-
         if (hasAuthParams || hasAuthError) {
           let result = null
 
