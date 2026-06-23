@@ -179,6 +179,8 @@ function AppProvider({ children }) {
   }, [profileResolved])
   const [needsAccountSetup, setNeedsAccountSetup] = useState(false)
   const [setupEmail, setSetupEmail] = useState('')
+  const [oauthError, setOauthError] = useState(null)
+  const clearOauthError = useCallback(() => setOauthError(null), [])
   const [activeProjectId, setActiveProjectId] = useState(null)
   const [isGithubLinked, setIsGithubLinked] = useState(false)
 
@@ -1486,59 +1488,54 @@ function AppProvider({ children }) {
 
       // No valid cached session, do full restore from Supabase
       console.debug('restoreSession: no cached session, restoring from Supabase')
-      let currentSession = null
 
-      try {
-        if (hasAuthParams || hasAuthError) {
-          let result = null
-
-          if (!hasAuthError) {
-            try {
-              if (typeof supabase.auth.getSessionFromUrl === 'function') {
-                result = await supabase.auth.getSessionFromUrl()
-              } else if (typeof supabase.auth._getSessionFromURL === 'function') {
-                result = await supabase.auth._getSessionFromURL()
-              } else {
-                console.warn('Supabase auth session restore is unavailable for this SDK version.')
-              }
-            } catch (err) {
-              console.error('Error restoring Supabase OAuth session from URL:', err)
-            }
-          } else {
-            console.warn('OAuth URL contained error parameters; skipping Supabase URL session restore.')
-          }
-
-          try {
-            currentSession = result?.data?.session || null
-          } catch (e) {
-            console.debug('restoreSession: result parsing error', e)
-            currentSession = null
-          }
-
-          const cleanSearch = search.replace(/([?&])(access_token|refresh_token|expires_in|token_type|type|error_description|error)=.*?(?=&|$)/g, '$1')
-            .replace(/([?&])$/, '')
-          const cleanUrl = window.location.pathname + (cleanSearch ? `?${cleanSearch}` : '')
-          window.history.replaceState({}, document.title, cleanUrl)
+      // Capture any OAuth error message from the URL (hash or search) but
+      // don't mutate the URL yet — wait until the SDK has had a chance
+      // to detect the session from the URL.
+      let oauthErrorMessage = null
+      if (hasAuthError) {
+        try {
+          const hashParams = new URLSearchParams((hash || '').replace(/^#/, ''))
+          const searchParams = new URLSearchParams((search || '').replace(/^\?/, ''))
+          const raw = hashParams.get('error_description') || hashParams.get('error') || searchParams.get('error_description') || searchParams.get('error')
+          oauthErrorMessage = raw ? decodeURIComponent(String(raw)) : null
+        } catch (e) {
+          oauthErrorMessage = null
         }
-      } catch (err) {
-        console.error('Error restoring Supabase OAuth session from URL:', err)
       }
 
-      if (!currentSession) {
-        try {
-          const { data: { session }, error } = await supabase.auth.getSession()
-          if (error) {
-            const message = String(error.message || '')
-            if (message.includes('Refresh Token Not Found') || message.includes('Invalid Refresh Token')) {
-              await supabase.auth.signOut({ scope: 'global' }).catch(() => {})
-            }
+      // Always ask the SDK for the current session — this internally waits
+      // for the client's URL-detection/initialization promise so we avoid
+      // racing with the SDK (the prior code attempted to parse the hash
+      // manually using removed APIs and then wiped the URL too early).
+      let currentSession = null
+      try {
+        const { data: { session: sdkSession }, error } = await supabase.auth.getSession()
+        if (error) {
+          const message = String(error.message || '')
+          if (message.includes('Refresh Token Not Found') || message.includes('Invalid Refresh Token')) {
+            await supabase.auth.signOut({ scope: 'global' }).catch(() => {})
           }
-          currentSession = session
-        } catch (err) {
-          console.error('Error restoring Supabase session:', err)
-          await supabase.auth.signOut({ scope: 'global' }).catch(() => {})
-          currentSession = null
         }
+        currentSession = sdkSession
+      } catch (err) {
+        console.error('Error restoring Supabase session:', err)
+        await supabase.auth.signOut({ scope: 'global' }).catch(() => {})
+        currentSession = null
+      }
+
+      // Safe to clean URL now — SDK already had its chance to read any
+      // OAuth callback params.
+      if (hasOAuthCallback) {
+        try {
+          window.history.replaceState({}, document.title, window.location.pathname)
+        } catch (e) {
+          /* ignore replaceState failures */
+        }
+      }
+
+      if (oauthErrorMessage) {
+        setOauthError(oauthErrorMessage)
       }
 
       setSession(currentSession)
@@ -2106,6 +2103,8 @@ function AppProvider({ children }) {
   sessionResolved,
   needsAccountSetup,
   setupEmail,
+  oauthError,
+  clearOauthError,
   login,
   oauthLogin,
   logout,
@@ -2203,6 +2202,8 @@ function AppProvider({ children }) {
   fetchProjectDashboard,
   fetchMemberProgress,
   profileResolved,
+  oauthError,
+  clearOauthError,
   readyToRoute,
 }), [
   user,
@@ -2213,6 +2214,8 @@ function AppProvider({ children }) {
   sessionResolved,
   needsAccountSetup,
   setupEmail,
+  oauthError,
+  clearOauthError,
   login,
   oauthLogin,
   logout,

@@ -163,7 +163,7 @@ function useParticleCanvas(panelOpen) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function LoginPage() {
-  const { login, oauthLogin, isLoggedIn, authLoading, needsAccountSetup, readyToRoute } = useApp()
+  const { login, oauthLogin, isLoggedIn, authLoading, needsAccountSetup, readyToRoute, oauthError, clearOauthError } = useApp()
   const { showToast } = useToast()
   const navigate = useNavigate()
   const [email, setEmail]           = useState('')
@@ -184,6 +184,13 @@ export default function LoginPage() {
     if (!readyToRoute || authLoading || needsAccountSetup) return
     if (isLoggedIn) navigate('/projects', { replace: true })
   }, [readyToRoute, authLoading, isLoggedIn, needsAccountSetup, navigate])
+
+  useEffect(() => {
+    if (oauthError) {
+      showToast(oauthError, 'error')
+      clearOauthError()
+    }
+  }, [oauthError, showToast, clearOauthError])
 
   useEffect(() => {
     let i = 0
