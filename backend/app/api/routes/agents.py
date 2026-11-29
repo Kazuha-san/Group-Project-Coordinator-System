@@ -15,6 +15,7 @@ from app.core.auth import get_current_user
 from app.core.limiter import limiter
 from app.core.notifications import send_notification_to_leader
 from app.core.database import get_db
+from app.core.groq_client import GroqBudgetExceeded
 
 from app.agents.bottleneck import run_bottleneck_agent
 from app.agents.deadline import run_deadline_agent
@@ -81,6 +82,8 @@ async def _get_latest_github_snapshot(project_id: str, db) -> dict:
         .maybe_single()
         .execute()
     )
+    if result is None:
+        return {}
     row = result.data or {}
     content = row.get("content")
     return content if isinstance(content, dict) else {}
@@ -92,10 +95,16 @@ def verify_trigger_secret(x_trigger_secret: str):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
 
-def _is_gemini_overload(exc: Exception) -> bool:
-    """Returns True if the exception is a Gemini 503 / high-demand error."""
+def _is_ai_service_unavailable(exc: Exception) -> bool:
+    """Return whether an AI provider error is likely transient or rate-limited."""
+    status_code = getattr(exc, "status_code", None)
+    if status_code in (429, 500, 502, 503, 504):
+        return True
     msg = str(exc).lower()
-    return '503' in msg or 'unavailable' in msg or 'high demand' in msg or 'overloaded' in msg
+    return any(
+        marker in msg
+        for marker in ("429", "500", "502", "503", "504", "unavailable", "overloaded", "rate limit")
+    )
 
 
 # ==========================================
@@ -103,7 +112,7 @@ def _is_gemini_overload(exc: Exception) -> bool:
 # ==========================================
 
 @router.post("/trigger/bottleneck")
-@limiter.limit("3/minute")
+@limiter.limit("1/minute")
 async def trigger_bottleneck(request: Request, x_trigger_secret: str = Header(None), db = Depends(get_db)):
     verify_trigger_secret(x_trigger_secret)
 
@@ -124,7 +133,7 @@ async def trigger_bottleneck(request: Request, x_trigger_secret: str = Header(No
 
 
 @router.post("/trigger/summary")
-@limiter.limit("3/minute")
+@limiter.limit("1/minute")
 async def trigger_summary(request: Request, x_trigger_secret: str = Header(None), db = Depends(get_db)):
     verify_trigger_secret(x_trigger_secret)
 
@@ -145,7 +154,7 @@ async def trigger_summary(request: Request, x_trigger_secret: str = Header(None)
 
 
 @router.post("/trigger/deadline")
-@limiter.limit("3/minute")
+@limiter.limit("1/minute")
 async def trigger_deadline(request: Request, x_trigger_secret: str = Header(None)):
     verify_trigger_secret(x_trigger_secret)
     await poll_project_deadlines()
@@ -153,7 +162,7 @@ async def trigger_deadline(request: Request, x_trigger_secret: str = Header(None
 
 
 @router.post("/trigger/github-poll")
-@limiter.limit("3/minute")
+@limiter.limit("1/minute")
 async def trigger_github_poll(request: Request, x_trigger_secret: str = Header(None)):
     verify_trigger_secret(x_trigger_secret)
     await poll_all_projects()
@@ -161,7 +170,7 @@ async def trigger_github_poll(request: Request, x_trigger_secret: str = Header(N
 
 
 @router.post("/trigger/health")
-@limiter.limit("3/minute")
+@limiter.limit("1/minute")
 async def trigger_health(request: Request, x_trigger_secret: str = Header(None), db = Depends(get_db)):
     verify_trigger_secret(x_trigger_secret)
 
@@ -186,15 +195,21 @@ async def trigger_health(request: Request, x_trigger_secret: str = Header(None),
 # ==========================================
 
 @router.get("/bottleneck/{project_id}")
-@limiter.limit("60/minute")
+@limiter.limit("3/minute")
 async def get_bottleneck(request: Request, project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     await _ensure_project_member(project_id, current_user["user_id"], db)
 
     try:
         result = await run_bottleneck_agent(project_id)
         return result or {}
-    except Exception:
-        return {}
+    except GroqBudgetExceeded as exc:
+        raise HTTPException(
+            status_code=429,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Bottleneck analysis is temporarily unavailable.") from exc
 
 
 # ==========================================
@@ -202,15 +217,21 @@ async def get_bottleneck(request: Request, project_id: str, current_user: dict =
 # ==========================================
 
 @router.get("/deadline/{project_id}")
-@limiter.limit("60/minute")
+@limiter.limit("3/minute")
 async def get_deadline(request: Request, project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     await _ensure_project_member(project_id, current_user["user_id"], db)
 
     try:
         result = await run_deadline_agent(project_id)
         return result or {}
-    except Exception:
-        return {}
+    except GroqBudgetExceeded as exc:
+        raise HTTPException(
+            status_code=429,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Timeline analysis is temporarily unavailable.") from exc
 
 
 # ==========================================
@@ -218,15 +239,21 @@ async def get_deadline(request: Request, project_id: str, current_user: dict = D
 # ==========================================
 
 @router.get("/health/{project_id}")
-@limiter.limit("60/minute")
+@limiter.limit("3/minute")
 async def get_health(request: Request, project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     await _ensure_project_member(project_id, current_user["user_id"], db)
 
     try:
         result = await run_health_agent(project_id)
         return result or {}
-    except Exception:
-        return {}
+    except GroqBudgetExceeded as exc:
+        raise HTTPException(
+            status_code=429,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Health analysis is temporarily unavailable.") from exc
 
 
 # ==========================================
@@ -234,7 +261,7 @@ async def get_health(request: Request, project_id: str, current_user: dict = Dep
 # ==========================================
 
 @router.get("/summary/{project_id}")
-@limiter.limit("60/minute")
+@limiter.limit("3/minute")
 async def get_summary(
     request: Request,
     project_id: str,
@@ -261,9 +288,9 @@ async def get_summary(
     except HTTPException:
         raise
     except Exception as exc:
-        if _is_gemini_overload(exc):
+        if _is_ai_service_unavailable(exc):
             return JSONResponse(content={
-                "summary": "⚠️ Gemini AI is temporarily overloaded (free-tier limitation). Please try again in a moment.",
+                "summary": "AI is temporarily unavailable. Please try again in a moment.",
                 "service_unavailable": True,
             })
         raise HTTPException(status_code=500, detail=str(exc))
@@ -274,23 +301,24 @@ async def get_summary(
 # ==========================================
 
 @router.get("/steps/{project_id}")
-@limiter.limit("60/minute")
+@limiter.limit("3/minute")
 async def get_steps(request: Request, project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     await _ensure_project_member(project_id, current_user["user_id"], db)
-    
-    # Self-check: user must be the one requesting their own steps
-    if current_user["user_id"] != current_user["user_id"]:
-        raise HTTPException(status_code=403, detail="You can only request your own steps")
-    
+
     try:
-        result = await run_leader_next_step_agent(project_id, current_user["user_id"])
-        return result or {}
-    except Exception:
-        return {}
+        return await run_leader_next_step_agent(project_id)
+    except GroqBudgetExceeded as exc:
+        raise HTTPException(
+            status_code=429,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Leader guidance is temporarily unavailable.") from exc
 
 
 @router.post("/steps/{project_id}/next")
-@limiter.limit("20/minute")
+@limiter.limit("3/minute")
 async def get_next_steps(
     request: Request,
     project_id: str,
@@ -299,16 +327,20 @@ async def get_next_steps(
     db = Depends(get_db)
 ):
     await _ensure_project_member(project_id, current_user["user_id"], db)
-    
-    # Self-check: user must be the one requesting their own steps
-    if current_user["user_id"] != current_user["user_id"]:
+
+    if body.user_id != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="You can only request your own steps")
-    
+
     try:
-        result = await run_leader_next_step_agent(project_id, body.user_id)
-        return result or {}
-    except Exception:
-        return {}
+        return await run_leader_next_step_agent(project_id)
+    except GroqBudgetExceeded as exc:
+        raise HTTPException(
+            status_code=429,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Leader guidance is temporarily unavailable.") from exc
 
 
 # ==========================================
@@ -316,7 +348,7 @@ async def get_next_steps(
 # ==========================================
 
 @router.get("/leader-next-step/{project_id}")
-@limiter.limit("6/minute")
+@limiter.limit("3/minute")
 async def get_leader_next_step(
     request: Request,
     project_id: str,
@@ -338,14 +370,20 @@ async def get_leader_next_step(
         return JSONResponse(content={"next_step": result})
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="Leader guidance generation timed out. Please try again in a moment.")
+    except GroqBudgetExceeded as exc:
+        raise HTTPException(
+            status_code=429,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
     except HTTPException:
         raise
     except Exception as exc:
-        if _is_gemini_overload(exc):
+        if _is_ai_service_unavailable(exc):
             return JSONResponse(content={
                 "next_step": None,
                 "service_unavailable": True,
-                "message": "Gemini AI is temporarily overloaded. This is a free-tier limitation — please try again in a moment.",
+                "message": "AI is temporarily unavailable. Please try again in a moment.",
             })
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -355,7 +393,7 @@ async def get_leader_next_step(
 # ==========================================
 
 @router.get("/steps/{project_id}/{user_id}")
-@limiter.limit("6/minute")
+@limiter.limit("3/minute")
 async def stream_steps(
     request: Request,
     project_id: str,
@@ -409,7 +447,7 @@ async def stream_steps(
 
 
 @router.get("/steps/generate/{project_id}/{user_id}")
-@limiter.limit("6/minute")
+@limiter.limit("3/minute")
 async def generate_steps(
     request: Request,
     project_id: str,
@@ -460,17 +498,17 @@ async def generate_steps(
     except HTTPException:
         raise
     except Exception as exc:
-        if _is_gemini_overload(exc):
+        if _is_ai_service_unavailable(exc):
             return JSONResponse(content={
                 "text": "",
                 "service_unavailable": True,
-                "message": "Gemini AI is temporarily overloaded. This is a free-tier limitation — please try again in a moment.",
+                "message": "AI is temporarily unavailable. Please try again in a moment.",
             })
         raise HTTPException(status_code=500, detail=str(exc))
 
 
 @router.post("/steps/generate/context-to-todos/{project_id}/{user_id}")
-@limiter.limit("6/minute")
+@limiter.limit("3/minute")
 async def generate_context_to_todos(
     request: Request,
     project_id: str,
@@ -510,11 +548,11 @@ async def generate_context_to_todos(
     except HTTPException:
         raise
     except Exception as exc:
-        if _is_gemini_overload(exc):
+        if _is_ai_service_unavailable(exc):
             return JSONResponse(content={
                 "text": "",
                 "service_unavailable": True,
-                "message": "Gemini AI is temporarily overloaded. This is a free-tier limitation — please try again in a moment.",
+                "message": "AI is temporarily unavailable. Please try again in a moment.",
             })
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -695,11 +733,7 @@ async def get_insights_bundle(
     force: bool = False,
 ):
     await _ensure_project_member(project_id, current_user["user_id"], db)
-    from app.core.insights_bundle import get_or_build_bundle, can_force_rebuild
-    # Gate force-rebuilds: max 2 per project per hour (checked via Supabase)
-    if force:
-        if not await can_force_rebuild(project_id):
-            raise HTTPException(status_code=429, detail="Insights were recently rebuilt. Please wait before forcing a refresh.")
+    # Reuse healthy, recent bundles; rebuild changed, stale, or retryable failed bundles.
     bundle = await get_or_build_bundle(project_id, force=force)
     return bundle
 
@@ -709,26 +743,36 @@ async def get_insights_bundle(
 # ==========================================
 
 @router.get("/all/{project_id}")
-@limiter.limit("30/minute")
+@limiter.limit("1/minute")
 async def get_all_agents(request: Request, project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
     await _ensure_project_member(project_id, current_user["user_id"], db)
 
     async def fetch_agent(agent_name: str, coro):
         try:
             return {agent_name: await coro}
-        except Exception:
-            return {agent_name: {}}
+        except GroqBudgetExceeded as exc:
+            return {agent_name: {
+                "status": "queued" if exc.retryable else "unavailable",
+                "error": str(exc),
+                "error_code": exc.code,
+                "retry_after_seconds": exc.retry_after,
+            }}
+        except Exception as exc:
+            return {agent_name: {
+                "status": "unavailable",
+                "error": str(exc),
+                "error_code": "feature_error",
+            }}
 
     tasks = [
-        fetch_agent("bottleneck", run_bottleneck_agent(project_id)),
-        fetch_agent("deadline", run_deadline_agent(project_id)),
-        fetch_agent("health", run_health_agent(project_id)),
-        fetch_agent("summary", run_summary_agent(project_id)),
-        fetch_agent("leader_next_step", run_leader_next_step_agent(project_id, current_user["user_id"])),
+        ("bottleneck", run_bottleneck_agent(project_id)),
+        ("deadline", run_deadline_agent(project_id)),
+        ("health", run_health_agent(project_id)),
+        ("summary", run_summary_agent(project_id)),
+        ("leader_next_step", run_leader_next_step_agent(project_id)),
     ]
 
-    results = await asyncio.gather(*tasks)
     combined = {}
-    for r in results:
-        combined.update(r)
+    for agent_name, task in tasks:
+        combined.update(await fetch_agent(agent_name, task))
     return combined

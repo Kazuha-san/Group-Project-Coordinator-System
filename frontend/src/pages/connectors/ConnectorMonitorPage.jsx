@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { CONNECTOR_REGISTRY, CONNECTOR_LABELS } from './ConnectorRegistry'
 import { isCoolingDown } from '@/lib/cooldown'
+import { GITHUB_CONNECTOR_ENABLED, GOOGLE_DRIVE_ENABLED } from '@/config/features'
 
 export default function ConnectorMonitorPage() {
   const { projectId } = useParams()
@@ -18,10 +19,10 @@ export default function ConnectorMonitorPage() {
     const connectors = project.connectors
     const result = []
     
-    if (connectors.github || project.githubUrl || project.github_repo_url) {
+    if (GITHUB_CONNECTOR_ENABLED && (connectors.github || project.githubUrl || project.github_repo_url)) {
       result.push('github')
     }
-    if (connectors.drive || project.driveFolderUrl || project.drive_folder_url) {
+    if (GOOGLE_DRIVE_ENABLED && (connectors.drive || project.driveFolderUrl || project.drive_folder_url)) {
       result.push('drive')
     }
     
@@ -49,7 +50,7 @@ export default function ConnectorMonitorPage() {
   }, [projectId, connectedConnectors, fetchGithubSnapshot, fetchDriveSnapshot])
 
   useEffect(() => {
-    if (!projectId) return
+    if (!projectId || (!GITHUB_CONNECTOR_ENABLED && !GOOGLE_DRIVE_ENABLED)) return
     const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000
     const lastKey = `connector_last_fetch_${projectId}`
     const lastFetch = localStorage.getItem(lastKey)
@@ -87,10 +88,13 @@ export default function ConnectorMonitorPage() {
       <div className="flex-1 p-6 md:p-8 max-w-7xl mx-auto animate-fade-in">
         <div className="bg-white rounded-xl p-8 border border-[#c7c4d8] shadow-sm text-center">
           <span className="material-symbols-outlined text-4xl text-[#515f74] mb-4 block">link_off</span>
-          <h2 className="text-xl font-semibold text-[#131b2e] mb-2">No Connectors Configured</h2>
+          <h2 className="text-xl font-semibold text-[#131b2e] mb-2">
+            {!GITHUB_CONNECTOR_ENABLED && !GOOGLE_DRIVE_ENABLED ? 'Connectors unavailable' : 'No Connectors Configured'}
+          </h2>
           <p className="text-base text-[#515f74] max-w-md mx-auto">
-            This project does not have any connectors (GitHub or Google Drive) configured.
-            Ask your project leader to set up a connector.
+            {!GITHUB_CONNECTOR_ENABLED && !GOOGLE_DRIVE_ENABLED
+              ? 'GitHub and Google Drive integrations are currently unavailable for this demo.'
+              : 'This project does not have any enabled connectors configured.'}
           </p>
         </div>
       </div>

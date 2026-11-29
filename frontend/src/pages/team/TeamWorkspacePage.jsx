@@ -135,7 +135,7 @@ export default function TeamWorkspacePage() {
   }, [activeProjectId, fetchWorkspace])
 
   if (loading || workspace === null || !project) {
-    return <div className="p-6">Loading workspace…</div>
+    return <div className="p-6">Loading specifications…</div>
   }
 
   const projectName = project.name || 'Workspace'
@@ -169,7 +169,7 @@ export default function TeamWorkspacePage() {
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
       <div>
-        <h2 className="text-3xl font-bold text-[#131b2e]">Workspace</h2>
+        <h2 className="text-3xl font-bold text-[#131b2e]">Specifications</h2>
         <p className="text-sm text-[#515f74] mt-2">View the project brief, dependencies, and connectors.</p>
       </div>
 

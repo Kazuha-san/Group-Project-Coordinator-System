@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -17,6 +18,7 @@ from github import Github
 from github.GithubException import GithubException
 
 from app.core.auth import get_current_user
+from app.core.features import GITHUB_CONNECTOR_ENABLED, require_feature
 from app.core.project_utils import normalize_project_connectors
 from app.core.database import get_db
 
@@ -209,6 +211,12 @@ def _serialize_snapshot(repo: Any) -> dict:
     }
 
 
+def _fetch_remote_snapshot(owner: str, repo_name: str) -> dict:
+    github_client = _get_github_client()
+    repo = github_client.get_repo(f"{owner}/{repo_name}")
+    return _serialize_snapshot(repo)
+
+
 async def _store_snapshot(project_id: str, snapshot: dict, db) -> dict:
     result = (
         await db.table("ai_outputs")
@@ -263,10 +271,11 @@ def _is_snapshot_fresh(snapshot: dict | None) -> bool:
 
 
 async def refresh_project_snapshot(project_id: str, force: bool = False, db=None) -> dict:
+    require_feature(GITHUB_CONNECTOR_ENABLED, "GitHub integration")
+
     if db is None:
-        from app.core.database import get_db
-        from fastapi import Depends
-        db = await get_db()
+        from app.core.supabase import get_supabase_client
+        db = get_supabase_client()
 
     project_result = (
         await db.table("projects")
@@ -287,10 +296,8 @@ async def refresh_project_snapshot(project_id: str, force: bool = False, db=None
         return cached_snapshot
 
     owner, repo_name = _parse_repo_url(repo_url)
-    github_client = _get_github_client()
-
     try:
-        repo = github_client.get_repo(f"{owner}/{repo_name}")
+        snapshot = await asyncio.to_thread(_fetch_remote_snapshot, owner, repo_name)
     except GithubException as exc:
         if cached_snapshot and not force:
             return {
@@ -300,27 +307,6 @@ async def refresh_project_snapshot(project_id: str, force: bool = False, db=None
                 "refresh_error_detail": exc.data.get('message') if getattr(exc, 'data', None) else str(exc),
             }
         raise HTTPException(status_code=502, detail=f"Failed to access GitHub repository: {exc.data.get('message') if getattr(exc, 'data', None) else exc}") from exc
-    except Exception as exc:
-        if cached_snapshot and not force:
-            return {
-                **cached_snapshot,
-                "stale": True,
-                "refresh_error": "github_fetch_failed",
-                "refresh_error_detail": str(exc),
-            }
-        raise HTTPException(status_code=502, detail=f"GitHub snapshot failed: {exc}") from exc
-
-    try:
-        snapshot = _serialize_snapshot(repo)
-    except GithubException as exc:
-        if cached_snapshot and not force:
-            return {
-                **cached_snapshot,
-                "stale": True,
-                "refresh_error": "github_snapshot_serialization_failed",
-                "refresh_error_detail": exc.data.get('message') if getattr(exc, 'data', None) else str(exc),
-            }
-        raise HTTPException(status_code=502, detail=f"Failed to serialize GitHub snapshot: {exc}") from exc
     except Exception as exc:
         if cached_snapshot and not force:
             return {
@@ -345,6 +331,7 @@ async def _get_snapshot_response(project_id: str, db) -> dict:
 @router.get("/snapshot/{project_id}")
 @limiter.limit("30/minute")
 async def get_snapshot(request: Request, project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
+    require_feature(GITHUB_CONNECTOR_ENABLED, "GitHub integration")
     await _ensure_project_member(project_id, current_user["user_id"], db)
     try:
         return await _get_snapshot_response(project_id, db)
@@ -358,6 +345,7 @@ async def get_snapshot(request: Request, project_id: str, current_user: dict = D
 @router.post("/poll/{project_id}")
 @limiter.limit("3/minute")
 async def poll_snapshot(request: Request, project_id: str, current_user: dict = Depends(get_current_user), db = Depends(get_db)):
+    require_feature(GITHUB_CONNECTOR_ENABLED, "GitHub integration")
     await _ensure_project_member(project_id, current_user["user_id"], db)
     try:
         return await refresh_project_snapshot(project_id, force=True, db=db)

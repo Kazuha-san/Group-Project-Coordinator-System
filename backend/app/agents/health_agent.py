@@ -14,9 +14,7 @@ import uuid
 from datetime import date, datetime, timezone
 from typing import Optional
 
-from app.core.ai_utils import safe_generate_json
-from app.core.gemini import flash_config, FLASH_MODEL
-from app.core.groq_client import groq_generate_json_with_backup, GROQ_STRONG_MODEL
+from app.core.groq_client import groq_generate_json_with_backup, GROQ_FAST_MODEL
 from app.core.supabase import get_supabase_client
 from app.core.agent_context import build_shared_context, format_workspace_context
 
@@ -62,7 +60,22 @@ def _health_label(actual: float, expected: float, overdue_count: int) -> str:
     return "on_track"
 
 
-def _build_health_prompt(ctx, actual_progress: float, expected_progress: float) -> str:
+def _days_remaining(deadline: str | None) -> int | None:
+    if not deadline:
+        return None
+    try:
+        deadline_date = date.fromisoformat(str(deadline)[:10])
+    except ValueError:
+        return None
+    return (deadline_date - date.today()).days
+
+
+def _build_health_prompt(
+    ctx,
+    actual_progress: float,
+    expected_progress: float,
+    card_metrics: dict,
+) -> str:
     gap = expected_progress - actual_progress
     status_word = "ahead of" if gap < 0 else ("on") if abs(gap) <= 5 else "behind"
     
@@ -88,6 +101,15 @@ Tasks: {ctx.done_count}/{ctx.total_count} done
 Overdue tasks: {len(ctx.overdue_tasks)}
 Open conflicts: {len(ctx.open_conflicts)}
 
+HEALTH CARD METRICS (copy these values exactly into the JSON):
+actual_progress: {card_metrics["actual_progress"]}
+expected_progress: {card_metrics["expected_progress"]}
+tasks_done: {card_metrics["tasks_done"]}
+tasks_total: {card_metrics["tasks_total"]}
+tasks_remaining: {card_metrics["tasks_remaining"]}
+active_blockers: {card_metrics["active_blockers"]}
+days_remaining: {"null" if card_metrics["days_remaining"] is None else card_metrics["days_remaining"]}
+
 PROJECT WORKSPACE CONTEXT:
 {format_workspace_context(ctx.workspace)}
 
@@ -98,6 +120,13 @@ OVERDUE TASKS:
 {overdue_lines}
 
 Generate a project health JSON snapshot with these exact fields:
+- actual_progress: number, copied exactly from the health card metrics above
+- expected_progress: number, copied exactly from the health card metrics above
+- tasks_done: integer, copied exactly from the health card metrics above
+- tasks_total: integer, copied exactly from the health card metrics above
+- tasks_remaining: integer, copied exactly from the health card metrics above
+- active_blockers: integer, copied exactly from the health card metrics above
+- days_remaining: integer or null, copied exactly from the health card metrics above
 - health_label: "on_track" | "behind" | "at_risk" | "critical"
 - gap_analysis: one sentence explaining the progress gap
 - velocity_trend: "accelerating" | "steady" | "slowing" | "stalled"
@@ -110,6 +139,17 @@ Return ONLY valid JSON, no markdown.
 """
 
 
+def _validated_card_metrics(ai_result: dict, expected: dict) -> dict:
+    metrics = {}
+    for key, expected_value in expected.items():
+        reported_value = ai_result.get(key)
+        if key not in ai_result or isinstance(reported_value, bool) or reported_value != expected_value:
+            logger.warning("Health agent returned an invalid %s; using project data", key)
+            reported_value = expected_value
+        metrics[key] = reported_value
+    return metrics
+
+
 async def run_health_agent(project_id: str) -> Optional[dict]:
     """
     Run the health agent for a project. Builds a snapshot and stores it.
@@ -118,11 +158,21 @@ async def run_health_agent(project_id: str) -> Optional[dict]:
     try:
         ctx = await build_shared_context(project_id)
 
-        actual_progress = ctx.progress_pct
+        actual_progress = round(ctx.progress_pct, 2)
         expected_progress = _calculate_expected_progress(
             ctx.project.get("created_at"),
             ctx.project.get("deadline"),
         )
+        expected_progress = round(expected_progress, 2)
+        card_metrics = {
+            "actual_progress": actual_progress,
+            "expected_progress": expected_progress,
+            "tasks_done": ctx.done_count,
+            "tasks_total": ctx.total_count,
+            "tasks_remaining": max(ctx.total_count - ctx.done_count, 0),
+            "active_blockers": len(ctx.open_conflicts),
+            "days_remaining": _days_remaining(ctx.project.get("deadline")),
+        }
 
         # Days elapsed for velocity
         try:
@@ -138,13 +188,14 @@ async def run_health_agent(project_id: str) -> Optional[dict]:
         velocity = _velocity_score(ctx.tasks, days_elapsed)
         health = _health_label(actual_progress, expected_progress, len(ctx.overdue_tasks))
 
-        # Ask Gemini for richer analysis
-        prompt = _build_health_prompt(ctx, actual_progress, expected_progress)
+        # Ask Groq for richer analysis.
+        prompt = _build_health_prompt(ctx, actual_progress, expected_progress, card_metrics)
         ai_result = await groq_generate_json_with_backup(
-            primary_model=GROQ_STRONG_MODEL,
+            primary_model=GROQ_FAST_MODEL,
             system="You are an intelligent project management assistant. Always respond with valid JSON only.",
             user=prompt,
             fallback={
+                **card_metrics,
                 "health_label": health,
                 "gap_analysis": f"Project is {abs(expected_progress - actual_progress):.1f}% behind expected pace.",
                 "velocity_trend": "steady",
@@ -153,15 +204,16 @@ async def run_health_agent(project_id: str) -> Optional[dict]:
                 "projected_completion": "on_time" if actual_progress >= expected_progress else "late_7_days",
             }
         )
+        reported_card_metrics = _validated_card_metrics(ai_result, card_metrics)
 
         snapshot = {
             "id": str(uuid.uuid4()),
             "project_id": project_id,
             "snapshot_date": date.today().isoformat(),
-            "actual_progress": round(actual_progress, 2),
-            "expected_progress": round(expected_progress, 2),
-            "tasks_done": ctx.done_count,
-            "tasks_total": ctx.total_count,
+            "actual_progress": reported_card_metrics["actual_progress"],
+            "expected_progress": reported_card_metrics["expected_progress"],
+            "tasks_done": reported_card_metrics["tasks_done"],
+            "tasks_total": reported_card_metrics["tasks_total"],
             "overdue_count": len(ctx.overdue_tasks),
             "velocity_score": velocity,
             "health_label": ai_result.get("health_label", health),
@@ -172,6 +224,9 @@ async def run_health_agent(project_id: str) -> Optional[dict]:
                 "recommendation": ai_result.get("recommendation", ""),
                 "projected_completion": ai_result.get("projected_completion", "on_time"),
                 "open_conflicts": len(ctx.open_conflicts),
+                "tasks_remaining": reported_card_metrics["tasks_remaining"],
+                "active_blockers": reported_card_metrics["active_blockers"],
+                "days_remaining": reported_card_metrics["days_remaining"],
                 "gap_pct": round(expected_progress - actual_progress, 2),
             },
         }

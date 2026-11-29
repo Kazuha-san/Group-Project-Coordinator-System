@@ -1,17 +1,8 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useEffect } from 'react'
 import { useParams } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/contexts/ToastContext'
-import { healthApi } from '@/services/api'
-import { getCache, setCache } from '@/lib/cache'
-import { isTaskComplete } from '@/lib/taskStatus'
-import { isCoolingDown, setCooldown, timeRemaining, formatCooldown } from '@/lib/cooldown'
-import {
-  ResponsiveContainer,
-  AreaChart, Area,
-  BarChart, Bar,
-  XAxis, YAxis, CartesianGrid, Tooltip,
-} from 'recharts'
+import AIHealthCard from './AIHealthCard'
 
 // ─────────────────────────────────────────────
 // Constants
@@ -19,59 +10,6 @@ import {
 
 // ─────────────────────────────────────────────
 // Helpers
-
-function getHealthStatus(overallProgress, expectedProgress, openConflicts) {
-  if (openConflicts > 0 || (expectedProgress && overallProgress < expectedProgress - 20)) return 'critical'
-  if (overallProgress < expectedProgress - 10) return 'at_risk'
-  if (overallProgress < expectedProgress) return 'behind'
-  return 'on_track'
-}
-
-function getHealthBadge(healthStatus) {
-  const configs = {
-    on_track:  { bg: '#f0fdf4', text: '#059669', label: 'On Track' },
-    behind:    { bg: '#fffbeb', text: '#92400e', label: 'Behind' },
-    at_risk:   { bg: '#fffbeb', text: '#92400e', label: 'At Risk' },
-    critical:  { bg: '#fef2f2', text: '#ba1a1a', label: 'Critical' },
-  }
-  return configs[healthStatus] || configs.on_track
-}
-
-function getTodayDateString() {
-  return new Date().toISOString().split('T')[0]
-}
-
-function getDaysRemaining(deadline) {
-  if (!deadline) return null
-  const diff = new Date(deadline) - new Date()
-  return Math.ceil(diff / (1000 * 60 * 60 * 24))
-}
-
-const REPORT_REFRESH_LIMIT = 10
-
-function getRemainingRefreshes(projectId) {
-  const key = `nexus_report_refreshes_${projectId}_${getTodayDateString()}`
-  const stored = localStorage.getItem(key)
-  return Math.max(0, REPORT_REFRESH_LIMIT - (stored ? parseInt(stored, 10) : 0))
-}
-
-function incrementRefreshCount(projectId) {
-  const key = `nexus_report_refreshes_${projectId}_${getTodayDateString()}`
-  const current = parseInt(localStorage.getItem(key) || '0', 10)
-  localStorage.setItem(key, String(Math.min(current + 1, REPORT_REFRESH_LIMIT)))
-}
-
-function getCachedReport(projectId) {
-  try {
-    return getCache(`nexus_ai_report_${projectId}`) || null
-  } catch (e) {
-    return null
-  }
-}
-
-function cacheReport(projectId, data) {
-  setCache(`nexus_ai_report_${projectId}`, data, 24 * 60 * 60 * 1000)
-}
 
 function formatAIText(value) {
   if (!value && value !== 0) return null
@@ -108,197 +46,68 @@ function formatAIText(value) {
   return String(value)
 }
 
+function parseLeaderGuidance(value) {
+  const text = formatAIText(value)
+    ?.replace(/[\u00a0\u202f]/g, ' ')
+    .trim()
+  if (!text) return null
+
+  const headings = [...text.matchAll(/\*\*(Action|Why it matters now|Concrete steps):\*\*/gi)]
+  if (headings.length < 3) return null
+
+  const sections = {}
+  headings.forEach((heading, index) => {
+    const key = heading[1].toLowerCase()
+    const contentStart = heading.index + heading[0].length
+    const contentEnd = headings[index + 1]?.index ?? text.length
+    sections[key] = text.slice(contentStart, contentEnd).trim()
+  })
+
+  if (!sections.action || !sections['why it matters now'] || !sections['concrete steps']) {
+    return null
+  }
+
+  const steps = [...sections['concrete steps'].matchAll(
+    /(?:^|\s)\d+[.)]\s+([\s\S]*?)(?=(?:\s+\d+[.)]\s+)|$)/g
+  )].map(match => match[1].trim()).filter(Boolean)
+
+  return {
+    action: sections.action,
+    reason: sections['why it matters now'],
+    steps: steps.length ? steps : [sections['concrete steps']],
+  }
+}
+
+function LeaderGuidanceContent({ value }) {
+  const text = formatAIText(value) || String(value)
+  const guidance = parseLeaderGuidance(value)
+
+  if (!guidance) {
+    return <p className="text-base leading-relaxed text-[#131b2e] whitespace-pre-wrap">{text}</p>
+  }
+
+  return (
+    <div className="space-y-4">
+      <section className="rounded-lg border-l-4 border-[#4f46e5] bg-white/80 p-4">
+        <h4 className="text-xs font-bold uppercase tracking-wider text-[#4f46e5]">Action</h4>
+        <p className="mt-1 text-base leading-relaxed text-[#131b2e]">{guidance.action}</p>
+      </section>
+      <section>
+        <h4 className="text-xs font-bold uppercase tracking-wider text-[#515f74]">Why it matters now</h4>
+        <p className="mt-1 text-sm leading-relaxed text-[#374151]">{guidance.reason}</p>
+      </section>
+      <section>
+        <h4 className="text-xs font-bold uppercase tracking-wider text-[#515f74]">Concrete steps</h4>
+        <ol className="mt-2 list-decimal space-y-2 pl-5 text-sm leading-relaxed text-[#374151]">
+          {guidance.steps.map((step, index) => <li key={`${index}-${step}`}>{step}</li>)}
+        </ol>
+      </section>
+    </div>
+  )
+}
+
 function SkeletonCard({ height = 'h-32' }) {
   return <div className={`bg-[#f2f3ff] rounded-xl animate-pulse ${height}`} />
-}
-
-function HealthVisual({ overallProgress, expectedProgress, daysRemaining }) {
-  return (
-    <div className="space-y-3">
-      <div className="space-y-1.5">
-        <div className="flex justify-between text-xs text-[#515f74]">
-          <span>Actual</span><span>{overallProgress}% Complete</span>
-        </div>
-        <div className="w-full bg-[#f2f3ff] rounded-full h-3 overflow-hidden">
-          <div className="bg-[#4f46e5] h-3 rounded-full transition-all duration-500" style={{ width: `${overallProgress}%` }} />
-        </div>
-      </div>
-      <div className="space-y-1.5">
-        <div className="flex justify-between text-xs text-[#515f74]">
-          <span>Expected</span><span>{expectedProgress}% Expected</span>
-        </div>
-        <div className="w-full bg-[#f2f3ff] rounded-full h-3 overflow-hidden">
-          <div className="bg-[#c7c4d8] h-3 rounded-full transition-all duration-500" style={{ width: `${expectedProgress}%` }} />
-        </div>
-      </div>
-      <div className="flex gap-4 pt-2 border-t border-[#e9e9f0]">
-        {[
-          { val: `${overallProgress}%`, label: 'Complete' },
-          { val: `${expectedProgress}%`, label: 'Expected' },
-          { val: daysRemaining, label: 'Days Left' },
-        ].map(({ val, label }) => (
-          <div key={label} className="flex-1 text-center">
-            <div className="text-sm font-bold text-[#131b2e]">{val}</div>
-            <div className="text-xs text-[#6b7280]">{label}</div>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function ProjectHealthCard({ projectId, overallProgress, refreshKey }) {
-  const [snapshot, setSnapshot] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [serviceUnavailable, setServiceUnavailable] = useState(false)
-  const [refreshing, setRefreshing] = useState(false)
-
-  const loadSnapshot = useCallback(async (force = false) => {
-    if (!projectId) return
-    setServiceUnavailable(false)
-    if (force) setRefreshing(true)
-    try {
-      const result = await healthApi.getSnapshot(projectId, force)
-      if (!result || result.service_unavailable) {
-        setServiceUnavailable(true)
-        setSnapshot(result?.snapshot || null)
-      } else {
-        setSnapshot(result.snapshot || result)
-      }
-    } catch (err) {
-      console.error('Health snapshot error:', err)
-      setServiceUnavailable(true)
-      setSnapshot(null)
-    } finally {
-      setLoading(false)
-      setRefreshing(false)
-    }
-  }, [projectId])
-
-  useEffect(() => { loadSnapshot() }, [loadSnapshot])
-
-  useEffect(() => {
-    if (refreshKey > 0) {
-      loadSnapshot(true)
-    }
-  }, [loadSnapshot, refreshKey])
-
-  if (loading) {
-    return (
-      <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-        <div className="animate-pulse space-y-4">
-          <div className="h-6 bg-[#e5e7eb] rounded w-2/5" />
-          <div className="h-4 bg-[#e5e7eb] rounded w-1/4" />
-          <div className="space-y-2">
-            <div className="h-3 bg-[#e5e7eb] rounded" />
-            <div className="h-3 bg-[#e5e7eb] rounded" />
-          </div>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="h-16 bg-[#e5e7eb] rounded" />
-            <div className="h-16 bg-[#e5e7eb] rounded" />
-            <div className="h-16 bg-[#e5e7eb] rounded" />
-            <div className="h-16 bg-[#e5e7eb] rounded" />
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  if (serviceUnavailable) {
-    return (
-      <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-        <div className="space-y-3">
-          <div>
-            <h3 className="text-base font-semibold text-[#131b2e]">Project Health</h3>
-            <p className="text-sm text-[#515f74] mt-2">Health snapshot is currently unavailable. Use the top-right Refresh button to retry.</p>
-          </div>
-          {refreshing && (
-            <div className="text-xs text-[#4f46e5]">Refreshing health snapshot...</div>
-          )}
-        </div>
-      </div>
-    )
-  }
-
-  const actual = snapshot?.actual_progress ?? overallProgress ?? 0
-  const expected = snapshot?.expected_progress ?? 0
-  const gapValue = Math.round(actual - expected)
-  const gapLabel = actual === expected ? 'On schedule' : (actual > expected ? `${Math.abs(gapValue)}% ahead` : `${Math.abs(gapValue)}% behind schedule`)
-  const projected = snapshot?.raw_data?.projected_completion?.replace(/_/g, ' ') || 'on time'
-  const updatedAt = snapshot?.snapshot_date ? new Date(snapshot.snapshot_date).toLocaleDateString() : null
-  const badge = getHealthBadge(getHealthStatus(actual, expected, snapshot?.open_conflicts || 0))
-
-  return (
-    <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6 space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-        <div>
-          <h3 className="text-lg font-semibold text-[#131b2e]">Project Health</h3>
-          {updatedAt && <p className="text-xs text-[#6b7280] mt-1">Updated {updatedAt}</p>}
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="px-3 py-1 rounded-full text-xs font-semibold" style={{ backgroundColor: badge.bg, color: badge.text }}>
-            {badge.label}
-          </span>
-          {refreshing && (
-            <span className="text-xs text-[#4f46e5]">Refreshing health snapshot...</span>
-          )}
-        </div>
-      </div>
-      <div className="space-y-4">
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center justify-between text-sm text-[#374151]">
-            <span>Actual {actual}%</span>
-            <span>Expected {expected}%</span>
-          </div>
-          <div className="space-y-2">
-            <div className="w-full bg-[#f2f3ff] rounded-full h-3 overflow-hidden">
-              <div className="bg-[#4f46e5] h-3 rounded-full" style={{ width: `${Math.min(actual, 100)}%` }} />
-            </div>
-            <div className="w-full bg-[#f8fafc] border border-[#d1d5db] rounded-full h-3 overflow-hidden">
-              <div className="bg-[#c7c4d8] h-3 rounded-full" style={{ width: `${Math.min(expected, 100)}%` }} />
-            </div>
-          </div>
-          <div className="text-sm font-medium text-[#6b7280]">{gapLabel}</div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-xl border border-[#e5e7eb] bg-[#f8fafc] p-4">
-          <div className="text-lg font-semibold text-[#131b2e]">{snapshot?.tasks_done ?? 0}/{snapshot?.tasks_total ?? 0}</div>
-          <div className="text-xs text-[#6b7280] mt-1">Tasks Done</div>
-        </div>
-        <div className="rounded-xl border border-[#e5e7eb] bg-[#fefce8] p-4">
-          <div className="text-lg font-semibold text-[#92400e]">{snapshot?.overdue_count ?? 0}</div>
-          <div className="text-xs text-[#6b7280] mt-1">Overdue</div>
-        </div>
-        <div className="rounded-xl border border-[#e5e7eb] bg-[#eef2ff] p-4">
-          <div className="text-lg font-semibold text-[#4338ca]">{snapshot?.velocity_score ?? 0}</div>
-          <div className="text-xs text-[#6b7280] mt-1">Velocity (tasks/day)</div>
-        </div>
-        <div className="rounded-xl border border-[#e5e7eb] bg-[#ecfdf5] p-4">
-          <div className="text-lg font-semibold text-[#0f766e]">{projected}</div>
-          <div className="text-xs text-[#6b7280] mt-1">Projected</div>
-        </div>
-      </div>
-
-      <div className="space-y-3">
-        <div className="flex items-start gap-3">
-          <span className="material-symbols-outlined text-[#4f46e5] text-[20px]">electric_bolt</span>
-          <div>
-            <p className="text-sm font-semibold text-[#131b2e]">AI Insight</p>
-            <p className="text-sm text-[#515f74] mt-1">{formatAIText(snapshot?.ai_summary) || 'No insight available.'}</p>
-          </div>
-        </div>
-        <div className="flex items-start gap-3">
-          <span className="material-symbols-outlined text-[#4f46e5] text-[20px]">trending_up</span>
-          <div>
-            <p className="text-sm font-semibold text-[#131b2e]">Velocity</p>
-            <p className="text-sm text-[#515f74] mt-1">{snapshot?.velocity_score ?? 0} tasks/day · {snapshot?.raw_data?.velocity_trend?.replace('_', ' ') || 'stable'}</p>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
 }
 
 // ─────────────────────────────────────────────
@@ -328,72 +137,8 @@ function LeaderNextStepCard({ leaderNextStep, loading }) {
           <div className="h-4 bg-[#e0e7ff] rounded animate-pulse w-5/6" />
         </div>
       ) : (
-        <p className="text-base leading-relaxed text-[#131b2e] text-justify">
-          {formatAIText(leaderNextStep) || leaderNextStep}
-        </p>
+        <LeaderGuidanceContent value={leaderNextStep} />
       )}
-    </div>
-  )
-}
-
-// ─────────────────────────────────────────────
-// ProjectCalendar  (proper month grid)
-// ─────────────────────────────────────────────
-
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const MONTHS   = ['January','February','March','April','May','June','July','August','September','October','November','December']
-
-function sameDay(a, b) {
-  return a.getFullYear() === b.getFullYear() &&
-         a.getMonth()    === b.getMonth()    &&
-         a.getDate()     === b.getDate()
-}
-
-function isoToDate(str) {
-  if (!str) return null
-  const d = new Date(str)
-  return isNaN(d) ? null : d
-}
-
-// ─────────────────────────────────────────────
-// TeamPerformance
-// ─────────────────────────────────────────────
-
-function TeamPerformance({ memberProgress }) {
-  if (!memberProgress?.length) {
-    return (
-      <div className="rounded-xl border border-[#c7c4d8] bg-white p-6 text-center text-sm text-[#515f74]">
-        Team performance data will appear once members have tasks.
-      </div>
-    )
-  }
-  return (
-    <div className="flex gap-4 overflow-x-auto pb-2 scrollbar-hide">
-      {memberProgress.map((member, i) => {
-        const totalTasks = member.totalTasks || member.total || 0
-        const completedTasks = member.completedTasks || member.completed || 0
-        const overdueTasks = member.overdueTasks || 0
-        const pct       = member.combined_score || (totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0)
-        const hasOverdue = overdueTasks > 0
-        const statusText  = pct === 100 ? 'Complete' : hasOverdue ? 'Behind' : totalTasks === 0 ? 'No tasks' : 'On Track'
-        const statusColor = pct === 100 ? 'text-[#059669]' : hasOverdue ? 'text-[#92400e]' : totalTasks === 0 ? 'text-[#6b7280]' : 'text-[#4f46e5]'
-        return (
-          <div key={i} className="min-w-[200px] bg-white border border-[#c7c4d8] rounded-xl p-4 flex-shrink-0">
-            <div className="flex items-center justify-between mb-2">
-              <span className="font-semibold text-[#131b2e] text-sm truncate pr-1">{member.name}</span>
-              {member.role === 'leader' && (
-                <span className="bg-[#f2f3ff] text-[#4f46e5] text-[10px] px-2 py-0.5 rounded-full flex-shrink-0">Leader</span>
-              )}
-            </div>
-            <div className="text-xs text-[#515f74] mb-2">{completedTasks} / {totalTasks} tasks</div>
-            <div className="w-full bg-[#f2f3ff] rounded-full h-1.5 mb-2 overflow-hidden">
-              <div className="bg-[#4f46e5] h-1.5 rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
-            </div>
-            {hasOverdue && <div className="text-xs font-medium text-[#ba1a1a] mb-1">{overdueTasks} overdue</div>}
-            <div className={`text-xs font-medium ${statusColor}`}>{statusText}</div>
-          </div>
-        )
-      })}
     </div>
   )
 }
@@ -402,7 +147,7 @@ function TeamPerformance({ memberProgress }) {
 // BottleneckReport
 // ─────────────────────────────────────────────
 
-function BottleneckReport({ bottlenecks, serviceUnavailable, message }) {
+function BottleneckReport({ bottlenecks, serviceUnavailable, queued, message }) {
   if (serviceUnavailable) {
     return (
       <div className="bg-[#fef2f2] border border-[#fecaca] rounded-xl p-6 flex items-center gap-4">
@@ -410,8 +155,14 @@ function BottleneckReport({ bottlenecks, serviceUnavailable, message }) {
           <span className="material-symbols-outlined text-white">error</span>
         </div>
         <div>
-          <h4 className="text-base font-semibold text-[#ba1a1a]">Bottleneck Analysis Unavailable</h4>
-          <p className="text-sm text-[#92400e]">The AI bottleneck analysis could not be loaded right now.</p>
+          <h4 className="text-base font-semibold text-[#ba1a1a]">
+            {queued ? 'Bottleneck Analysis Queued' : 'Bottleneck Analysis Unavailable'}
+          </h4>
+          <p className="text-sm text-[#92400e]">
+            {queued
+              ? 'This analysis will retry automatically when the usage window allows.'
+              : 'The AI bottleneck analysis could not be loaded right now.'}
+          </p>
           {message && <p className="text-xs text-[#6b7280] mt-1">{message}</p>}
         </div>
       </div>
@@ -475,350 +226,70 @@ function BottleneckReport({ bottlenecks, serviceUnavailable, message }) {
 }
 
 // ─────────────────────────────────────────────
-// ConflictPulse
-// ─────────────────────────────────────────────
-
-function ConflictPulse({ conflicts }) {
-  if (!conflicts?.length) {
-    return (
-      <div className="bg-[#f0fdf4] border border-[#bbf7d0] rounded-xl p-6 flex items-center gap-4">
-        <div className="w-10 h-10 bg-[#059669] rounded-lg flex items-center justify-center flex-shrink-0">
-          <span className="material-symbols-outlined text-white">check_circle</span>
-        </div>
-        <div>
-          <h4 className="text-base font-semibold text-[#059669]">No Active Conflicts</h4>
-          <p className="text-sm text-[#065f46]">All team conflicts have been resolved.</p>
-        </div>
-      </div>
-    )
-  }
-  const open       = conflicts.filter(c => c.status === 'open').length
-  const discussing = conflicts.filter(c => c.status === 'in_discussion').length
-  const resolved   = conflicts.filter(c => c.status === 'resolved').length
-  return (
-    <div className="space-y-4">
-      <h4 className="text-base font-semibold text-[#131b2e]">Conflict Pulse</h4>
-      <div className="flex gap-2">
-        <div className="inline-flex items-center gap-1 bg-[#fef2f2] border border-[#fecaca] rounded-lg px-3 py-1.5">
-          <span className="font-semibold leading-none text-[#ba1a1a]">{open}</span>
-          <span className="text-xs text-[#6b7280] ml-1">open</span>
-        </div>
-        <div className="inline-flex items-center gap-1 bg-[#fffbeb] border border-[#fde68a] rounded-lg px-3 py-1.5">
-          <span className="font-semibold leading-none text-[#92400e]">{discussing}</span>
-          <span className="text-xs text-[#6b7280] ml-1">discussing</span>
-        </div>
-        <div className="inline-flex items-center gap-1 bg-[#f0fdf4] border border-[#bbf7d0] rounded-lg px-3 py-1.5">
-          <span className="font-semibold leading-none text-[#059669]">{resolved}</span>
-          <span className="text-xs text-[#6b7280] ml-1">resolved</span>
-        </div>
-      </div>
-      <div className="space-y-2 max-h-[280px] overflow-y-auto">
-        {conflicts.filter(c => c.status === 'open').slice(0, 5).map((c, i) => (
-          <div key={i} className="bg-[#f9fafb] rounded-lg p-3 border border-[#e9e9f0]">
-            <div className="flex items-center gap-2 mb-1">
-              <span className="bg-[#f2f3ff] text-[#4f46e5] text-[10px] px-2 py-0.5 rounded-full">
-                {c.type === 'task_conflict' ? 'Task Conflict' : 'Member Conflict'}
-              </span>
-              <span className={`text-xs font-medium ${c.severity === 'critical' || c.severity === 'serious' ? 'text-[#ba1a1a]' : 'text-[#6b7280]'}`}>
-                {c.severity === 'critical' || c.severity === 'serious' ? 'Serious' : 'Minor'}
-              </span>
-            </div>
-            <p className="text-sm text-[#131b2e] mb-1 truncate">{c.desc}</p>
-            <p className="text-xs text-[#6b7280]">Raised by {c.person1?.name || c.raised_by}</p>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-// ─────────────────────────────────────────────
-// WorkItemCharts — data helpers
-// ─────────────────────────────────────────────
-
-function groupByWeek(items, getDate) {
-  const map = {}
-  for (const item of items) {
-    const d = getDate(item)
-    if (!d || isNaN(d)) continue
-    const monday = new Date(d)
-    monday.setDate(d.getDate() - ((d.getDay() + 6) % 7))
-    monday.setHours(0, 0, 0, 0)
-    const key = monday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-    if (!map[key]) map[key] = { week: key, _ms: monday.getTime(), items: [] }
-    map[key].items.push(item)
-  }
-  return Object.values(map).sort((a, b) => a._ms - b._ms)
-}
-
-/**
- * Best-effort completion date for a task.
- * Priority: updated_at (only if meaningfully later than created_at) → due_date → created_at
- * This handles the case where the backend never writes updated_at on status change.
- */
-function resolveCompletionDate(t) {
-  const created = t.created_at ? new Date(t.created_at) : null
-  const updated = t.updated_at ? new Date(t.updated_at) : null
-  const due     = t.due_date   ? new Date(t.due_date)   : null
-
-  // updated_at is meaningful if it's more than 60 seconds after created_at
-  if (updated && created && (updated - created) > 60000) return updated
-  // fall back to due_date if it exists and is a real date
-  if (due && !isNaN(due)) return due
-  // last resort: created_at (task was marked done at creation / mock data)
-  return created
-}
-
-function buildLeadTimeData(doneTasks) {
-  const valid = doneTasks.filter(t => t.created_at)
-  const byWeek = groupByWeek(valid, t => new Date(t.created_at))
-  return byWeek.map(({ week, items }) => {
-    const avg =
-      items.reduce((sum, t) => {
-        const completedAt = resolveCompletionDate(t)
-        const createdAt   = new Date(t.created_at)
-        const ms = completedAt ? Math.max(0, completedAt - createdAt) : 0
-        return sum + ms
-      }, 0) /
-      items.length /
-      3600000  // ms → hours
-    return { week, avgHours: Math.round(avg * 10) / 10, count: items.length }
-  })
-}
-
-function buildCompletionTrendData(doneTasks) {
-  const valid = doneTasks.filter(t => t.created_at)
-  const byWeek = groupByWeek(valid, t => resolveCompletionDate(t))
-  return byWeek.map(({ week, items }) => ({ week, completed: items.length }))
-}
-
-// ─────────────────────────────────────────────
-// WorkItemCharts — tooltip
-// ─────────────────────────────────────────────
-
-function ChartTooltip({ active, payload, label, formatter, unit }) {
-  if (!active || !payload?.length) return null
-  const val = payload[0]?.value
-  const display = formatter ? formatter(val) : `${val}${unit || ''}`
-  return (
-    <div className="bg-white border border-[#e5e7eb] rounded-lg shadow-md px-3 py-2 text-xs">
-      <p className="text-[#6b7280] mb-1">{label}</p>
-      <p className="font-semibold text-[#131b2e]">{display}</p>
-    </div>
-  )
-}
-
-function EmptyChart({ message }) {
-  return (
-    <div className="flex flex-col items-center justify-center h-40 gap-2">
-      <span className="material-symbols-outlined text-[#c7c4d8] text-4xl">bar_chart</span>
-      <p className="text-sm text-[#9ca3af]">{message}</p>
-    </div>
-  )
-}
-
-// ─────────────────────────────────────────────
-// WorkItemCharts — chart subcomponents
-// ─────────────────────────────────────────────
-
-function LeadTimeChart({ data, taskCount }) {
-  if (!data.length) return (
-    <EmptyChart message={taskCount > 0 ? "Tasks found but missing date fields" : "Complete tasks to see lead time data"} />
-  )
-  const formatHours = (h) => h < 24 ? `${h}h avg` : `${(h / 24).toFixed(1)}d avg`
-  return (
-    <ResponsiveContainer width="100%" height={200}>
-      <AreaChart data={data} margin={{ top: 8, right: 12, left: -20, bottom: 0 }}>
-        <defs>
-          <linearGradient id="leadFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="10%" stopColor="#4f46e5" stopOpacity={0.15} />
-            <stop offset="95%" stopColor="#4f46e5" stopOpacity={0} />
-          </linearGradient>
-        </defs>
-        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f4" />
-        <XAxis
-          dataKey="week"
-          tick={{ fontSize: 11, fill: '#9ca3af' }}
-          tickLine={false}
-          axisLine={{ stroke: '#e9e9f0' }}
-          interval="preserveStartEnd"
-        />
-        <YAxis
-          tick={{ fontSize: 11, fill: '#9ca3af' }}
-          tickLine={false}
-          axisLine={false}
-          tickFormatter={(v) => v < 24 ? `${v}h` : `${(v / 24).toFixed(0)}d`}
-        />
-        <Tooltip
-          content={({ active, payload, label }) => (
-            <ChartTooltip active={active} payload={payload} label={label} formatter={formatHours} />
-          )}
-        />
-        <Area
-          type="monotone"
-          dataKey="avgHours"
-          stroke="#4f46e5"
-          strokeWidth={2}
-          fill="url(#leadFill)"
-          dot={{ r: 3, fill: '#4f46e5', strokeWidth: 0 }}
-          activeDot={{ r: 5, fill: '#4f46e5' }}
-        />
-      </AreaChart>
-    </ResponsiveContainer>
-  )
-}
-
-function CompletionTrendChart({ data, taskCount }) {
-  if (!data.length) return (
-    <EmptyChart message={taskCount > 0 ? "Tasks found but missing date fields" : "Complete tasks to see completion trends"} />
-  )
-  return (
-    <ResponsiveContainer width="100%" height={200}>
-      <BarChart data={data} margin={{ top: 8, right: 12, left: -20, bottom: 0 }}>
-        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f4" />
-        <XAxis
-          dataKey="week"
-          tick={{ fontSize: 11, fill: '#9ca3af' }}
-          tickLine={false}
-          axisLine={{ stroke: '#e9e9f0' }}
-          interval="preserveStartEnd"
-        />
-        <YAxis
-          tick={{ fontSize: 11, fill: '#9ca3af' }}
-          tickLine={false}
-          axisLine={false}
-          allowDecimals={false}
-        />
-        <Tooltip
-          content={({ active, payload, label }) => (
-            <ChartTooltip
-              active={active}
-              payload={payload}
-              label={label}
-              unit={payload?.[0]?.value === 1 ? ' task' : ' tasks'}
-            />
-          )}
-        />
-        <Bar dataKey="completed" fill="#4f46e5" radius={[4, 4, 0, 0]} maxBarSize={40} />
-      </BarChart>
-    </ResponsiveContainer>
-  )
-}
-
-// ─────────────────────────────────────────────
-// WorkItemCharts — main card pair
-// ─────────────────────────────────────────────
-
-function WorkItemCharts({ kanbanColumns }) {
-  const doneTasks = useMemo(
-    () => kanbanColumns.find(c => c.id === 'done')?.tasks || [],
-    [kanbanColumns]
-  )
-  const leadTimeData   = useMemo(() => buildLeadTimeData(doneTasks),      [doneTasks])
-  const completionData = useMemo(() => buildCompletionTrendData(doneTasks), [doneTasks])
-
-  return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-
-      {/* Lead Time */}
-      <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-        <div className="mb-4">
-          <h3 className="text-base font-semibold text-[#131b2e]">Work Item Lead Time</h3>
-          <p className="text-xs text-[#9ca3af] mt-0.5">
-            Average time from task creation to completion, by week
-          </p>
-        </div>
-        <LeadTimeChart data={leadTimeData} taskCount={doneTasks.length} />
-        {leadTimeData.length > 0 && (
-          <p className="text-[10px] text-[#c4c4d0] mt-2 text-right">Grouped by task creation week</p>
-        )}
-      </div>
-
-      {/* Completion Trend */}
-      <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-        <div className="mb-4">
-          <h3 className="text-base font-semibold text-[#131b2e]">Work Item Completion Trend</h3>
-          <p className="text-xs text-[#9ca3af] mt-0.5">
-            Tasks marked done per week over the project timeline
-          </p>
-        </div>
-        <CompletionTrendChart data={completionData} taskCount={doneTasks.length} />
-        {completionData.length > 0 && (
-          <p className="text-[10px] text-[#c4c4d0] mt-2 text-right">Grouped by completion week</p>
-        )}
-      </div>
-
-    </div>
-  )
-}
-
-// ─────────────────────────────────────────────
 // ─────────────────────────────────────────────
 // AIInsightsPage - consumes shared insightsBundle from AppContext
 // ─────────────────────────────────────────────
 
-export default function AIInsightsPage() {
+export default function AIInsightsPage({ embedded = false }) {
   const { projectId } = useParams()
   const { showToast }  = useToast()
-  const { user, getProjectById, dashboardStats, conflictList, kanbanColumns,
-    insightsBundle, insightsLoading, insightsError, insightsLastFetched, fetchInsightsBundle
+  const { insightsBundle, insightsLoading, insightsError, insightsLastFetched, fetchInsightsBundle,
+    getProjectById
   } = useApp()
 
-  const project   = getProjectById(projectId)
-  const conflicts = conflictList || []
-  const dashboard = {
-    tasksCompleted:   dashboardStats?.tasksCompleted   || 0,
-    totalTasks:       dashboardStats?.totalTasks       || 0,
-    activeBlockers:   dashboardStats?.activeBlockers   || 0,
-    overallProgress:  dashboardStats?.overallProgress  || 0,
-    expectedProgress: 100,
-    daysRemaining:    getDaysRemaining(project?.deadline),
-    commitsThisWeek:  dashboardStats?.commitsThisWeek  || 0,
-    statusCounts:     dashboardStats?.statusCounts     || {},
-  }
-
-  const healthStatus = getHealthStatus(
-    dashboard.overallProgress, dashboard.expectedProgress,
-    conflicts.filter(c => c.status === 'open').length
-  )
+  const projectBundle = insightsBundle?.project_id === projectId ? insightsBundle : null
 
   // Extract bottleneck and leader_next_step from bundle
-  const bottleneckData = insightsBundle?.bottleneck
-  const leaderNextStepRaw = insightsBundle?.leader_next_step
+  const bottleneckData = projectBundle?.bottleneck
+  const healthInsight = projectBundle?.health
+  const projectName = getProjectById(projectId)?.name
+  const leaderNextStepRaw = projectBundle?.leader_next_step
 
   // Map to existing UI expectations
   const bottlenecks = bottleneckData?.bottlenecks || []
-  const bottleneckUnavailable = (bottleneckData?.service_unavailable === true) || (bottleneckData?.status === 'unavailable')
+  const bottleneckUnavailable = (bottleneckData?.service_unavailable === true)
+    || ['unavailable', 'queued'].includes(bottleneckData?.status)
 
   // Leader next step - pass directly, no regex parsing needed anymore
-  const leaderNextStep = leaderNextStepRaw || null
+  const leaderNextStepIssue = leaderNextStepRaw && typeof leaderNextStepRaw === 'object'
+    && ['unavailable', 'queued'].includes(leaderNextStepRaw.status)
+    ? leaderNextStepRaw
+    : null
+  const leaderNextStep = typeof leaderNextStepRaw === 'string'
+    ? leaderNextStepRaw
+    : leaderNextStepRaw?.next_step || null
 
   // Loading: show skeleton only on initial load (bundle is null AND loading is true)
-  const loading = insightsBundle === null && insightsLoading
+  const loading = projectBundle === null && insightsLoading
 
-  // Refresh button cooldown (30 minutes for manual refresh)
-  const [cooldownRemaining, setCooldownRemaining] = useState(0)
-  const [healthRefreshKey, setHealthRefreshKey] = useState(0)
-  const refreshCooldownRemaining = cooldownRemaining
-  const refreshAvailable = refreshCooldownRemaining <= 0
-
-  // Update cooldown every second
   useEffect(() => {
     if (!projectId) return
-    const updateCooldown = () => setCooldownRemaining(timeRemaining('summary', projectId, user?.id))
-    updateCooldown()
-    const interval = window.setInterval(updateCooldown, 1000)
-    return () => window.clearInterval(interval)
-  }, [projectId, user?.id])
-
-  const handleRefresh = useCallback(() => {
-    if (!projectId) return
-    fetchInsightsBundle(projectId, true)
-    setCooldown('summary', projectId, user?.id)
-    setCooldownRemaining(timeRemaining('summary', projectId, user?.id))
-    setHealthRefreshKey(prev => prev + 1)
-    showToast('Refreshing insights...', 'success')
+    fetchInsightsBundle(projectId).catch((err) => {
+      showToast(err.message || 'Could not load insights right now.', 'error')
+    })
   }, [projectId, fetchInsightsBundle, showToast])
+
+  useEffect(() => {
+    if (!projectBundle) return undefined
+
+    const retryTimes = Object.values(projectBundle)
+      .filter(value => value && typeof value === 'object'
+        && ['queued', 'unavailable'].includes(value.status)
+        && value.retry_at)
+      .map(value => new Date(value.retry_at).getTime())
+      .filter(value => Number.isFinite(value) && value > Date.now())
+
+    if (!retryTimes.length) return undefined
+
+    const retryDelay = Math.max(1000, Math.min(...retryTimes) - Date.now())
+    const timer = window.setTimeout(() => {
+      fetchInsightsBundle(projectId, true).catch((err) => {
+        showToast(err.message || 'Could not refresh queued insights.', 'error')
+      })
+    }, retryDelay)
+
+    return () => window.clearTimeout(timer)
+  }, [projectId, projectBundle, fetchInsightsBundle, showToast])
 
   // Get last updated from insightsLastFetched
   const relativeTime = insightsLastFetched
@@ -831,96 +302,70 @@ export default function AIInsightsPage() {
     </div>
   )
 
-  const badge = getHealthBadge(healthStatus)
-
   return (
-    <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6">
+    <div className={embedded ? 'space-y-6' : 'p-6 md:p-8 max-w-7xl mx-auto space-y-6'}>
 
-      {/* ── Header ─────────────────────────────── */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {!embedded && (
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className="material-symbols-outlined fill text-[#4f46e5] text-2xl">auto_awesome</span>
-            <h2 className="text-2xl font-bold text-[#131b2e]">AI Project Report</h2>
+            <h2 className="text-2xl font-bold text-[#131b2e]">AI Insights</h2>
           </div>
           <div className="flex items-center gap-3 flex-wrap">
             <span className="text-sm text-[#515f74]">Last updated {relativeTime}</span>
-            <span className="px-3 py-1 rounded-full text-xs font-bold" style={{ backgroundColor: badge.bg, color: badge.text }}>
-              {badge.label}
-            </span>
+            {insightsLoading && <span className="text-xs font-medium text-[#4f46e5]">Processing insight queue...</span>}
           </div>
         </div>
-        <div className="flex flex-col items-end gap-2">
-          <button
-            onClick={handleRefresh}
-            disabled={!refreshAvailable}
-            title={!refreshAvailable ? `You can refresh again in ${formatCooldown(refreshCooldownRemaining)}` : 'Refresh'}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl font-semibold text-sm transition-all
-              ${refreshAvailable ? 'bg-[#4f46e5] text-white hover:bg-[#4338ca] shadow-sm' : 'bg-[#c7c4d8] text-[#6b7280] cursor-not-allowed'}`}
-          >
-            <span className="material-symbols-outlined text-[18px]">refresh</span>
-            {refreshAvailable ? 'Refresh' : formatCooldown(refreshCooldownRemaining)}
-          </button>
-          <div className="text-xs text-[#9ca3af]">Only press for errors and failed loads.</div>
-        </div>
-      </div>
+      )}
 
       {/* ── Loading skeleton (only on first load) ───────────────────── */}
       {loading ? (
-        <div className="space-y-6">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            {[1,2,3,4].map(i => <SkeletonCard key={i} height="h-28" />)}
-          </div>
+        <div className="space-y-4">
+          <SkeletonCard height="h-28" />
           <SkeletonCard height="h-36" />
           <SkeletonCard height="h-48" />
-          <SkeletonCard height="h-48" />
-          <SkeletonCard height="h-20" />
-          <SkeletonCard height="h-20" />
         </div>
       ) : (
         <div className="space-y-6">
 
-          <ProjectHealthCard
-            projectId={projectId}
-            overallProgress={dashboard.overallProgress}
-            refreshKey={healthRefreshKey}
-          />
-
-          {/* ── Work Item Charts ──────────────────── */}
-          <WorkItemCharts kanbanColumns={kanbanColumns} />
+          <AIHealthCard snapshot={healthInsight} projectName={projectName} refreshing={insightsLoading} />
 
           {/* ── Leader Next Step ─────────────────── */}
           {leaderNextStep && <LeaderNextStepCard leaderNextStep={leaderNextStep} loading={false} />}
-
-          {/* ── Conflicts & Bottleneck ───────────── */}
-          <div className="space-y-6">
-            <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-              <ConflictPulse conflicts={conflicts} />
+          {leaderNextStepIssue && (
+            <div className="bg-[#fffbeb] border border-[#fde68a] rounded-xl p-5">
+              <h3 className="text-base font-semibold text-[#92400e]">
+                {leaderNextStepIssue.status === 'queued' ? 'Next Priority Queued' : 'Next Priority Unavailable'}
+              </h3>
+              <p className="text-sm text-[#78350f] mt-1">
+                {leaderNextStepIssue.error || 'AI guidance will be retried automatically.'}
+              </p>
             </div>
+          )}
 
-            <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
-              <div className="flex items-center gap-2 mb-4">
-                <h3 className="text-base font-semibold text-[#131b2e]">Bottleneck Analysis</h3>
-                {insightsLoading && <span className="text-xs text-[#4f46e5] animate-pulse">Refreshing...</span>}
-                {insightsLastFetched && (
-                  <span className="text-xs text-[#6b7280]">Updated {insightsLastFetched.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
-                )}
-              </div>
-              <BottleneckReport
-                bottlenecks={bottlenecks}
-                serviceUnavailable={bottleneckUnavailable}
-                message={bottleneckData?.message}
-              />
+          <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6">
+            <div className="flex items-center gap-2 mb-4">
+              <h3 className="text-base font-semibold text-[#131b2e]">Bottleneck Analysis</h3>
+              {insightsLoading && <span className="text-xs text-[#4f46e5] animate-pulse">Refreshing...</span>}
+              {insightsLastFetched && (
+                <span className="text-xs text-[#6b7280]">Updated {insightsLastFetched.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
+              )}
             </div>
+            <BottleneckReport
+              bottlenecks={bottlenecks}
+              serviceUnavailable={bottleneckUnavailable}
+              queued={bottleneckData?.status === 'queued'}
+              message={bottleneckData?.error || bottleneckData?.message}
+            />
           </div>
 
         </div>
       )}
 
       {/* Error message only if bundle is null and error is true */}
-      {insightsError && insightsBundle === null && (
+      {insightsError && projectBundle === null && (
         <div className="bg-[#fef2f2] border border-[#fecaca] rounded-lg p-4">
-          <p className="text-sm text-[#ba1a1a]">Could not load insights. Please try refreshing.</p>
+          <p className="text-sm text-[#ba1a1a]">Could not load insights. We'll check again the next time you open this page.</p>
         </div>
       )}
 

@@ -3,6 +3,7 @@ import { useApp } from '@/contexts/AppContext'
 import { workspaceApi, projectApi } from '@/services/api'
 import { invalidateCache } from '@/lib/cache'
 import { ChipList, DisplayChips, WorkspaceSection } from '@/components/workspace/WorkspaceSections'
+import { GITHUB_CONNECTOR_ENABLED, GOOGLE_DRIVE_ENABLED } from '@/config/features'
 
 const PROJECT_TYPES = {
   software: { label: 'Software Development', icon: 'code' },
@@ -28,6 +29,9 @@ const CONNECTORS_DEF = [
     description: 'Connect a Drive folder to surface docs and deliverables',
   },
 ]
+const ENABLED_CONNECTORS = CONNECTORS_DEF.filter(conn => conn.id === 'github'
+  ? GITHUB_CONNECTOR_ENABLED
+  : GOOGLE_DRIVE_ENABLED)
 
 function ConnectorForm({ conn, onConnect, loading }) {
   const [value, setValue] = useState('')
@@ -172,7 +176,7 @@ export default function WorkspacePage() {
     }
   }
 
-  if (loading || workspaceData === null) return <div className="p-6">Loading workspace…</div>
+  if (loading || workspaceData === null) return <div className="p-6">Loading specifications…</div>
 
   const projectName = project?.name || 'Workspace'
   const typeKey = project?.project_type || project?.projectType || 'other'
@@ -182,8 +186,8 @@ export default function WorkspacePage() {
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
       <div>
-        <h2 className="text-3xl font-bold text-[#131b2e]">Workspace</h2>
-        <p className="text-sm text-[#515f74] mt-2">Manage your project brief, workspace settings, personal notes, and connectors.</p>
+        <h2 className="text-3xl font-bold text-[#131b2e]">Specifications</h2>
+        <p className="text-sm text-[#515f74] mt-2">Manage your project brief, technical specifications, personal notes, and connectors.</p>
       </div>
 
       <div className="rounded-full bg-[#f2f3ff] p-1 inline-flex gap-1 shadow-inner">
@@ -309,7 +313,11 @@ export default function WorkspacePage() {
                 <h3 className="text-lg font-semibold text-[#131b2e]">Connectors</h3>
                 <p className="text-sm text-[#515f74] mt-1">Manage external integrations for this project.</p>
                 <div className="mt-5 space-y-4">
-                  {CONNECTORS_DEF.map(conn => {
+                  {ENABLED_CONNECTORS.length === 0 ? (
+                    <p className="mt-4 rounded-lg bg-amber-50 p-4 text-sm text-amber-900" role="status">
+                      GitHub and Google Drive integrations are currently unavailable for this demo.
+                    </p>
+                  ) : ENABLED_CONNECTORS.map(conn => {
                     const val = project?.connectors?.[conn.id] || (conn.id === 'github' ? project?.github_repo_url : project?.drive_folder_url) || ''
                     return (
                       <div key={conn.id} className="rounded-2xl border border-[#c7c4d8] p-4">

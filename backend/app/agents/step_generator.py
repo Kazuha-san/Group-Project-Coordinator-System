@@ -1,7 +1,7 @@
 """step_generator.py — AI Step Generator Agent
 
 Provides streaming step suggestions for a project member using the shared
-`pro` Gemini model. Exposes:
+Groq model. Exposes:
 - `stream_steps_for_member(project_id, user_id)` — async generator yielding text chunks
 - `generate_steps_for_member(project_id, user_id)` — returns final text
 
@@ -15,7 +15,12 @@ import os
 from datetime import datetime, timezone
 from typing import Any, AsyncGenerator
 
-from app.core.gemini import client, pro_config, PRO_MODEL, get_fallback_model, is_quota_error
+from app.core.ai_utils import GROQ_GUIDANCE_CONFIG
+from app.core.groq_client import (
+    GroqBudgetExceeded,
+    GROQ_STRONG_MODEL,
+    groq_stream_text_with_backup,
+)
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import get_supabase_client
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
@@ -434,45 +439,31 @@ async def stream_steps_for_member(
 
     prompt = _build_member_prompt(context, selected_mode, focus)
 
+    emitted_content = False
     try:
         async with asyncio.timeout(AI_STREAM_TIMEOUT_SECONDS):
-            resp = await client.aio.models.generate_content_stream(
-                model=PRO_MODEL,
-                contents=prompt,
-                config=pro_config
-            )
-
-            async for chunk in resp:
-                text = getattr(chunk, "text", None) or getattr(chunk, "content", None) or ''
+            async for text in groq_stream_text_with_backup(
+                primary_model=GROQ_STRONG_MODEL,
+                system=GROQ_GUIDANCE_CONFIG.system_instruction,
+                user=prompt,
+                temperature=GROQ_GUIDANCE_CONFIG.temperature,
+                max_tokens=GROQ_GUIDANCE_CONFIG.max_output_tokens,
+            ):
                 if text:
+                    emitted_content = True
                     yield text
+    except GroqBudgetExceeded as exc:
+        message = f"AI is temporarily rate-limited. Please retry in about {exc.retry_after} seconds."
+        yield f"\n\n{message}" if emitted_content else message
     except Exception as exc:
         import logging
         log = logging.getLogger(__name__)
-        log.warning("Gemini step stream failed: %s", exc)
+        log.warning("Groq step stream failed: %s", exc)
 
-        # If it was a quota error, try once with lite model before raising an explicit error.
-        if is_quota_error(exc):
-            fallback_model = get_fallback_model(PRO_MODEL)
-            log.info("Retrying with %s due to quota error", fallback_model)
-            try:
-                async with asyncio.timeout(AI_STREAM_TIMEOUT_SECONDS):
-                    resp = await client.aio.models.generate_content_stream(
-                        model=fallback_model,
-                        contents=prompt,
-                        config=pro_config
-                    )
-                    async for chunk in resp:
-                        text = getattr(chunk, "text", None) or getattr(chunk, "content", None) or ''
-                        if text:
-                            yield text
-                    return
-            except Exception as inner_exc:
-                log.warning("Fallback to %s also failed: %s", fallback_model, inner_exc)
-
-        # All attempts failed — yield deterministic fallback text
-        fallback_text = _build_fallback(selected_mode, context, focus)
-        yield fallback_text
+        if emitted_content:
+            yield "\n\nAI generation was interrupted. Please retry to get a complete response."
+        else:
+            yield _build_fallback(selected_mode, context, focus)
 
 
 async def generate_steps_for_member(

@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { useApp } from '@/contexts/AppContext'
 import { taskApi } from '@/services/api'
 
 function TaskBriefDisplay({ task }) {
@@ -105,14 +104,6 @@ function formatRelativeTime(timestamp) {
   return `${diffDays} day${diffDays > 1 ? 's' : ''} ago`
 }
 
-function getTriageConfig(triage) {
-  if (!triage?.suggested_action) return { color: 'bg-[#e2dfff] text-[#464555]', label: 'AI Analyzing...', action: null }
-  const a = triage.suggested_action.toLowerCase()
-  if (a === 'approve') return { color: 'bg-[#e6f8ee] text-[#0f7a4b]', label: 'Looks Complete', action: 'approve' }
-  if (a === 'clarify') return { color: 'bg-[#fff4e0] text-[#92400e]', label: 'Needs Clarification', action: 'clarify' }
-  return { color: 'bg-[#ffdbcc] text-[#7b2f00]', label: 'Needs Manual Review', action: 'review' }
-}
-
 function linkify(text) {
   if (!text) return ''
   const urlRegex = /(https?:\/\/[^\s]+)/g
@@ -124,120 +115,95 @@ function linkify(text) {
   })
 }
 
-// ── AI Triage Panel ───────────────────────────────────────────────────────────
-function AITriagePanel({ triage, task, onSendClarification }) {
-  const [expanded, setExpanded] = useState(true)
+function getEvidenceFiles(filePaths) {
+  if (!Array.isArray(filePaths)) return []
 
-  if (!triage) {
-    return (
-      <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-5 mb-6">
-        <div className="flex items-center gap-2 text-[#777587]">
-          <span className="material-symbols-outlined text-[18px]">psychology</span>
-          <span className="text-sm">AI analysis pending...</span>
-        </div>
-      </div>
-    )
-  }
+  return filePaths.flatMap((file, index) => {
+    if (typeof file === 'string') {
+      const label = file.trim()
+      if (!label) return []
+      return [{
+        label,
+        href: /^https?:\/\//i.test(label) ? label : null,
+        key: `${index}-${label}`,
+      }]
+    }
 
-  const cfg = getTriageConfig(triage)
-  const checklist = triage.checklist_results || []
-  const taskChecklist = task?.review_checklist || []
-
-  // Map checklist results back to their label text
-  const checklistWithLabels = checklist.map(item => {
-    const sourceItem = taskChecklist.find(c => c.id === item.id)
-    return { ...item, label: sourceItem?.text || item.id }
+    if (!file || typeof file !== 'object') return []
+    const label = file.name || file.path || file.url || `Evidence ${index + 1}`
+    const href = typeof file.url === 'string' ? file.url : file.path
+    return [{
+      label: String(label),
+      href: typeof href === 'string' && /^https?:\/\//i.test(href) ? href : null,
+      key: `${index}-${label}`,
+    }]
   })
+}
 
-  const proofBadge = {
-    strong: { color: 'bg-[#e6f8ee] text-[#0f7a4b]', label: 'Strong Evidence' },
-    weak:   { color: 'bg-[#fff4e0] text-[#92400e]', label: 'Weak Evidence' },
-    vague:  { color: 'bg-[#ffdad6] text-[#93000a]', label: 'Vague / No Proof' },
-  }[triage.proof_quality] || { color: 'bg-[#e2dfff] text-[#464555]', label: triage.proof_quality }
+function SubmissionEvidence({ completion, assignee }) {
+  const files = getEvidenceFiles(completion.file_paths)
+  const submitterName = completion.submitter?.name || assignee?.name || 'Team member'
 
   return (
-    <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm mb-6 overflow-hidden">
-      {/* Header */}
-      <button
-        onClick={() => setExpanded(v => !v)}
-        className="w-full flex items-center justify-between p-5 hover:bg-[#f8f9ff] transition-colors"
-      >
-        <div className="flex items-center gap-2">
-          <span className="material-symbols-outlined text-[#4f46e5] text-[20px]">psychology</span>
-          <span className="text-base font-semibold text-[#131b2e]">AI Analysis</span>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${cfg.color}`}>
-            {cfg.label}
-          </span>
-          <span className="material-symbols-outlined text-[#777587] text-[18px] transition-transform" style={{ transform: expanded ? 'rotate(180deg)' : 'rotate(0deg)' }}>
-            expand_more
-          </span>
-        </div>
-      </button>
-
-      {/* Body */}
-      {expanded && (
-        <div className="px-5 pb-5 space-y-5 border-t border-[#e2e7ff]">
-
-          {/* Checklist Breakdown */}
-          <div className="pt-4">
-            <p className="text-xs font-bold uppercase tracking-wider text-[#777587] mb-3">Checklist Breakdown</p>
-            {checklistWithLabels.length === 0 ? (
-              <p className="text-sm text-[#777587]">No checklist items found.</p>
-            ) : (
-              <div className="space-y-2">
-                {checklistWithLabels.map((item, i) => (
-                  <div key={item.id || i} className="flex items-start gap-2.5 p-3 rounded-lg bg-[#f8f9ff] border border-[#e2e7ff]">
-                    <span className={`material-symbols-outlined text-[18px] mt-0.5 shrink-0 ${item.addressed ? 'text-[#0f7a4b]' : 'text-[#93000a]'}`}>
-                      {item.addressed ? 'check_circle' : 'cancel'}
-                    </span>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-[#131b2e]">{item.label}</p>
-                      {item.note && <p className="text-xs text-[#777587] mt-0.5">{item.note}</p>}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+    <section className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6 mb-6" aria-label="Submitted work and proof">
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="material-symbols-outlined text-[#3525cd] text-[21px]">fact_check</span>
+            <h3 className="text-lg font-semibold text-[#131b2e]">Submitted work &amp; proof</h3>
           </div>
+          <p className="text-sm text-[#777587] mt-1">
+            Attempt #{completion.attempt_number || 1} · Submitted by {submitterName} · {formatRelativeTime(completion.created_at)}
+          </p>
+        </div>
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#fff4e0] text-[#92400e]">
+          <span className="material-symbols-outlined text-[15px]">schedule</span>
+          Awaiting human review
+        </span>
+      </div>
 
-          {/* Proof Quality */}
-          <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-[#777587] mb-3">Proof Quality</p>
-            <div className="flex items-center gap-3 p-3 rounded-lg bg-[#f8f9ff] border border-[#e2e7ff]">
-              <span className="material-symbols-outlined text-[#4f46e5] text-[18px]">verified_user</span>
-              <span className="text-sm font-medium text-[#131b2e] flex-1">Submitted Evidence</span>
-              <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${proofBadge.color}`}>
-                {proofBadge.label}
-              </span>
-            </div>
-          </div>
-
-          {/* Clarifying Question */}
-          {triage.suggested_action === 'clarify' && triage.clarifying_question && (
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-[#777587] mb-3">Suggested Question</p>
-              <div className="p-4 rounded-lg bg-[#eef2ff] border border-[#c7d2fe]">
-                <div className="flex items-start gap-2.5">
-                  <span className="material-symbols-outlined text-[#4f46e5] text-[18px] mt-0.5 shrink-0">chat_bubble</span>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm text-[#131b2e] leading-relaxed">{triage.clarifying_question}</p>
-                    <button
-                      onClick={() => onSendClarification(triage.clarifying_question)}
-                      className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#4f46e5] hover:bg-[#3525cd] text-white text-xs font-medium rounded-lg transition-colors"
-                    >
-                      <span className="material-symbols-outlined text-[14px]">send</span>
-                      Send to Member
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
+      <div className="space-y-4">
+        <div className="rounded-xl border border-[#e2e7ff] bg-[#f8f9ff] p-4">
+          <p className="text-xs font-bold uppercase tracking-wider text-[#777587] mb-2">Work summary</p>
+          {completion.description ? (
+            <p className="text-[15px] leading-7 text-[#131b2e] whitespace-pre-wrap break-words">{completion.description}</p>
+          ) : (
+            <p className="text-sm text-[#777587] italic">No work summary was provided.</p>
           )}
         </div>
-      )}
-    </div>
+
+        <div className="rounded-xl border border-[#c7d2fe] bg-[#eef2ff] p-4">
+          <p className="text-xs font-bold uppercase tracking-wider text-[#4f46e5] mb-2">Proof of work</p>
+          {completion.proof_of_work ? (
+            <div className="text-[15px] leading-7 text-[#131b2e] whitespace-pre-wrap break-words">
+              {linkify(completion.proof_of_work)}
+            </div>
+          ) : (
+            <p className="text-sm text-[#777587] italic">No proof of work was provided.</p>
+          )}
+        </div>
+
+        {files.length > 0 && (
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#777587] mb-2">Attached evidence</p>
+            <ul className="space-y-2">
+              {files.map((file) => (
+                <li key={file.key} className="flex items-start gap-2 rounded-lg border border-[#e2e7ff] bg-white px-3 py-2.5">
+                  <span className="material-symbols-outlined text-[#4f46e5] text-[18px] mt-0.5">attach_file</span>
+                  {file.href ? (
+                    <a href={file.href} target="_blank" rel="noopener noreferrer" className="text-sm text-[#3525cd] hover:underline break-all">
+                      {file.label}
+                    </a>
+                  ) : (
+                    <span className="text-sm text-[#131b2e] break-all">{file.label}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </section>
   )
 }
 
@@ -302,14 +268,13 @@ function ReviewQueueList({ queue, onTaskSelect }) {
           <div key={idx} className="space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#777587] px-1">{labels[idx]}</h3>
             {tasks.map((task) => {
-              const cfg = getTriageConfig(task.completion?.triage_result)
               return (
                 <div key={task.id} onClick={() => onTaskSelect(task)} className="p-4 border border-[#c7c4d8] rounded-xl cursor-pointer hover:bg-[#f2f3ff] transition-colors">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1">
                         <p className="text-sm font-semibold text-[#131b2e] truncate pr-2">{task.title}</p>
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold shrink-0 ${cfg.color}`}>{cfg.label}</span>
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold shrink-0 bg-[#fff4e0] text-[#92400e]">Awaiting review</span>
                       </div>
                       <div className="flex items-center gap-2 text-xs text-[#464555]">
                         <div className="flex items-center gap-1">
@@ -334,28 +299,8 @@ function ReviewQueueList({ queue, onTaskSelect }) {
   )
 }
 
-const MAX_DAILY_DRAFTS = 10
-
-function getDraftRejectionCount(projectId) {
-  try {
-    const raw = JSON.parse(localStorage.getItem(`nexus_draft_rejection_${projectId}`) || '{}')
-    const today = new Date().toDateString()
-    if (raw.date !== today) return 0
-    return raw.count || 0
-  } catch { return 0 }
-}
-
-function incrementDraftRejectionCount(projectId) {
-  try {
-    const today = new Date().toDateString()
-    const count = getDraftRejectionCount(projectId) + 1
-    localStorage.setItem(`nexus_draft_rejection_${projectId}`, JSON.stringify({ date: today, count }))
-  } catch {}
-}
-
 export default function ReviewPanel() {
   const navigate = useNavigate()
-  const { getProjectById } = useApp()
   const { projectId, taskId } = useParams()
   const [queue, setQueue] = useState([])
   const [selectedTask, setSelectedTask] = useState(null)
@@ -368,10 +313,6 @@ export default function ReviewPanel() {
   const [showRejectModal, setShowRejectModal] = useState(false)
   const [rejectionReason, setRejectionReason] = useState('')
   const [correctionDeadline, setCorrectionDeadline] = useState('')
-  const [draftLoading, setDraftLoading] = useState(false)
-  const [draftsUsedToday, setDraftsUsedToday] = useState(() => getDraftRejectionCount(projectId))
-
-  const project = getProjectById(projectId)
 
   useEffect(() => { fetchQueue() }, [projectId])
 
@@ -458,31 +399,13 @@ export default function ReviewPanel() {
     setRejectionReason('')
   }
 
-  const handleDraftRejection = async () => {
-    if (!selectedTask?.id) return
-    const used = getDraftRejectionCount(projectId)
-    if (used >= MAX_DAILY_DRAFTS) {
-      alert(`Daily AI draft limit reached (${MAX_DAILY_DRAFTS}/day). Try again tomorrow.`)
-      return
-    }
-    try {
-      setDraftLoading(true)
-      const data = await taskApi.draftRejection(selectedTask.id)
-      setRejectionReason(data.draft || '')
-      incrementDraftRejectionCount(projectId)
-      setDraftsUsedToday(getDraftRejectionCount(projectId))
-    } catch (err) {
-      console.error('Failed to draft rejection:', err)
-      setRejectionReason('')
-    } finally {
-      setDraftLoading(false)
-    }
-  }
-
   const handleSubmitRejection = async () => {
     if (!rejectionReason.trim()) { alert('Please provide a rejection reason'); return }
     try {
-      await taskApi.rejectTask(selectedTask.id, { rejection_reason: rejectionReason.trim(), correction_deadline: null })
+      await taskApi.rejectTask(selectedTask.id, {
+        comment: rejectionReason.trim(),
+        correction_deadline: correctionDeadline,
+      })
       setShowRejectModal(false)
       await fetchQueue()
       const nextTask = queue.find(t => t.id !== selectedTask.id)
@@ -523,9 +446,6 @@ export default function ReviewPanel() {
 
   // ── Detail View ─────────────────────────────────────────────────────────────
   if (taskId && selectedTask) {
-    const triage = selectedTask.completion?.triage_result || null
-    const cfg = getTriageConfig(triage)
-
     return (
       <main className="flex-1 p-6 md:p-8 overflow-y-auto animate-fade-in">
         <div className="max-w-4xl mx-auto">
@@ -553,7 +473,7 @@ export default function ReviewPanel() {
                       Due: {new Date(selectedTask.due_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
                     </span>
                   )}
-                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${cfg.color}`}>{cfg.label}</span>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#fff4e0] text-[#92400e]">Awaiting human review</span>
                 </div>
               </div>
             </div>
@@ -561,40 +481,9 @@ export default function ReviewPanel() {
             <TaskBriefDisplay task={selectedTask} />
           </div>
 
-          {/* Submission */}
           {selectedTask.completion && (
-            <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6 mb-6">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-semibold text-[#131b2e]">Submission</h3>
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#e2dfff] text-[#3525cd]">
-                  Attempt #{selectedTask.completion.attempt_number || 1}
-                </span>
-              </div>
-              <div className="space-y-4">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-[#777587] mb-2">What they did</p>
-                  <div className="bg-[#f8f9ff] rounded-lg border border-[#e2e7ff] p-4 max-h-40 overflow-y-auto">
-                    <p className="text-[#464555] whitespace-pre-wrap">{selectedTask.completion.description}</p>
-                  </div>
-                </div>
-                {selectedTask.completion.proof_of_work && (
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-wider text-[#777587] mb-2">Proof of Work</p>
-                    <div className="bg-[#f8f9ff] rounded-lg border border-[#e2e7ff] p-4">
-                      <p className="text-[#464555] whitespace-pre-wrap">{linkify(selectedTask.completion.proof_of_work)}</p>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
+            <SubmissionEvidence completion={selectedTask.completion} assignee={selectedTask.assignee} />
           )}
-
-          {/* ── AI Triage Panel ── */}
-          <AITriagePanel
-            triage={triage}
-            task={selectedTask}
-            onSendClarification={(question) => handleSendMessage(question)}
-          />
 
           {/* Actions */}
           <div className="bg-white border border-[#c7c4d8] rounded-xl shadow-sm p-6 mb-6">
@@ -620,11 +509,10 @@ export default function ReviewPanel() {
               ) : (
                 messages.map((msg) => (
                   <div key={msg.id} className={`flex gap-3 ${msg.sender?.id === selectedTask.assignee?.id ? 'flex-row-reverse' : ''}`}>
-                    <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0 ${msg.sender?.id === selectedTask.assignee?.id ? 'bg-[#4f46e5]' : msg.is_ai ? 'bg-[#7c3aed]' : 'bg-[#3525cd]'}`}>
-                      {msg.is_ai ? 'AI' : msg.sender?.name ? msg.sender.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) : '??'}
+                    <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0 ${msg.sender?.id === selectedTask.assignee?.id ? 'bg-[#4f46e5]' : 'bg-[#3525cd]'}`}>
+                      {msg.sender?.name ? msg.sender.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) : '??'}
                     </div>
-                    <div className={`max-w-[80%] p-3 rounded-2xl text-sm ${msg.is_ai ? 'bg-[#eef2ff] text-[#131b2e] border border-[#c7d2fe]' : msg.sender?.id === selectedTask.assignee?.id ? 'bg-[#f2f3ff] text-[#131b2e]' : 'bg-[#e7e9ff] text-[#131b2e]'}`}>
-                      {msg.is_ai && <p className="text-[10px] font-bold text-[#4f46e5] mb-1 uppercase tracking-wider">AI Suggestion</p>}
+                    <div className={`max-w-[80%] p-3 rounded-2xl text-sm ${msg.sender?.id === selectedTask.assignee?.id ? 'bg-[#f2f3ff] text-[#131b2e]' : 'bg-[#e7e9ff] text-[#131b2e]'}`}>
                       {msg.content}
                     </div>
                   </div>
@@ -669,7 +557,7 @@ export default function ReviewPanel() {
             <div className="bg-white rounded-xl shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto">
               <div className="p-6 border-b border-[#c7c4d8]">
                 <h3 className="text-xl font-bold text-[#131b2e]">Reject Task</h3>
-                <p className="text-sm text-[#464555] mt-1">Provide a reason. AI can draft one based on the triage analysis.</p>
+                <p className="text-sm text-[#464555] mt-1">Write a clear reason so the assignee knows what to address.</p>
               </div>
               <div className="p-6 space-y-4">
                 <div>
@@ -685,14 +573,6 @@ export default function ReviewPanel() {
                   <label className="block text-sm font-semibold text-[#131b2e] mb-2">Correction Deadline</label>
                   <input type="date" value={correctionDeadline} readOnly className="w-full px-4 py-2 bg-[#f8f9ff] border border-[#c7c4d8] rounded-lg text-[#464555] cursor-not-allowed" />
                 </div>
-                <button onClick={handleDraftRejection} disabled={draftLoading} className="w-full px-4 py-2 bg-[#eef2ff] hover:bg-[#e0e7ff] text-[#3525cd] rounded-lg font-medium transition-colors flex items-center justify-center gap-2 disabled:opacity-50">
-                  {draftLoading ? (
-                    <><span className="w-4 h-4 border-2 border-[#c7c4d8] border-t-[#3525cd] rounded-full animate-spin" />Drafting from AI analysis...</>
-                  ) : (
-                    <><span className="material-symbols-outlined text-[16px]">psychology</span>Draft from AI Analysis</>
-                  )}
-                </button>
-                <p className="text-xs text-[#777587] mt-1">{draftsUsedToday}/{MAX_DAILY_DRAFTS} AI drafts used today</p>
               </div>
               <div className="p-6 border-t border-[#c7c4d8] flex gap-3">
                 <button onClick={() => setShowRejectModal(false)} className="flex-1 px-4 py-2 border border-[#c7c4d8] hover:bg-[#f2f3ff] text-[#464555] rounded-lg font-medium transition-colors">Cancel</button>

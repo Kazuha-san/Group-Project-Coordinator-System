@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.core.auth import get_current_user
 from app.core.database import get_db
 from app.core.gmail import _send_account_created_email, _send_account_deleted_email
 from app.core.db_utils import maybe_single_data
+from app.core.limiter import limiter
 
 
 router = APIRouter()
@@ -217,7 +218,7 @@ async def delete_my_account(current_user: dict = Depends(get_current_user), db =
 # ════════════════════════════════════════════════════════════
 #  ROUTE 5 — POST /users/check-email
 #
-#  Checks if an email exists in the database.
+#  Returns a uniform response without revealing account existence.
 # ════════════════════════════════════════════════════════════
 
 class CheckEmailRequest(BaseModel):
@@ -225,10 +226,11 @@ class CheckEmailRequest(BaseModel):
 
 
 @router.post("/check-email")
-async def check_email(body: CheckEmailRequest, db = Depends(get_db)):
-    result = await db.table("users").select("id").eq("email", body.email).maybe_single().execute()
-    exists = maybe_single_data(result) is not None
-    return {"exists": exists}
+@limiter.limit("10/minute")
+async def check_email(request: Request, body: CheckEmailRequest):
+    return {
+        "message": "If an account exists, continue with the standard password sign-in flow."
+    }
 
 
 # ════════════════════════════════════════════════════════════

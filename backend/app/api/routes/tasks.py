@@ -65,6 +65,11 @@ class TaskSubmissionRequest(BaseModel):
     proof_of_work: str = Field(min_length=1, max_length=5000) # links, paths, etc.
 
 
+class TaskReportRequest(BaseModel):
+    description: Optional[str] = Field(default="", max_length=5000)
+    files: Optional[list[dict]] = Field(default_factory=list)
+
+
 async def _get_task_with_project(task_id: str, db):
     task_result = (
         await db.table("tasks")
@@ -99,6 +104,42 @@ async def _ensure_project_member(project_id: str, user_id: str, db) -> None:
     membership = result.data or {}
     if not membership:
         raise HTTPException(status_code=403, detail="You are not a member of this project")
+
+
+async def _ensure_task_assignee_change(
+    task: dict,
+    project: dict,
+    current_user_id: str,
+    new_assignee_id: str,
+    db,
+) -> None:
+    if project.get("leader_id") != current_user_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the project leader can reassign a task",
+        )
+    await _ensure_project_member(task["project_id"], new_assignee_id, db)
+
+
+async def _update_task_status_if_unchanged(
+    task_id: str,
+    current_status: str,
+    new_status: str,
+    db,
+) -> dict:
+    result = await (
+        db.table("tasks")
+        .update({"status": new_status})
+        .eq("id", task_id)
+        .eq("status", current_status)
+        .execute()
+    )
+    if not result.data:
+        raise HTTPException(
+            status_code=409,
+            detail="Task status changed while this update was being processed. Refresh and retry.",
+        )
+    return result.data[0]
 
 
 @router.get("/project/{project_id}")
@@ -149,6 +190,8 @@ async def create_task(request: Request, body: CreateTaskRequest, current_user: d
     
     if current_user["user_id"] != leader_id and user_role != "admin" and not user_can_review:
         raise HTTPException(status_code=403, detail="Only the project leader or an authorized reviewer can create tasks")
+
+    await _ensure_project_member(body.project_id, body.assigned_to, db)
 
     # 2. Insert task
     task_id = str(uuid.uuid4())
@@ -212,22 +255,6 @@ async def create_task(request: Request, body: CreateTaskRequest, current_user: d
         "timestamp": datetime.now(timezone.utc).isoformat()
     }))
 
-    # Generate AI review checklist asynchronously (non-blocking)
-    # Passes workspace context so checklist reflects tech stack.
-    try:
-        from app.agents.review_agent import generate_review_checklist
-        workspace_res = (
-            await db.table("project_workspaces")
-            .select("tech_stack, constraints, deliverables")
-            .eq("project_id", body.project_id)
-            .maybe_single()
-            .execute()
-        )
-        workspace = workspace_res.data or {}
-        asyncio.create_task(generate_review_checklist(task, workspace))
-    except ImportError:
-        pass  # review_agent not ready yet
-
     return task
 
 
@@ -251,6 +278,15 @@ async def update_task(
     updates = {k: v for k, v in updates.items() if v is not None}
     if not updates:
         raise HTTPException(status_code=400, detail="No task updates were provided")
+
+    if "assigned_to" in updates:
+        await _ensure_task_assignee_change(
+            task,
+            project,
+            current_user_id,
+            updates["assigned_to"],
+            db,
+        )
 
     result = (
         await db.table("tasks")
@@ -309,11 +345,11 @@ async def update_task_status(
     was_done = task.get("status") in ("done", "completed")
     member = {}  # Initialize safely before the if block
 
-    result = (
-        await db.table("tasks")
-        .update({"status": body.status})
-        .eq("id", task_id)
-        .execute()
+    updated_task = await _update_task_status_if_unchanged(
+        task_id,
+        current_status,
+        body.status,
+        db,
     )
 
     if body.status == "done" and not was_done:
@@ -349,7 +385,7 @@ async def update_task_status(
         }
     ))
 
-    return result.data[0]
+    return updated_task
 
 
 @router.post("/{task_id}/submit")
@@ -437,14 +473,6 @@ async def submit_for_review(
             link=f"/project/{task['project_id']}/leader/review",
         ))
 
-    # Trigger AI triage asynchronously (don't block the response)
-    # Import here to avoid circular imports; review_agent will be created in Step 7.
-    try:
-        from app.agents.review_agent import run_triage_async
-        asyncio.create_task(run_triage_async(completion["id"], task_id, task["project_id"]))
-    except ImportError:
-        pass  # review_agent not yet implemented — safe to skip
-
     asyncio.create_task(update_realtime_event(
         project_id=task["project_id"],
         event={
@@ -463,18 +491,11 @@ async def submit_for_review(
 async def submit_task_report(
     request: Request,
     task_id: str,
-    body: 'TaskReportRequest',
+    body: TaskReportRequest,
     current_user: dict = Depends(get_current_user),
     db = Depends(get_db),
 ):
     """Submit a task completion report (description + files)."""
-    # Import here to avoid forward-reference issues with Pydantic type
-    from pydantic import BaseModel
-
-    class TaskReportRequest(BaseModel):
-        description: Optional[str] = Field(default="", max_length=5000)
-        files: Optional[list[dict]] = Field(default_factory=list)
-
     task, project = await _get_task_with_project(task_id, db)
 
     # Only the assigned user can submit the completion report for now

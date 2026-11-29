@@ -16,6 +16,11 @@ import {
 } from '../services/api'
 import { getCache, setCache, invalidateCache, invalidateCachePrefix, invalidateProjectCache } from '../lib/cache'
 import { normalizeTaskStatus, isTaskComplete, isTaskOverdue } from '../lib/taskStatus'
+import {
+  GITHUB_CONNECTOR_ENABLED,
+  GOOGLE_DRIVE_ENABLED,
+  GOOGLE_OAUTH_ENABLED,
+} from '@/config/features'
 
 const AppContext = createContext(null)
 
@@ -210,12 +215,6 @@ function AppProvider({ children }) {
   const [insightsLoading, setInsightsLoading] = useState(false)
   const [insightsError, setInsightsError] = useState(false)
   const [insightsLastFetched, setInsightsLastFetched] = useState(null)
-  // Ref to hold latest insightsBundle without causing re-renders
-  const insightsBundleRef = useRef(insightsBundle)
-  // Keep ref in sync with state
-  useEffect(() => {
-    insightsBundleRef.current = insightsBundle
-  }, [insightsBundle])
 
   // ─── Token Usage State ────────────────────────────────────
   const [tokenUsage, setTokenUsage] = useState(null)
@@ -604,32 +603,11 @@ function AppProvider({ children }) {
         return
       }
 
-      let { data, error } = await supabase
-        .from('tasks')
-        .update(normalizedUpdates)
-        .eq('id', taskId)
-        .select()
-
-      if (error && normalizedUpdates.priority && /schema cache|priority/i.test(error.message || '')) {
-        const { priority, ...updatesWithoutPriority } = normalizedUpdates
-        const retry = await supabase
-          .from('tasks')
-          .update(updatesWithoutPriority)
-          .eq('id', taskId)
-          .select()
-        data = retry.data
-        error = retry.error
-      }
-
-      if (error) throw error
-      if (!data?.length) {
-        console.warn('Task update returned no rows; keeping the local board update.')
-        return applyTaskUpdates({ id: taskId })
-      }
+      const updatedTask = await taskApi.update(taskId, normalizedUpdates)
 
       invalidateCache(`nexus_tasks_${activeProjectId}`, `nexus_dashboard_${activeProjectId}`)
       await fetchTasksForProject(activeProjectId)
-      return data[0]
+      return updatedTask
     } catch (err) {
       console.error('Failed to update task:', err)
       if (activeProjectId) {
@@ -891,6 +869,10 @@ function AppProvider({ children }) {
 
   // ─── GitHub Logic ───────────────────────────────────────
   const fetchGithubSnapshot = useCallback(async (projectId) => {
+    if (!GITHUB_CONNECTOR_ENABLED) {
+      setGithubSnapshot(null)
+      return
+    }
     if (isDevBypassSession()) {
       setGithubSnapshot(null)
       return
@@ -912,6 +894,10 @@ function AppProvider({ children }) {
   }, [])
 
   const refreshGithub = useCallback(async () => {
+    if (!GITHUB_CONNECTOR_ENABLED) {
+      setGithubSnapshot(null)
+      return null
+    }
     if (!activeProjectId) return
     if (isDevBypassSession()) {
       setGithubSnapshot(null)
@@ -932,6 +918,10 @@ function AppProvider({ children }) {
 
   // ─── Google Drive Logic ──────────────────────────────────
   const fetchDriveSnapshot = useCallback(async (projectId) => {
+    if (!GOOGLE_DRIVE_ENABLED) {
+      setDriveSnapshot(null)
+      return
+    }
     if (isDevBypassSession()) {
       setDriveSnapshot(null)
       return
@@ -953,6 +943,10 @@ function AppProvider({ children }) {
   }, [])
 
   const refreshDrive = useCallback(async () => {
+    if (!GOOGLE_DRIVE_ENABLED) {
+      setDriveSnapshot(null)
+      return null
+    }
     if (!activeProjectId) return
     if (isDevBypassSession()) {
       setDriveSnapshot(null)
@@ -1029,19 +1023,14 @@ function AppProvider({ children }) {
       return null
     }
 
-    // 1. If we already have the data cached in state and don't require a fresh pull
-    if (!force && insightsBundleRef.current && insightsBundleRef.current.project_id === projectId) {
-      return insightsBundleRef.current
-    }
-
-    // 1b. If not in memory, check localStorage before hitting the network
+    // Display local data immediately, then revalidate against the server-side cache.
     if (!force) {
       const localCached = getCache(`nexus_insights_bundle_${projectId}`)
       if (localCached) {
         const bundleWithId = { ...localCached, project_id: projectId }
         setInsightsBundle(bundleWithId)
-        setInsightsLastFetched(new Date())
-        return bundleWithId
+        const generatedAt = new Date(bundleWithId.generated_at || Date.now())
+        setInsightsLastFetched(Number.isNaN(generatedAt.getTime()) ? new Date() : generatedAt)
       }
     }
 
@@ -1062,8 +1051,9 @@ function AppProvider({ children }) {
         const bundleWithId = { ...data, project_id: projectId }
 
         setInsightsBundle(bundleWithId)
-        setInsightsLastFetched(new Date())
-        setCache(`nexus_insights_bundle_${projectId}`, bundleWithId, 45 * 60 * 1000)
+        const generatedAt = new Date(bundleWithId.generated_at || Date.now())
+        setInsightsLastFetched(Number.isNaN(generatedAt.getTime()) ? new Date() : generatedAt)
+        setCache(`nexus_insights_bundle_${projectId}`, bundleWithId, 24 * 60 * 60 * 1000)
         return bundleWithId
       } catch (err) {
         console.error(`Failed to fetch insights bundle for project ${projectId}:`, err)
@@ -1298,13 +1288,10 @@ function AppProvider({ children }) {
       fetchMemberProgress(projectId)
       fetchTokenUsage(projectId)
       refreshUnreadWhispers(projectId)
-      // Fetch insights bundle once per project session
-      // Note: deduplication in fetchInsightsBundle prevents duplicate calls
-      fetchInsightsBundle(projectId, false)
     }
     // Always fetch inbox when navigating anywhere
     fetchInbox()
-  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchProjectDashboard, refreshUnreadWhispers, fetchInbox, fetchInsightsBundle, fetchTokenUsage])
+  }, [fetchTasksForProject, fetchMembers, fetchConflicts, fetchProjectDashboard, refreshUnreadWhispers, fetchInbox, fetchTokenUsage])
 
   // ─── Auth Session Logic ─────────────────────────────────
   const refreshUserRole = useCallback(async (projectId) => {
@@ -2051,6 +2038,9 @@ function AppProvider({ children }) {
   }, [])
 
   const oauthLogin = useCallback(async (provider) => {
+    if (provider === 'google' && !GOOGLE_OAUTH_ENABLED) {
+      throw new Error('Google sign-in is currently unavailable.')
+    }
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider,
       options: {

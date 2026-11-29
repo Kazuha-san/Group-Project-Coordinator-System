@@ -128,6 +128,44 @@ async def _get_project(project_id: str, db) -> dict:
     return result.data or {}
 
 
+async def _ensure_project_members(project_id: str, user_ids: list[str | None], db) -> None:
+    expected_user_ids = {user_id for user_id in user_ids if user_id}
+    if not expected_user_ids:
+        return
+
+    result = await (
+        db.table("project_members")
+        .select("user_id")
+        .eq("project_id", project_id)
+        .in_("user_id", list(expected_user_ids))
+        .execute()
+    )
+    member_ids = {row.get("user_id") for row in result.data or []}
+    if member_ids != expected_user_ids:
+        raise HTTPException(
+            status_code=400,
+            detail="Conflict participants must be members of the selected project",
+        )
+
+
+async def _ensure_project_task(project_id: str, task_id: str, db) -> None:
+    result = await (
+        db.table("tasks")
+        .select("id, project_id")
+        .eq("id", task_id)
+        .maybe_single()
+        .execute()
+    )
+    task = result.data or {}
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if task.get("project_id") != project_id:
+        raise HTTPException(
+            status_code=400,
+            detail="The task must belong to the conflict's project",
+        )
+
+
 async def _get_conflict(conflict_id: str, db) -> dict:
     result = (
         await db.table("conflicts")
@@ -451,6 +489,14 @@ async def raise_conflict(body: RaiseConflictRequest, current_user: dict = Depend
     if body.raised_by != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="You can only raise conflicts as yourself")
 
+    await _ensure_project_members(
+        body.project_id,
+        [body.raised_by, body.against],
+        db,
+    )
+    if body.task_id:
+        await _ensure_project_task(body.project_id, body.task_id, db)
+
     conflict_id = str(uuid.uuid4())
     insert_result = (
         await db.table("conflicts")
@@ -748,12 +794,15 @@ async def take_conflict_action(conflict_id: str, body: ConflictActionRequest, cu
         new_assigned_to = body.params.get("new_assigned_to") or body.params.get("assigned_to")
         if not task_id or not new_assigned_to:
             raise HTTPException(status_code=400, detail="task_reassigned requires task_id and new_assigned_to")
+        await _ensure_project_task(conflict["project_id"], task_id, db)
+        await _ensure_project_members(conflict["project_id"], [new_assigned_to], db)
         task_updates["assigned_to"] = new_assigned_to
 
     elif action_type == "deadline_extended":
         new_due_date = body.params.get("due_date") or body.params.get("new_due_date")
         if not task_id or not new_due_date:
             raise HTTPException(status_code=400, detail="deadline_extended requires task_id and due_date")
+        await _ensure_project_task(conflict["project_id"], task_id, db)
         task_updates["due_date"] = new_due_date
 
     if task_updates and task_id:

@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import uuid
-from datetime import datetime, timezone, date, timedelta
-from typing import Optional
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -13,17 +11,10 @@ from pydantic import BaseModel, Field
 from app.core.auth import get_current_user
 from app.core.database import get_db
 from app.core.limiter import limiter
-from app.core.notifications import send_notification, send_notification_to_leader
-from app.core.memory import update_realtime_event
-from app.agents.review_agent import run_triage_async
+from app.core.notifications import send_notification
 
 
 router = APIRouter()
-
-
-class ApprovalRequest(BaseModel):
-    approval: bool
-    comment: str = ""
 
 
 class RejectionRequest(BaseModel):
@@ -91,7 +82,7 @@ async def _can_review(user_id: str, project_id: str, leader_id: str, db) -> bool
 async def _get_latest_pending_completion(task_id: str, db) -> dict:
     result = (
         await db.table("task_completions")
-        .select("*")
+        .select("id, task_id, project_id, submitted_by, description, proof_of_work, file_paths, status, attempt_number, created_at, updated_at")
         .eq("task_id", task_id)
         .eq("status", "pending")
         .order("created_at", desc=True)
@@ -122,7 +113,7 @@ async def get_review_queue(
     # Get all in_review tasks (exclude tasks the current user submitted)
     tasks_res = (
         await db.table("tasks")
-        .select("id, title, status, assigned_to, due_date, priority, tags, review_checklist, last_rejection_reason")
+        .select("id, title, status, assigned_to, due_date, priority, tags, last_rejection_reason")
         .eq("project_id", project_id)
         .eq("status", "in_review")
         .execute()
@@ -174,7 +165,6 @@ async def get_review_queue(
 @router.post("/{task_id}/approve")
 async def approve_task(
     task_id: str,
-    body: ApprovalRequest,
     current_user: dict = Depends(get_current_user),
     db = Depends(get_db),
 ):
@@ -284,12 +274,11 @@ async def reject_task(
 @router.post("/{task_id}/reSubmit")
 async def re_submit_for_review(
     task_id: str,
-    body: ApprovalRequest,
     current_user: dict = Depends(get_current_user),
     db = Depends(get_db),
 ):
     """Re-submit a task after corrections. Moves back to in_review."""
-    task, project = await _get_task_with_project(task_id, db)
+    task, _ = await _get_task_with_project(task_id, db)
 
     if task.get("assigned_to") != current_user["user_id"]:
         raise HTTPException(status_code=403, detail="Only the assigned user can re-submit this task.")
@@ -306,13 +295,6 @@ async def re_submit_for_review(
         "last_rejection_reason": None,
         "correction_deadline": None,
     }).eq("id", task_id).execute()
-
-    # Trigger triage again
-    try:
-        from app.agents.review_agent import run_triage_async
-        asyncio.create_task(run_triage_async(None, task_id, task["project_id"]))
-    except ImportError:
-        pass  # review_agent not yet implemented — safe to skip
 
     return {"success": True, "task_status": "in_review"}
 
@@ -370,8 +352,9 @@ async def get_review_messages(
 
     msgs_res = (
         await db.table("review_messages")
-        .select("id, sender_id, is_ai, content, created_at")
+        .select("id, sender_id, content, created_at")
         .eq("task_completion_id", completion["id"])
+        .eq("is_ai", False)
         .order("created_at")
         .execute()
     )
@@ -451,52 +434,3 @@ async def grant_review_permission(
     await db.table("project_members").update({"can_review": body.can_review}).eq("project_id", project_id).eq("user_id", body.user_id).execute()
 
     return {"user_id": body.user_id, "can_review": body.can_review}
-
-
-@router.get("/{task_id}/draft-rejection")
-@limiter.limit("10/minute")
-async def draft_rejection_endpoint(
-    request: Request,
-    task_id: str,
-    current_user: dict = Depends(get_current_user),
-    db = Depends(get_db),
-):
-    """Generate a rejection draft using AI."""
-    task, project = await _get_task_with_project(task_id, db)
-
-    if not await _can_review(current_user["user_id"], task["project_id"], project["leader_id"], db):
-        raise HTTPException(status_code=403, detail="Reviewers only.")
-
-    completion = await _get_latest_pending_completion(task_id, db)
-    if not completion:
-        raise HTTPException(status_code=404, detail="No pending completion found.")
-    triage = completion.get("triage_result") or {}
-
-    from app.agents.review_agent import draft_rejection_reason
-    reason = await draft_rejection_reason(task, triage)
-
-    return {"draft": reason}
-
-
-@router.get("/{task_id}/summary")
-@limiter.limit("30/minute")
-async def get_review_summary(
-    request: Request,
-    task_id: str,
-    current_user: dict = Depends(get_current_user),
-    db = Depends(get_db),
-):
-    """Generate a summary of the submission using AI."""
-    task, project = await _get_task_with_project(task_id, db)
-
-    if not await _can_review(current_user["user_id"], task["project_id"], project["leader_id"], db):
-        raise HTTPException(status_code=403, detail="Reviewers only.")
-
-    completion = await _get_latest_pending_completion(task_id, db)
-    if not completion:
-        raise HTTPException(status_code=404, detail="No pending completion found.")
-
-    from app.agents.review_agent import summarise_submission
-    result = await summarise_submission(task, completion, project)
-
-    return result

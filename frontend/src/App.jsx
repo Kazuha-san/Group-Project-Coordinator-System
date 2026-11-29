@@ -1,14 +1,23 @@
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
 import { useApp } from './contexts/AppContext.jsx'
-import LoginPage from './pages/LoginPage'
-import NewUserSetup from './pages/NewUserSetup'
-import ProjectView from './pages/ProjectView'
-import ProfilePage from './pages/ProfilePage'
-import SettingsPage from './pages/SettingsPage'
-import LeaderDashboard from './pages/leader/LeaderDashboard'
-import TeamDashboard from './pages/team/TeamDashboard'
 import ProtectedRoute from './components/common/ProtectedRoute'
+
+const LoginPage = lazy(() => import('./pages/LoginPage'))
+const NewUserSetup = lazy(() => import('./pages/NewUserSetup'))
+const ProjectView = lazy(() => import('./pages/ProjectView'))
+const ProfilePage = lazy(() => import('./pages/ProfilePage'))
+const SettingsPage = lazy(() => import('./pages/SettingsPage'))
+const LeaderDashboard = lazy(() => import('./pages/leader/LeaderDashboard'))
+const TeamDashboard = lazy(() => import('./pages/team/TeamDashboard'))
+
+function PageLoading() {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-[#0B0F19] text-slate-400">
+      Loading page...
+    </div>
+  )
+}
 
 export default function App() {
   const navigate = useNavigate()
@@ -34,7 +43,8 @@ export default function App() {
   }
 
   return (
-    <Routes>
+    <Suspense fallback={<PageLoading />}>
+      <Routes>
       {/* Auth Flow */}
       <Route
         path="/"
@@ -90,7 +100,8 @@ export default function App() {
 
       {/* Fallback */}
       <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+      </Routes>
+    </Suspense>
   )
 }
 

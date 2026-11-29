@@ -24,6 +24,10 @@ from pydantic import BaseModel, Field
 
 from app.core.project_utils import normalize_project_connectors
 from app.core.database import get_db
+from app.core.features import (
+    GITHUB_CONNECTOR_ENABLED,
+    GOOGLE_DRIVE_ENABLED,
+)
 from app.core.memory import update_realtime_event, initialize_project_memory
 from app.core.notifications import send_notification, send_notification_to_leader
 
@@ -502,6 +506,16 @@ async def create_project(request: Request, body: CreateProjectRequest, current_u
     """Create a new project, validate connectors, and add the creator as leader."""
 
     leader_id = current_user["user_id"]
+    if body.connectors.get("github") and not GITHUB_CONNECTOR_ENABLED:
+        raise HTTPException(
+            status_code=503,
+            detail="GitHub integration is currently unavailable for this demo.",
+        )
+    if body.connectors.get("drive") and not GOOGLE_DRIVE_ENABLED:
+        raise HTTPException(
+            status_code=503,
+            detail="Google Drive integration is currently unavailable for this demo.",
+        )
     
     if ENV == "production":
         existing_led = await db.table("projects").select("id", count="exact").eq("leader_id", leader_id).execute()
@@ -947,6 +961,17 @@ async def update_project_connectors(
         raise HTTPException(status_code=403, detail="Only the project leader can update connectors")
 
     connectors = body.connectors or {}
+
+    if connectors.get("github") and not GITHUB_CONNECTOR_ENABLED:
+        raise HTTPException(
+            status_code=503,
+            detail="GitHub integration is currently unavailable for this demo.",
+        )
+    if connectors.get("drive") and not GOOGLE_DRIVE_ENABLED:
+        raise HTTPException(
+            status_code=503,
+            detail="Google Drive integration is currently unavailable for this demo.",
+        )
 
     # Validate GitHub repo if present and non-empty
     if connectors.get("github"):

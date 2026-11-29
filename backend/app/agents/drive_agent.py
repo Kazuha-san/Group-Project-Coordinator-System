@@ -1,7 +1,7 @@
 """
 drive.py — Drive Snapshot Agent
 Mirrors the pattern of app/agents/bottleneck.py but for Google Drive folders.
-Fetches file metadata, exports readable native files, asks Gemini to extract
+Fetches file metadata, exports readable native files, asks Groq to extract
 project intelligence, aggregates into a snapshot dict, and persists to ai_outputs.
 """
 
@@ -16,8 +16,8 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from app.core.gemini import client, flash_config, FLASH_MODEL
 from app.core.groq_client import groq_generate_json_with_backup, GROQ_FAST_MODEL
+from app.core.features import GOOGLE_DRIVE_ENABLED
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import get_supabase_client
 from app.core.drive import extract_folder_id, list_folder_files, export_file
@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 RECENT_HOURS = 24          # files modified within this window count as "recent"
-MAX_EXPORT_CHARS = 5_000   # cap content sent to Gemini per file
+MAX_EXPORT_CHARS = 5_000   # cap content sent to Groq per file
 MAX_RECENT_FILES_TO_ANALYZE = 8
 MAX_FILES_IN_RESPONSE = 200
 
@@ -97,11 +97,11 @@ def _relative_time(iso_str: Optional[str]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Gemini extraction
+# Groq extraction
 # ---------------------------------------------------------------------------
 
 async def _extract_insights(file_name: str, content: str) -> Dict[str, List[str]]:
-    """Ask Gemini Flash to extract structured intelligence from a file's content.
+    """Ask Groq to extract structured intelligence from a file's content.
 
     Returns a dict with keys:
         tasks_mentioned, decisions, blockers, progress_notes, dates_mentioned
@@ -159,11 +159,18 @@ async def run_drive_snapshot_agent(project_id: str) -> Dict[str, Any]:
     3. Extract folder ID from URL.
     4. List ALL files (metadata).
     5. Identify files modified in the last 24 h.
-    6. Export + Gemini-extract readable native files.
+    6. Export + Groq-extract readable native files.
     7. Aggregate: contributors map, recent_changes list.
     8. Persist to ai_outputs (type='drive_snapshot').
     9. Return snapshot dict.
     """
+
+    if not GOOGLE_DRIVE_ENABLED:
+        return {
+            "error": "feature_unavailable",
+            "detail": "Google Drive integration is currently unavailable for this demo.",
+            "project_id": project_id,
+        }
 
     db = get_supabase_client()
     # ── 1. Fetch project ───────────────────────────────────────────────────

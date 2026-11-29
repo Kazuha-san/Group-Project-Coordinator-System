@@ -1,4 +1,10 @@
-# ... (previous content already written)
+from app.core.ai_utils import (
+    GROQ_GUIDANCE_CONFIG,
+    GROQ_JSON_CONFIG,
+    safe_generate_json,
+    safe_generate_text,
+)
+from app.core.groq_client import GROQ_FAST_MODEL, GROQ_STRONG_MODEL
 
 # ─── Request/Response models ──────────────────────────────────────────────────
 
@@ -61,7 +67,7 @@ async def classify_intent(
                               .replace("{user_role}", body.user_role)
     
     fallback = {"intent": "general_rag", "confidence": 0.5, "clarification_needed": None}
-    result = await safe_generate_json(FLASH_LITE_MODEL, prompt, flash_config, fallback)
+    result = await safe_generate_json(GROQ_FAST_MODEL, prompt, GROQ_JSON_CONFIG, fallback)
     
     intent = result.get("intent", "general_rag")
     if intent not in INTENT_LIST:
@@ -264,7 +270,12 @@ async def route_to_agent(
         .replace("{history}", history_text) \
         .replace("{message}", message)
 
-    reply = await safe_generate_text(PRO_MODEL, prompt, pro_config, fallback="I couldn't process that request. Please try rephrasing.")
+    reply = await safe_generate_text(
+        GROQ_STRONG_MODEL,
+        prompt,
+        GROQ_GUIDANCE_CONFIG,
+        fallback="I couldn't process that request. Please try rephrasing.",
+    )
     return AssistantResponse(
         reply=reply, intent=intent, confidence=confidence, message_type="text"
     )
@@ -311,7 +322,12 @@ async def unified_chat(
             .replace("{user_role}", user_role)
 
         fallback_classify = {"intent": "general_rag", "confidence": 0.5, "clarification_needed": None}
-        classify_result = await safe_generate_json(FLASH_LITE_MODEL, classify_prompt, flash_config, fallback_classify)
+        classify_result = await safe_generate_json(
+            GROQ_FAST_MODEL,
+            classify_prompt,
+            GROQ_JSON_CONFIG,
+            fallback_classify,
+        )
 
         intent = classify_result.get("intent", "general_rag")
         if intent not in INTENT_LIST:

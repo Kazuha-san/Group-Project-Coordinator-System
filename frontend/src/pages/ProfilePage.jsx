@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
+import { GITHUB_CONNECTOR_ENABLED } from '@/config/features'
 
 function RoleBadge({ role }) {
   if (!role) return null
@@ -144,7 +145,7 @@ export default function ProfilePage() {
                     Member since {memberSince}
                   </span>
                 )}
-                {currentUser.github_username && (
+                {GITHUB_CONNECTOR_ENABLED && currentUser.github_username && (
                   <a
                     href={`https://github.com/${currentUser.github_username}`}
                     target="_blank"
@@ -217,7 +218,7 @@ export default function ProfilePage() {
             </div>
 
             {/* GitHub */}
-            {currentUser.github_username ? (
+            {GITHUB_CONNECTOR_ENABLED && currentUser.github_username ? (
               <a
                 href={`https://github.com/${currentUser.github_username}`}
                 target="_blank"
@@ -235,7 +236,7 @@ export default function ProfilePage() {
                 </div>
                 <span className="material-symbols-outlined text-[14px] text-[#777587] ml-auto shrink-0">open_in_new</span>
               </a>
-            ) : (
+            ) : GITHUB_CONNECTOR_ENABLED ? (
               <button
                 onClick={() => navigate('/settings')}
                 className="flex items-center gap-3 p-3 rounded-xl bg-[#f2f3ff] border border-dashed border-[#c7c4d8] hover:bg-[#eaedff] transition-colors group text-left"
@@ -248,7 +249,7 @@ export default function ProfilePage() {
                   <p className="text-xs text-[#3525cd] group-hover:underline">Connect in Settings →</p>
                 </div>
               </button>
-            )}
+            ) : null}
           </div>
         </div>
 

@@ -12,6 +12,15 @@ import httpx
 logger = logging.getLogger(__name__)
 
 
+def gmail_notifications_enabled() -> bool:
+    return os.environ.get("GMAIL_NOTIFICATIONS_ENABLED", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
 def _required_env(*names: str) -> str:
     for name in names:
         value = os.environ.get(name)
@@ -49,6 +58,10 @@ def _build_raw_message(to_email: str, subject: str, body: str) -> str:
 
 
 async def _send_email(to_email: str, subject: str, body: str) -> None:
+    if not gmail_notifications_enabled():
+        logger.info("Gmail notifications disabled by configuration; email skipped.")
+        return
+
     if not (os.environ.get("GMAIL_CLIENT_ID") or os.environ.get("GOOGLE_CLIENT_ID")) or \
        not (os.environ.get("GMAIL_CLIENT_SECRET") or os.environ.get("GOOGLE_CLIENT_SECRET")) or \
        not (os.environ.get("GMAIL_REFRESH_TOKEN") or os.environ.get("GOOGLE_REFRESH_TOKEN")):

@@ -15,6 +15,7 @@ import logging
 from typing import Any, Dict, List
 
 from app.core.db_utils import maybe_single_data
+from app.core.features import GITHUB_CONNECTOR_ENABLED, GOOGLE_DRIVE_ENABLED
 from app.core.project_utils import normalize_project_connectors
 from app.core.memory import get_project_memory, build_memory_context_string
 
@@ -32,7 +33,7 @@ class SharedProjectContext:
     open_conflicts: list    # conflicts where status != 'resolved'
     connectors: dict        # normalized connector config
     project_type: str       # 'software' | 'general' | 'drive'
-    memory_context: str     # formatted string for Gemini prompts
+    memory_context: str     # formatted string for AI prompts
     external_snapshot: dict # github_snapshot or drive_snapshot content
     snapshot_type: str      # 'github' | 'drive' | 'none'
     workspace: dict         # workspace row for project
@@ -46,7 +47,7 @@ class SharedProjectContext:
 
 def format_workspace_context(workspace: dict) -> str:
     """Render the project workspace (tech stack, deliverables, constraints, dependencies)
-    as a readable text block for inclusion in Gemini prompts."""
+    as a readable text block for inclusion in AI prompts."""
     if not workspace:
         return "No workspace context defined."
     lines = []
@@ -80,18 +81,16 @@ async def build_shared_context(
         Exception: If any database query fails (wrapped in try/except by caller)
     """
     if db is None:
-        from app.core.database import get_db
-        from app.core.supabase import SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
-        from supabase import acreate_client
-        db = await acreate_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+        from app.core.supabase import get_supabase_client
+        db = get_supabase_client()
     
     # If fields is None, fetch everything (existing behaviour preserved)
     fetch_all = fields is None
     fetch_tasks    = fetch_all or "tasks"    in fields
     fetch_members  = fetch_all or "members"  in fields
     fetch_conflicts= fetch_all or "conflicts" in fields
-    fetch_github   = fetch_all or "github"   in fields
-    fetch_drive    = fetch_all or "drive"    in fields
+    fetch_github   = GITHUB_CONNECTOR_ENABLED and (fetch_all or "github" in fields)
+    fetch_drive    = GOOGLE_DRIVE_ENABLED and (fetch_all or "drive" in fields)
     fetch_memory   = fetch_all or "memory"   in fields
     fetch_workspace= fetch_all or "workspace" in fields
     

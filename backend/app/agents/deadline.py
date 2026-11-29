@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 from typing import List
 
 from app.core.ai_utils import async_generate, extract_json
-from app.core.gemini import flash_config, FLASH_MODEL
+from app.core.ai_utils import GROQ_JSON_CONFIG
 from app.core.groq_client import groq_generate_json_with_backup, GROQ_FAST_MODEL
 from app.core.supabase import get_supabase_client
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 
 async def _ask(prompt: str) -> str:
-    return await async_generate(FLASH_MODEL, prompt, flash_config)
+    return await async_generate(GROQ_FAST_MODEL, prompt, GROQ_JSON_CONFIG)
 
 
 def _parse_date(value: str | None):
@@ -71,7 +71,7 @@ def _fallback_milestones(project: dict, tasks: List[dict]) -> list[dict]:
 
 
 async def generate_full_timeline(project: dict, tasks: List[dict], members: List[dict]) -> dict:
-    """Generate a comprehensive timeline analysis using Gemini.
+    """Generate a comprehensive timeline analysis using Groq.
 
     Returns a dict matching the new schema:
     {
@@ -190,7 +190,7 @@ async def generate_full_timeline(project: dict, tasks: List[dict], members: List
     except Exception as exc:
         logger.warning("Failed to load calendar sync events: %s", exc)
 
-    # ---------------- Gemini Prompt ----------------------------------------
+    # ---------------- Groq Prompt ------------------------------------------
     prompt = f"""
     You are a project timeline analyst for a student team.
 
@@ -261,10 +261,10 @@ async def generate_full_timeline(project: dict, tasks: List[dict], members: List
             "recommendations",
         }
         if not isinstance(data, dict) or not required_keys.issubset(data.keys()):
-            raise ValueError("Missing required keys in Gemini response")
+            raise ValueError("Missing required keys in Groq response")
         return data
     except Exception as exc:
-        logger.warning("Smart timeline Gemini generation failed: %s", exc)
+        logger.warning("Smart timeline Groq generation failed: %s", exc)
         # Fallback to legacy milestones only
         legacy = await generate_milestones(project, tasks, members)
         return {

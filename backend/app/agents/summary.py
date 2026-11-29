@@ -15,9 +15,8 @@ import uuid
 from datetime import date, datetime
 from typing import List
 
-from app.core.ai_utils import safe_generate_json, safe_generate_text
-from app.core.gemini import flash_config, plain_text_config, FLASH_MODEL
-from app.core.groq_client import groq_generate_json_with_backup, GROQ_STRONG_MODEL
+from app.core.ai_utils import GROQ_TEXT_CONFIG, safe_generate_json, safe_generate_text
+from app.core.groq_client import groq_generate_json_with_backup, GROQ_FAST_MODEL
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import get_supabase_client
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
@@ -470,11 +469,11 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
 
     # ── Minimum data guard ──────────────────────────────────────────────────
     if total_count == 0:
-        logger.info("summary_agent: project %s has no tasks — skipping Gemini call", project_id)
+        logger.info("summary_agent: project %s has no tasks — skipping AI call", project_id)
         return {"summary": "No tasks have been added to this project yet. Add tasks to generate a summary."}
 
     if len(members) == 0:
-        logger.info("summary_agent: project %s has no members — skipping Gemini call", project_id)
+        logger.info("summary_agent: project %s has no members — skipping AI call", project_id)
         return {"summary": "No team members found. Add members to the project to generate a summary."}
     # ────────────────────────────────────────────────────────────────────────
 
@@ -593,13 +592,13 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
         personal_tasks = [t for t in all_tasks if t.get("assigned_to") == user_id]
         if len(personal_tasks) == 0:
             logger.info(
-                "summary_agent: user %s in project %s has no assigned tasks — skipping Gemini call",
+                "summary_agent: user %s in project %s has no assigned tasks — skipping AI call",
                 user_id,
                 project_id,
             )
             return {"summary": "You have no assigned tasks in this project yet."}
         task_summaries = await groq_generate_json_with_backup(
-            primary_model=GROQ_STRONG_MODEL,
+            primary_model=GROQ_FAST_MODEL,
             system="You are an intelligent project management assistant. Always respond with valid JSON only.",
             user=_build_member_summary_prompt(project, member, personal_tasks),
             fallback=_fallback_member_task_summaries(personal_tasks),
@@ -634,7 +633,7 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
                 reports_map = {}
 
             task_summaries = await groq_generate_json_with_backup(
-                primary_model=GROQ_STRONG_MODEL,
+                primary_model=GROQ_FAST_MODEL,
                 system="You are an intelligent project management assistant. Always respond with valid JSON only.",
                 user=_build_leader_task_summary_prompt(project, all_tasks, member_names, reports_map),
                 fallback=_fallback_leader_task_summaries(all_tasks, member_names),
@@ -645,7 +644,7 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
             elif not isinstance(task_summaries, list):
                 task_summaries = _fallback_leader_task_summaries(all_tasks, member_names)
         except Exception as exc:
-            logger.warning("Gemini leader task summary call failed, using deterministic task summaries: %s", exc)
+            logger.warning("Groq leader task summary call failed, using deterministic task summaries: %s", exc)
             task_summaries = _fallback_leader_task_summaries(all_tasks, member_names)
 
         return {"summary_type": "leader_tasks", "task_summaries": task_summaries}
@@ -671,9 +670,9 @@ async def run_summary_agent(project_id: str, summary_type: str = "leader", user_
 
     prompt = _build_summary_prompt(project, members, activity, reports_map)
     summary = await safe_generate_text(
-        FLASH_MODEL,
+        GROQ_FAST_MODEL,
         prompt,
-        plain_text_config,
+        GROQ_TEXT_CONFIG,
         fallback=_build_fallback_overall_report(project, activity),
     )
 

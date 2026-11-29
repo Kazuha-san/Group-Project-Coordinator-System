@@ -3,17 +3,13 @@ leader_next_step.py — Leader Next Step Agent
 Generates comprehensive next action recommendations for project leaders
 based on bottlenecks, conflicts, progress, and team state.
 
-Uses Gemini Flash for quick, context-aware leadership guidance.
+Uses Groq for context-aware leadership guidance.
 """
 
-import asyncio
-import json
 import logging
-from datetime import date
-from typing import Optional
 
-from app.core.ai_utils import safe_generate_json, safe_generate_text
-from app.core.gemini import flash_config, pro_config, FLASH_MODEL
+from app.core.ai_utils import async_generate, GROQ_GUIDANCE_CONFIG
+from app.core.groq_client import GROQ_STRONG_MODEL
 from app.core.supabase import get_supabase_client
 from app.core.agent_context import build_shared_context, format_workspace_context
 
@@ -121,7 +117,7 @@ Focus on what the LEADER should do, not what the team should do.
 """
 
 
-async def run_leader_next_step_agent(project_id: str) -> Optional[str]:
+async def run_leader_next_step_agent(project_id: str) -> str:
     """Generate a comprehensive next step recommendation for the project leader.
     
     Args:
@@ -178,22 +174,20 @@ async def run_leader_next_step_agent(project_id: str) -> Optional[str]:
             len(bottlenecks) if isinstance(bottlenecks, list) else 0,
         )
         
-        # Call Gemini to generate a text response (not JSON)
-        # Use pro_config for text generation, not flash_config which forces JSON
-        next_step = await safe_generate_text(
-            FLASH_MODEL,
+        # Generate a text response, not JSON.
+        next_step = await async_generate(
+            GROQ_STRONG_MODEL,
             prompt,
-            pro_config,
-            fallback="Unable to generate guidance at this time. Review your project's bottlenecks and conflicts to identify the next priority."
+            GROQ_GUIDANCE_CONFIG,
         )
         
         if not next_step:
-            next_step = "Unable to generate guidance at this time. Review your project's bottlenecks and conflicts."
+            raise ValueError("Groq returned empty leader guidance.")
         
         logger.info("Generated leader next step for project %s", ctx.project.get("name"))
         
         return next_step
         
     except Exception as e:
-        logger.error(f"Error in leader_next_step_agent: {e}")
-        return None
+        logger.error("Error in leader_next_step_agent: %s", e)
+        raise

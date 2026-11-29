@@ -15,7 +15,7 @@ function getProjectTypeLabel(value, customValue) {
   return PROJECT_TYPES.find(type => type.value === value)?.label || value
 }
 
-// Pure string formatting — zero AI, zero Gemini calls
+// Pure string formatting; this component makes no AI calls.
 // Returns the display paragraph shown to humans
 function formatProjectForDisplay({ name, description, whatNeedsBuilt, projectType, deadline }) {
   const parts = []

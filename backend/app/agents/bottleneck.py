@@ -1,9 +1,9 @@
 """
 bottleneck.py — Bottleneck Detector Agent
-Collects project state from Supabase, asks Gemini (shared `flash` model)
+Collects project state from Supabase, asks Groq for a strong analysis
 to identify top bottlenecks, then persists structured results to `ai_outputs`.
 
-This module integrates with `app.core.gemini`, `app.core.supabase`, and `app.core.agent_context`.
+This module integrates with the Groq client, Supabase, and shared agent context.
 """
 
 import asyncio
@@ -13,8 +13,6 @@ from datetime import date, datetime
 from typing import List
 import uuid
 
-from app.core.ai_utils import safe_generate_json
-from app.core.gemini import flash_config, FLASH_MODEL
 from app.core.groq_client import groq_generate_json_with_backup, GROQ_STRONG_MODEL
 from app.core.project_utils import normalize_project_connectors
 from app.core.supabase import get_supabase_client
@@ -127,14 +125,14 @@ CRITICAL ANALYSIS NEEDED:
 
 YOU MUST IDENTIFY BOTTLENECKS. A project at {pct}% progress is BEHIND SCHEDULE. With {total - done} tasks remaining{f" and only {days_remaining} days left" if days_remaining else ""}, this is a SERIOUS deadline risk.
 
-Return a JSON object with a single key "bottlenecks" containing an array of the top 3 to 5 bottlenecks. Each item must have:
+Return a JSON object with a single key "bottlenecks" containing an array of at most 3 priority bottlenecks. Each item must have:
 - id: "bn_1", "bn_2", etc.
 - title: under 8 words, specific to this project (not generic)
-- description: exactly 2 sentences — first sentence states the specific problem with names/numbers, second sentence explains why it puts the deadline at risk
+- description: exactly 2 concise sentences — first states the specific problem with names/numbers, second explains the deadline or delivery risk
 - severity: "high" if deadline impact is immediate (e.g., <10 days left and <50% progress, critical conflicts), "medium" if developing risk (e.g., <50% progress with approaching deadline), "low" if minor
 - category: "commit_silence" | "overdue_task" | "low_velocity" | "conflict" | "deadline_risk" | "blocked_dependency"
 - member: the specific member name this affects, or null if team-wide
-- action: one concrete action the leader should take TODAY — name the specific task or person, not generic advice
+- action: one short, concrete action the leader should take TODAY — name a task or person, not generic advice
 
 MANDATORY BOTTLENECKS TO IDENTIFY:
 1. If progress < 50% AND days_remaining < 14: This is a "deadline_risk" bottleneck
@@ -148,7 +146,7 @@ Do not return an empty array unless the project is 100% complete with no conflic
 
 
 async def run_bottleneck_agent(project_id: str, notify: bool = False) -> List[dict]:
-    """Collect data from Supabase, ask Gemini for bottlenecks, persist results.
+    """Collect data from Supabase, ask Groq for bottlenecks, persist results.
 
     Args:
         project_id: UUID of the project.
@@ -196,37 +194,20 @@ async def run_bottleneck_agent(project_id: str, notify: bool = False) -> List[di
         ctx.total_count,
     )
 
-    # Call Gemini using the centralized ai_utils wrapper
+    # Call Groq using the centralized JSON wrapper.
     logger.info("Sending prompt to Groq for bottleneck analysis")
     bottlenecks = await groq_generate_json_with_backup(
         primary_model=GROQ_STRONG_MODEL,
         system="You are an intelligent project management assistant. Always respond with valid JSON only.",
         user=prompt,
-        fallback=[]
+        fallback={"bottlenecks": []},
+        max_tokens=1024,
+        raise_on_error=True,
     )
 
-    # Normalize Gemini's output. The model is asked for a JSON array, but it
-    # sometimes wraps the array in an object (e.g. {"bottlenecks": [...]}),
-    # returns a single object instead of a list, or returns something else
-    # entirely. Coerce all of these into a List[dict] so downstream code
-    # (which calls .get() on each item) never blows up.
-    if isinstance(bottlenecks, dict):
-        if isinstance(bottlenecks.get("bottlenecks"), list):
-            bottlenecks = bottlenecks["bottlenecks"]
-        elif bottlenecks:
-            # A single bottleneck object returned on its own
-            bottlenecks = [bottlenecks]
-        else:
-            bottlenecks = []
-    elif not isinstance(bottlenecks, list):
-        logger.warning(
-            "Unexpected bottlenecks type from Gemini for project %s: %s",
-            project_id, type(bottlenecks).__name__,
-        )
-        bottlenecks = []
-
-    # Drop any non-dict entries (e.g. if Gemini returned a list of strings)
-    bottlenecks = [b for b in bottlenecks if isinstance(b, dict)]
+    if not isinstance(bottlenecks, dict) or not isinstance(bottlenecks.get("bottlenecks"), list):
+        raise ValueError("Groq returned bottlenecks with an invalid response shape.")
+    bottlenecks = [item for item in bottlenecks["bottlenecks"] if isinstance(item, dict)]
 
     logger.info("Bottleneck analysis result type: %s, length: %d", type(bottlenecks).__name__, len(bottlenecks) if isinstance(bottlenecks, list) else 0)
     if bottlenecks and isinstance(bottlenecks, list):

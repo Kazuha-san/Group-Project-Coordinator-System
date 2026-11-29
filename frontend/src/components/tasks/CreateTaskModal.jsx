@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useApp } from '@/contexts/AppContext'
 import { workspaceApi } from '@/services/api'
 
-// Pure string formatting — zero AI, zero Gemini calls
+// Pure string formatting; this component makes no AI calls.
 // Returns the display paragraph shown in task cards / detail views
 function formatTaskForDisplay({ title, description, expectedOutput, prerequisites }) {
   const parts = []

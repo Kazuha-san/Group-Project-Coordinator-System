@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useApp } from '../contexts/AppContext'
 import { useToast } from '../contexts/ToastContext'
 import { supabase } from '../lib/supabase'
+import { GITHUB_CONNECTOR_ENABLED, GOOGLE_DRIVE_ENABLED } from '@/config/features'
 
 export default function SettingsPage() {
   const navigate = useNavigate()
@@ -374,11 +375,13 @@ export default function SettingsPage() {
                       <label className="label">Skills &amp; Expertise <span style={{ fontWeight: 400, color: '#777587', textTransform: 'none' }}>(optional)</span></label>
                       <textarea placeholder="e.g. React, Python, UI design, data analysis…" value={skills} onChange={e => setSkills(e.target.value)}></textarea>
                     </div>
-                    <div>
-                      <label className="label">GitHub username</label>
-                      <input type="text" value={githubUsername} placeholder="e.g. adityasharma" onChange={e => setGithubUsername(e.target.value)} />
-                      <p className="hint">Used to attribute commits on the GitHub monitor panel.</p>
-                    </div>
+                    {GITHUB_CONNECTOR_ENABLED && (
+                      <div>
+                        <label className="label">GitHub username</label>
+                        <input type="text" value={githubUsername} placeholder="e.g. adityasharma" onChange={e => setGithubUsername(e.target.value)} />
+                        <p className="hint">Used to attribute commits on the GitHub monitor panel.</p>
+                      </div>
+                    )}
                   </div>
 
                   <p className="sec-head">Account</p>
@@ -571,20 +574,24 @@ export default function SettingsPage() {
                     </div>
                     <div className={`toggle-track ${toggles.allowAiAnalyse ? 'on' : ''}`} onClick={() => toggleSetting('allowAiAnalyse')}><div className="toggle-thumb"></div></div>
                   </div>
-                  <div className="toggle-row">
-                    <div>
-                      <p style={{ fontSize: 13, fontWeight: 'bold', color: '#131b2e' }}>Allow AI to reference my GitHub commits</p>
-                      <p className="hint">Used by the Bottleneck Detector to assess your activity level.</p>
+                  {GITHUB_CONNECTOR_ENABLED && (
+                    <div className="toggle-row">
+                      <div>
+                        <p style={{ fontSize: 13, fontWeight: 'bold', color: '#131b2e' }}>Allow AI to reference my GitHub commits</p>
+                        <p className="hint">Used by the Bottleneck Detector to assess your activity level.</p>
+                      </div>
+                      <div className={`toggle-track ${toggles.allowAiCommits ? 'on' : ''}`} onClick={() => toggleSetting('allowAiCommits')}><div className="toggle-thumb"></div></div>
                     </div>
-                    <div className={`toggle-track ${toggles.allowAiCommits ? 'on' : ''}`} onClick={() => toggleSetting('allowAiCommits')}><div className="toggle-thumb"></div></div>
-                  </div>
-                  <div className="toggle-row">
-                    <div>
-                      <p style={{ fontSize: 13, fontWeight: 'bold', color: '#131b2e' }}>Allow AI to read my Google Drive data</p>
-                      <p className="hint">Lets agents reference attached documents when generating suggestions.</p>
+                  )}
+                  {GOOGLE_DRIVE_ENABLED && (
+                    <div className="toggle-row">
+                      <div>
+                        <p style={{ fontSize: 13, fontWeight: 'bold', color: '#131b2e' }}>Allow AI to read my Google Drive data</p>
+                        <p className="hint">Lets agents reference attached documents when generating suggestions.</p>
+                      </div>
+                      <div className={`toggle-track ${toggles.allowAiDrive ? 'on' : ''}`} onClick={() => toggleSetting('allowAiDrive')}><div className="toggle-thumb"></div></div>
                     </div>
-                    <div className={`toggle-track ${toggles.allowAiDrive ? 'on' : ''}`} onClick={() => toggleSetting('allowAiDrive')}><div className="toggle-thumb"></div></div>
-                  </div>
+                  )}
 
                   <div className="divider"></div>
                   <p className="sec-head">Notifications</p>

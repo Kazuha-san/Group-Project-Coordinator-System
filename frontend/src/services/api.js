@@ -10,6 +10,7 @@ const REFRESH_COOLDOWN_MS = 10000
 const AI_COOLDOWN_MS = 5000
 const inFlightRequests = new Map()
 const mutationCooldowns = new Map()
+let sessionLookup = null
 
 export const API_BASE_URL = (() => {
   const configured = (import.meta.env.VITE_API_URL || '').trim()
@@ -22,20 +23,31 @@ function getApiBaseUrl() {
 }
 
 export async function getToken() {
-  try {
-    const { data: { session }, error } = await supabase.auth.getSession()
-    if (error) {
-      const message = String(error.message || '')
-      if (message.includes('Refresh Token Not Found') || message.includes('Invalid Refresh Token')) {
+  if (!sessionLookup) {
+    sessionLookup = (async () => {
+      try {
+        const { data: { session }, error } = await supabase.auth.getSession()
+        if (error) {
+          const message = String(error.message || '')
+          if (message.includes('Refresh Token Not Found') || message.includes('Invalid Refresh Token')) {
+            await supabase.auth.signOut({ scope: 'global' }).catch(() => {})
+          }
+          return null
+        }
+        return session?.access_token || null
+      } catch (err) {
+        console.error('Supabase session retrieval failed:', err)
         await supabase.auth.signOut({ scope: 'global' }).catch(() => {})
+        return null
       }
-      return null
-    }
-    return session?.access_token || null
-  } catch (err) {
-    console.error('Supabase session retrieval failed:', err)
-    await supabase.auth.signOut({ scope: 'global' }).catch(() => {})
-    return null
+    })()
+  }
+
+  const pendingLookup = sessionLookup
+  try {
+    return await pendingLookup
+  } finally {
+    if (sessionLookup === pendingLookup) sessionLookup = null
   }
 }
 
@@ -286,15 +298,11 @@ export const taskApi = {
   },
 
   async rejectTask(taskId, payload) {
-    // payload: { rejection_reason: string, correction_deadline?: string }
+    // payload: { comment: string, correction_deadline: string }
     return request(`/api/review/${taskId}/reject`, {
       method: 'POST',
       body: JSON.stringify(payload),
     })
-  },
-
-  async draftRejection(taskId) {
-    return request(`/api/review/${taskId}/draft-rejection`)
   },
 
   async getReviewMessages(taskId) {
@@ -306,10 +314,6 @@ export const taskApi = {
       method: 'POST',
       body: JSON.stringify({ content }),
     })
-  },
-
-  async getReviewSummary(taskId) {
-    return request(`/api/review/${taskId}/summary`)
   },
 
   async grantReviewPermission(projectId, userId, canReview) {
@@ -490,7 +494,7 @@ export const aiApi = {
   },
 
   async getInsightsBundle(projectId, force = false) {
-    const response = await request(`/api/agents/insights/${projectId}${force ? '?force=true' : ''}`, { timeoutMs: 45000 })
+    const response = await request(`/api/agents/insights/${projectId}${force ? '?force=true' : ''}`, { timeoutMs: 90000 })
     return response
   },
 

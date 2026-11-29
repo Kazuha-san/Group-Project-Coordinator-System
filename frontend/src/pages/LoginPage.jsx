@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useApp } from '../contexts/AppContext.jsx'
+import { GOOGLE_OAUTH_ENABLED } from '@/config/features'
 import { useToast } from '../contexts/ToastContext.jsx'
-import { API_BASE_URL, apiFetch } from '../services/api'
 
 function GoogleIcon() {
   return (
@@ -172,7 +172,6 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false)
   const [panelVisible, setPanelVisible] = useState(false)
   const [typedSubtitle, setTypedSubtitle] = useState('')
-  const apiBase    = API_BASE_URL
   const subtitle   = 'Coordinate the project before it coordinates you.'
   const panelOpen  = useRef(false)  // ref so canvas draw loop reads it without re-render
 
@@ -224,24 +223,7 @@ export default function LoginPage() {
     e?.preventDefault()
     const trimmed = email.trim()
     if (!trimmed) return showToast('Enter an email address', 'error')
-    setSubmitting(true)
-    try {
-      const res = await apiFetch(`${apiBase}/api/users/check-email`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: trimmed }),
-      })
-      const data = await res.json()
-      if (res.ok && data.exists) {
-        setShowPassword(true)
-      } else {
-        showToast('No Nexus account found. Continue with Google to create one.', 'error')
-      }
-    } catch {
-      showToast('Unable to check email. Try again later.', 'error')
-    } finally {
-      setSubmitting(false)
-    }
+    setShowPassword(true)
   }
 
   const handleOAuthLogin = async (provider) => {
@@ -658,13 +640,15 @@ export default function LoginPage() {
 
               <p className="lp-panel-eyebrow">Welcome back</p>
               <h2 className="lp-panel-title" id="lp-title">Sign in to Nexus</h2>
-              <p className="lp-panel-desc">Use your email or continue with Google.</p>
+              <p className="lp-panel-desc">Sign in with your email and password.</p>
 
-              <form onSubmit={showPassword ? handlePasswordSubmit : handleEmailContinue}>
+              <form autoComplete="on" onSubmit={showPassword ? handlePasswordSubmit : handleEmailContinue}>
                 <label className="lp-field">
                   <span className="lp-field-label">Email</span>
                   <input
                     className="lp-input"
+                    id="login-email"
+                    name="email"
                     type="email"
                     autoComplete="email"
                     placeholder="you@university.edu"
@@ -679,6 +663,8 @@ export default function LoginPage() {
                     <span className="lp-field-label">Password</span>
                     <input
                       className="lp-input"
+                      id="login-password"
+                      name="password"
                       type="password"
                       autoComplete="current-password"
                       placeholder="Enter your password"
@@ -695,16 +681,23 @@ export default function LoginPage() {
                 </button>
               </form>
 
-              <div className="lp-divider">
-                <div className="lp-divider-line" />
-                <span className="lp-divider-label">or</span>
-                <div className="lp-divider-line" />
-              </div>
-
-              <button className="lp-google" type="button" onClick={() => handleOAuthLogin('google')}>
-                <GoogleIcon />
-                Continue with Google
-              </button>
+              {GOOGLE_OAUTH_ENABLED ? (
+                <>
+                  <div className="lp-divider">
+                    <div className="lp-divider-line" />
+                    <span className="lp-divider-label">or</span>
+                    <div className="lp-divider-line" />
+                  </div>
+                  <button className="lp-google" type="button" onClick={() => handleOAuthLogin('google')}>
+                    <GoogleIcon />
+                    Continue with Google
+                  </button>
+                </>
+              ) : (
+                <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900" role="status">
+                  Google sign-in is currently unavailable. Please use email and password.
+                </p>
+              )}
             </div>
           </div>
         )}

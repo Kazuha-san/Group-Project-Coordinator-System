@@ -344,7 +344,7 @@ function ContextToStepsMode({ projectId, userId, selectedTask, onTodosGenerated,
       }
 
       const data = await response.json()
-      if (data.service_unavailable) throw new Error('Gemini is temporarily overloaded. Try again in a moment.')
+      if (data.service_unavailable) throw new Error('AI is temporarily unavailable. Try again in a moment.')
 
       const steps = parseNumberedList(data.text || '')
       if (steps.length === 0) throw new Error('Could not extract steps from your input.')

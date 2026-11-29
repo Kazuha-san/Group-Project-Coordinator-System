@@ -49,6 +49,7 @@ coverage.xml
 *.py.cover
 .hypothesis/
 .pytest_cache/
+/DEMO-CREDENTIALS.txt
 cover/
 
 # Translations
@@ -148,7 +149,11 @@ activemq-data/
 *.sage.py
 
 # Environments
+# Local environment files and secrets; keep example templates trackable.
 .env
+.env.*
+!.env.example
+!.env.*.example
 .envrc
 .venv
 env/

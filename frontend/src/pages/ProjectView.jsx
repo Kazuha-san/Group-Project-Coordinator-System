@@ -158,7 +158,7 @@ export default function ProjectView() {
                   project={{...p, role: 'leader'}}
                   onClick={() => {
                     selectProject(p.id)
-                    navigate(`/project/${p.id}/leader/dashboard`)
+                    navigate(`/project/${p.id}/leader/overview`)
                   }}
                   onDelete={() => setProjectToDelete(p)}
                 />

@@ -1,20 +1,35 @@
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { useParams, useNavigate, Routes, Route, Navigate } from 'react-router-dom'
 import { useApp } from '@/contexts/AppContext'
+import { GITHUB_CONNECTOR_ENABLED, GOOGLE_DRIVE_ENABLED } from '@/config/features'
 import DashboardLayout from '@/components/layout/DashboardLayout'
-import TeamOverview from '@/pages/team/TeamOverview'
-import AssignedTasks from '@/pages/team/AssignedTasks'
-import TimelineView from '@/pages/team/TimelineView'
-import TeamWorkspacePage from '@/pages/team/TeamWorkspacePage'
-import ConnectorMonitorPage from '@/pages/connectors/ConnectorMonitorPage'
-import TeamConflictPage from '@/pages/team/TeamConflictPage'
-import ConflictDetailsPage from '@/pages/leader/ConflictDetailsPage'
-import TeamBroadcastPage from '@/pages/team/TeamBroadcastPage'
-import ReviewPanel from '@/pages/leader/ReviewPanel'
+
+const TeamOverview = lazy(() => import('@/pages/team/TeamOverview'))
+const AssignedTasks = lazy(() => import('@/pages/team/AssignedTasks'))
+const TimelineView = lazy(() => import('@/pages/team/TimelineView'))
+const TeamWorkspacePage = lazy(() => import('@/pages/team/TeamWorkspacePage'))
+const ConnectorMonitorPage = lazy(() => import('@/pages/connectors/ConnectorMonitorPage'))
+const TeamConflictPage = lazy(() => import('@/pages/team/TeamConflictPage'))
+const ConflictDetailsPage = lazy(() => import('@/pages/leader/ConflictDetailsPage'))
+const TeamBroadcastPage = lazy(() => import('@/pages/team/TeamBroadcastPage'))
+const ReviewPanel = lazy(() => import('@/pages/leader/ReviewPanel'))
+
+function PageSkeleton() {
+  return (
+    <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-5">
+      <div><div className="h-9 w-48 bg-[#f2f3ff] rounded-xl animate-pulse mb-2" /><div className="h-4 w-96 bg-[#f2f3ff] rounded animate-pulse" /></div>
+      <div className="bg-white rounded-xl border border-[#c7c4d8] shadow-sm p-6 animate-pulse space-y-4"><div className="h-6 bg-[#e5e7eb] rounded w-2/5" /><div className="space-y-2"><div className="h-3 bg-[#e5e7eb] rounded" /><div className="h-3 bg-[#e5e7eb] rounded" /></div></div>
+    </div>
+  )
+}
+
+function LazyPage({ component: Component }) {
+  return <Suspense fallback={<PageSkeleton />}><Component /></Suspense>
+}
 
 const teamNavItems = [
   { path: 'overview', icon: 'dashboard', label: 'Personal Overview' },
-  { path: 'workspace', icon: 'dns', label: 'Workspace' },
+  { path: 'workspace', icon: 'dns', label: 'Specifications' },
   { path: 'announcements', icon: 'campaign', label: 'Announcements' },
   { path: 'tasks', icon: 'task_alt', label: 'Assigned Tasks' },
   { path: 'timeline', icon: 'timeline', label: 'Timeline View' },
@@ -37,8 +52,8 @@ export default function TeamDashboard() {
   const canReview = project?.isAdmin || false
 
   // Determine which connectors are available
-  const hasGithub = !!project?.connectors?.github || !!project?.github_repo_url || !!project?.githubUrl
-  const hasDrive = !!project?.connectors?.drive || !!project?.drive_folder_url || !!project?.driveFolderUrl
+  const hasGithub = GITHUB_CONNECTOR_ENABLED && (!!project?.connectors?.github || !!project?.github_repo_url || !!project?.githubUrl)
+  const hasDrive = GOOGLE_DRIVE_ENABLED && (!!project?.connectors?.drive || !!project?.drive_folder_url || !!project?.driveFolderUrl)
   const showConnectorItem = hasGithub || hasDrive
 
   const filteredNavItems = teamNavItems.filter(item => {
@@ -73,16 +88,16 @@ export default function TeamDashboard() {
       headerActions={headerActions}
     >
       <Routes>
-        <Route path="overview" element={<TeamOverview />} />
-        <Route path="workspace" element={<TeamWorkspacePage />} />
-        {canReview && <Route path="review" element={<ReviewPanel />} />}
-        {canReview && <Route path="review/:taskId" element={<ReviewPanel />} />}
-        <Route path="announcements" element={<TeamBroadcastPage />} />
-        <Route path="tasks" element={<AssignedTasks />} />
-        <Route path="timeline" element={<TimelineView />} />
-        <Route path="connector" element={<ConnectorMonitorPage />} />
-        <Route path="conflicts" element={<TeamConflictPage />} />
-        <Route path="conflicts/:conflictId" element={<ConflictDetailsPage />} />
+        <Route path="overview" element={<LazyPage component={TeamOverview} />} />
+        <Route path="workspace" element={<LazyPage component={TeamWorkspacePage} />} />
+        {canReview && <Route path="review" element={<LazyPage component={ReviewPanel} />} />}
+        {canReview && <Route path="review/:taskId" element={<LazyPage component={ReviewPanel} />} />}
+        <Route path="announcements" element={<LazyPage component={TeamBroadcastPage} />} />
+        <Route path="tasks" element={<LazyPage component={AssignedTasks} />} />
+        <Route path="timeline" element={<LazyPage component={TimelineView} />} />
+        <Route path="connector" element={<LazyPage component={ConnectorMonitorPage} />} />
+        <Route path="conflicts" element={<LazyPage component={TeamConflictPage} />} />
+        <Route path="conflicts/:conflictId" element={<LazyPage component={ConflictDetailsPage} />} />
         <Route path="*" element={<Navigate to={`${basePath}/overview`} replace />} />
       </Routes>
     </DashboardLayout>

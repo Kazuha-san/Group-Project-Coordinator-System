@@ -1,107 +1,74 @@
-"""
-ai_utils.py — Centralized Gemini API wrapper
+"""Shared Groq generation helpers used by backend agents and API routes."""
 
-This module is the single entry point for all Gemini API calls across the backend.
-No agent should call `client.aio.models.generate_content` directly after this.
-
-Provides:
-- async_generate(model, prompt, config, timeout=25.0) -> str
-- extract_json(text: str) -> Any
-- safe_generate_json(model, prompt, config, fallback, timeout=25.0) -> Any
-- safe_generate_text(model, prompt, config, fallback: str = "", timeout=25.0) -> str
-
-The wrapper handles:
-- Automatic quota/rate error fallback to lite models
-- JSON extraction from markdown-fenced responses
-- Graceful error handling with fallback values
-"""
-
-import asyncio
 import json
 import logging
 import re
+from dataclasses import dataclass, replace
 from typing import Any
 
-from app.core.gemini import client, flash_config, pro_config, get_fallback_model, is_quota_error
-from app.core.gemini import FLASH_MODEL, PRO_MODEL, FLASH_LITE_MODEL, PRO_LITE_MODEL
+from app.core.groq_client import GroqBudgetExceeded, groq_generate_text_with_backup
 
 logger = logging.getLogger("nexus.ai")
 
 
-async def async_generate(model: str, prompt: str, config, timeout: float = 25.0) -> str:
-    """Call Gemini API with automatic fallback on quota/rate errors.
-    
-    Args:
-        model: The Gemini model name to use
-        prompt: The prompt string to send
-        config: The GenerateContentConfig object
-        timeout: Request timeout in seconds (default 25.0)
-    
-    Returns:
-        The response text as a string
-    
-    Raises:
-        Exception: On non-quota errors after fallback attempts
-    """
-    logger.info(f"[ai_utils] Calling {model} (timeout={timeout}s)")
+@dataclass(frozen=True)
+class GenerationConfig:
+    temperature: float
+    max_output_tokens: int
+    system_instruction: str
+    response_format: str | None = None
 
-    try:
-        async with asyncio.timeout(timeout):
-            response = await client.aio.models.generate_content(
-                model=model,
-                contents=prompt,
-                config=config
-            )
-        try:
-            result_text = getattr(response, "text", None) or getattr(response, "content", "") or ""
-        except ValueError:
-            # google-genai raises ValueError from the .text accessor when there are
-            # no text parts to return (e.g. the response was safety-blocked).
-            result_text = ""
 
-        if not result_text:
-            # Surface *why* nothing came back instead of silently falling through
-            # to the generic fallback value — this is the difference between
-            # "the model declined to answer" and "the model returned nothing".
-            block_reason = getattr(getattr(response, "prompt_feedback", None), "block_reason", None)
-            finish_reason = None
-            safety_ratings = None
-            candidates = getattr(response, "candidates", None) or []
-            if candidates:
-                finish_reason = getattr(candidates[0], "finish_reason", None)
-                safety_ratings = getattr(candidates[0], "safety_ratings", None)
-            logger.warning(
-                "[ai_utils] %s returned empty text — block_reason=%s finish_reason=%s safety_ratings=%s",
-                model, block_reason, finish_reason, safety_ratings,
-            )
+GROQ_JSON_CONFIG = GenerationConfig(
+    temperature=0.4,
+    max_output_tokens=768,
+    system_instruction=(
+        "You are an intelligent project management assistant for a student team. "
+        "Be concise, specific, and actionable. Follow the requested JSON shape exactly."
+    ),
+    response_format="json_object",
+)
 
-        logger.info(f"[ai_utils] Response received: {len(result_text)} chars")
-        return result_text
-    
-    except Exception as exc:
-        exc_str = str(exc).lower()
-        
-        # Check if this is a quota/rate error and we can retry with fallback model
-        if is_quota_error(exc):
-            fallback_model = get_fallback_model(model)
-            logger.info(f"[ai_utils] Quota error on {model}, retrying with {fallback_model}")
-            
-            try:
-                async with asyncio.timeout(timeout):
-                    response = await client.aio.models.generate_content(
-                        model=fallback_model,
-                        contents=prompt,
-                        config=config
-                    )
-                result_text = getattr(response, "text", getattr(response, "content", ""))
-                logger.info(f"[ai_utils] Fallback response received: {len(result_text)} chars")
-                return result_text
-            except Exception as inner_exc:
-                logger.warning(f"[ai_utils] Fallback to {fallback_model} also failed: {inner_exc}")
-                raise
-        else:
-            logger.warning(f"[ai_utils] Non-quota error: {exc}")
-            raise
+GROQ_TEXT_CONFIG = GenerationConfig(
+    temperature=0.4,
+    max_output_tokens=1024,
+    system_instruction=(
+        "You are a helpful project assistant. Respond in plain text unless the prompt "
+        "specifies otherwise."
+    ),
+)
+
+GROQ_GUIDANCE_CONFIG = GenerationConfig(
+    temperature=0.6,
+    max_output_tokens=512,
+    system_instruction=(
+        "You are a personalized project advisor for a student developer. "
+        "Give specific, actionable next steps based on the context provided. "
+        "Be encouraging but honest about blockers."
+    ),
+)
+
+
+async def async_generate(
+    model: str,
+    prompt: str,
+    config: GenerationConfig,
+    timeout: float = 25.0,
+) -> str:
+    """Generate text through Groq, trying the alternate production model on failure."""
+    logger.info("[ai_utils] Calling %s (timeout=%ss)", model, timeout)
+    response_format = {"type": config.response_format} if config.response_format else None
+    result = await groq_generate_text_with_backup(
+        primary_model=model,
+        system=config.system_instruction,
+        user=prompt,
+        temperature=config.temperature,
+        max_tokens=config.max_output_tokens,
+        response_format=response_format,
+        timeout=timeout,
+    )
+    logger.info("[ai_utils] Response received: %d chars", len(result))
+    return result
 
 
 def extract_json(text: str) -> Any:
@@ -111,7 +78,7 @@ def extract_json(text: str) -> Any:
     If that fails, searches for the first {..} or [..] block.
     
     Args:
-        text: The raw response text from Gemini
+        text: The raw response text from Groq
     
     Returns:
         Parsed JSON object (dict or list)
@@ -154,16 +121,16 @@ def extract_json(text: str) -> Any:
 async def safe_generate_json(
     model: str,
     prompt: str,
-    config,
+    config: GenerationConfig,
     fallback: Any,
     timeout: float = 25.0
 ) -> Any:
     """Generate content and return parsed JSON, with fallback on error.
     
     Args:
-        model: The Gemini model name
+        model: The Groq model name
         prompt: The prompt string
-        config: The GenerateContentConfig object
+        config: The generation configuration
         fallback: Value to return if generation or parsing fails
         timeout: Request timeout in seconds
     
@@ -171,8 +138,26 @@ async def safe_generate_json(
         Parsed JSON or the fallback value
     """
     try:
+        if isinstance(fallback, list):
+            config = replace(
+                config,
+                system_instruction=(
+                    f"{config.system_instruction} "
+                    "Return only a valid JSON array, not an object or prose."
+                ),
+                response_format=None,
+            )
+        else:
+            config = replace(config, response_format="json_object")
         text = await async_generate(model, prompt, config, timeout)
-        return extract_json(text)
+        result = extract_json(text)
+        if isinstance(fallback, list) and not isinstance(result, list):
+            raise ValueError("Groq returned JSON with the wrong top-level type; expected an array.")
+        if isinstance(fallback, dict) and not isinstance(result, dict):
+            raise ValueError("Groq returned JSON with the wrong top-level type; expected an object.")
+        return result
+    except GroqBudgetExceeded:
+        raise
     except Exception as exc:
         logger.warning(f"[ai_utils] safe_generate_json returning fallback due to: {exc}")
         return fallback
@@ -181,16 +166,16 @@ async def safe_generate_json(
 async def safe_generate_text(
     model: str,
     prompt: str,
-    config,
+    config: GenerationConfig,
     fallback: str = "",
     timeout: float = 25.0
 ) -> str:
     """Generate content and return text, with fallback on error.
     
     Args:
-        model: The Gemini model name
+        model: The Groq model name
         prompt: The prompt string
-        config: The GenerateContentConfig object
+        config: The generation configuration
         fallback: String to return if generation fails
         timeout: Request timeout in seconds
     
@@ -199,6 +184,8 @@ async def safe_generate_text(
     """
     try:
         return await async_generate(model, prompt, config, timeout)
+    except GroqBudgetExceeded:
+        raise
     except Exception as exc:
         logger.warning(f"[ai_utils] safe_generate_text returning fallback due to: {exc}")
         return fallback

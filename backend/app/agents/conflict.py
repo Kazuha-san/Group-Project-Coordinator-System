@@ -13,8 +13,8 @@ import re
 from typing import Any
 from datetime import datetime, timezone
 
-from app.core.ai_utils import safe_generate_json
-from app.core.gemini import flash_config, FLASH_MODEL
+from app.core.ai_utils import GROQ_JSON_CONFIG, safe_generate_json
+from app.core.groq_client import GROQ_STRONG_MODEL
 from app.core.memory import get_project_memory, build_memory_context_string, update_periodic_context
 from app.core.supabase import get_supabase_client
 
@@ -180,7 +180,7 @@ async def analyze_conflict(conflict: dict, project_context: dict, thread_context
     all_conflicts_data = all_conflicts.data or []
     patterns = analyze_conflict_patterns(all_conflicts_data)
     
-    parsed = await safe_generate_json(FLASH_MODEL, prompt, flash_config, fallback={}, timeout=55.0)
+    parsed = await safe_generate_json(GROQ_STRONG_MODEL, prompt, GROQ_JSON_CONFIG, fallback={}, timeout=55.0)
 
     if not isinstance(parsed, dict):
         parsed = {}

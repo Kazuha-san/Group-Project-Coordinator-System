@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useMemo } from 'react'
 import { useApp } from '@/contexts/AppContext'
+import { GITHUB_CONNECTOR_ENABLED } from '@/config/features'
 import { useToast } from '@/contexts/ToastContext'
 import { teamApi, userApi, inviteApi } from '@/services/api'
 import { invalidateCache } from '@/lib/cache'
@@ -356,7 +357,9 @@ export default function TeamManagement() {
                 <div>
                   <p className="text-base font-semibold text-[#131b2e]">{m.name || 'Unknown'}</p>
                   <p className="text-sm text-[#464555]">{m.email || ''}</p>
-                  <p className="text-xs text-[#777587] mt-0.5">{m.github_username ? `@${m.github_username}` : ''}</p>
+                  {GITHUB_CONNECTOR_ENABLED && (
+                    <p className="text-xs text-[#777587] mt-0.5">{m.github_username ? `@${m.github_username}` : ''}</p>
+                  )}
                 </div>
               </div>
               <div className="col-span-3 flex items-center">

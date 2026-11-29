@@ -6,12 +6,9 @@ from app.core.db_utils import maybe_single_data
 
 
 async def _get_db():
-    """Get an async Supabase client for use in scheduled jobs."""
-    from dotenv import load_dotenv
-    load_dotenv()
-    from supabase import acreate_client
-    from app.core.supabase import SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
-    return await acreate_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+    """Return the app-lifecycle Supabase client."""
+    from app.core.supabase import get_supabase_client
+    return get_supabase_client()
 
 logger = logging.getLogger(__name__)
 
@@ -487,7 +484,7 @@ async def update_periodic_context(project_id: str, update_type: str, data: dict)
 
 def build_memory_context_string(realtime: dict, periodic: dict) -> str:
     """
-    Converts project memory into a clean readable string for Gemini prompts.
+    Converts project memory into a clean readable string for AI prompts.
     Keeps it concise — agents don't need every field, just the narrative.
     """
     if not realtime and not periodic:

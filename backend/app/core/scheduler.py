@@ -5,27 +5,93 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import uuid
 from datetime import datetime, timezone, timedelta
+from typing import Awaitable, Callable
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-from supabase import acreate_client
 from app.core.project_utils import normalize_project_connectors
 from app.core.db_utils import maybe_single_data
+from app.core.features import (
+    GITHUB_CONNECTOR_ENABLED,
+    GOOGLE_DRIVE_ENABLED,
+)
 
 scheduler = AsyncIOScheduler()
 
 
 async def _get_db():
-    """Get an async Supabase client for use in scheduled jobs."""
-    from dotenv import load_dotenv
-    load_dotenv()
-    from app.core.supabase import SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
-    return await acreate_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+    """Return the app-lifecycle Supabase client."""
+    from app.core.supabase import get_supabase_client
+    return get_supabase_client()
 
+
+async def cleanup_expired_ai_outputs() -> None:
+    """Remove generated AI history older than the configured 90-day retention."""
+    db = await _get_db()
+    result = await db.rpc("cleanup_expired_ai_outputs").execute()
+    deleted_count = result.data or 0
+    logging.getLogger(__name__).info(
+        "Removed %s expired AI output rows", deleted_count
+    )
+
+
+async def run_scheduled_job(
+    job_name: str,
+    job: Callable[[], Awaitable[None]],
+) -> None:
+    """Run a scheduled callback only while this instance owns its DB lease."""
+    db = await _get_db()
+    owner_token = str(uuid.uuid4())
+    lease_seconds = 900
+    lock_args = {
+        "p_job_name": job_name,
+        "p_owner_token": owner_token,
+        "p_lease_seconds": lease_seconds,
+    }
+    acquired = await db.rpc("acquire_scheduler_lock", lock_args).execute()
+    if not acquired.data:
+        logging.getLogger(__name__).info(
+            "Skipping scheduled job %s; another instance holds its lock",
+            job_name,
+        )
+        return
+
+    async def renew_lock() -> None:
+        while True:
+            await asyncio.sleep(300)
+            result = await db.rpc("acquire_scheduler_lock", lock_args).execute()
+            if not result.data:
+                raise RuntimeError(f"Lost distributed scheduler lock for {job_name}")
+
+    job_task = asyncio.create_task(job())
+    renewal_task = asyncio.create_task(renew_lock())
+    try:
+        done, _ = await asyncio.wait(
+            {job_task, renewal_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if job_task in done:
+            await job_task
+        else:
+            job_task.cancel()
+            await asyncio.gather(job_task, return_exceptions=True)
+            renewal_task.result()
+            raise RuntimeError(f"Lost distributed scheduler lock for {job_name}")
+    finally:
+        renewal_task.cancel()
+        await asyncio.gather(renewal_task, return_exceptions=True)
+        await db.rpc(
+            "release_scheduler_lock",
+            {"p_job_name": job_name, "p_owner_token": owner_token},
+        ).execute()
 
 
 async def poll_all_projects() -> None:
+    if not GITHUB_CONNECTOR_ENABLED and not GOOGLE_DRIVE_ENABLED:
+        return
+
     from app.api.routes.github import refresh_project_snapshot as refresh_github_snapshot
     from app.api.routes.drive_routes import refresh_project_snapshot as refresh_drive_snapshot
 
@@ -35,23 +101,32 @@ async def poll_all_projects() -> None:
         result = await db.table("projects").select("id, github_repo_url, drive_folder_url, connectors").execute()
         projects = result.data or []
     except Exception:
+        logging.getLogger(__name__).exception("poll_all_projects: failed to fetch projects")
         return
 
     for project in projects:
         connectors = normalize_project_connectors(project)
         
         # Poll GitHub if configured
-        if connectors.get("github"):
+        if GITHUB_CONNECTOR_ENABLED and connectors.get("github"):
             try:
-                await asyncio.to_thread(refresh_github_snapshot, project["id"], True)
+                await refresh_github_snapshot(project["id"], True, db=db)
             except Exception:
+                logging.getLogger(__name__).exception(
+                    "poll_all_projects: GitHub refresh failed for project %s",
+                    project.get("id"),
+                )
                 continue
         
         # Poll Drive if configured
-        if connectors.get("drive"):
+        if GOOGLE_DRIVE_ENABLED and connectors.get("drive"):
             try:
-                await refresh_drive_snapshot(project["id"], force=True)
+                await refresh_drive_snapshot(project["id"], force=True, db=db)
             except Exception:
+                logging.getLogger(__name__).exception(
+                    "poll_all_projects: Drive refresh failed for project %s",
+                    project.get("id"),
+                )
                 continue
 
 
@@ -61,6 +136,9 @@ async def drive_poll_all_projects() -> None:
     Called every 30 minutes by the scheduler.  A failure on one project never
     stops the loop — it is caught and logged, then we continue to the next.
     """
+    if not GOOGLE_DRIVE_ENABLED:
+        return
+
     from app.agents.drive_agent import run_drive_snapshot_agent
 
     db = await _get_db()
@@ -199,7 +277,7 @@ async def verify_pending_completions() -> None:
 
             github_attempted = False
             github_user_commits = []
-            if github_username and github_repo_url:
+            if GITHUB_CONNECTOR_ENABLED and github_username and github_repo_url:
                 snapshot_row = (
                     await db.table("ai_outputs")
                     .select("content")
@@ -231,7 +309,7 @@ async def verify_pending_completions() -> None:
                 and (os.environ.get("GOOGLE_CLIENT_SECRET") or os.environ.get("GOOGLE_DRIVE_CLIENT_SECRET"))
                 and (os.environ.get("GOOGLE_REFRESH_TOKEN") or os.environ.get("GOOGLE_DRIVE_REFRESH_TOKEN"))
             )
-            if has_drive_credentials and project.get("drive_folder_url"):
+            if GOOGLE_DRIVE_ENABLED and has_drive_credentials and project.get("drive_folder_url"):
                 try:
                     drive_snapshot = await refresh_drive_snapshot(project_id, force=False)
                     if isinstance(drive_snapshot, dict):
@@ -328,12 +406,7 @@ async def verify_pending_completions() -> None:
 
 
 async def poll_all_insight_bundles() -> None:
-    """Refresh the insights bundle for every project (scheduled job).
-    
-    This job runs every 12 hours. It respects the staleness logic in get_or_build_bundle:
-    if project data hasn't changed, the cached bundle lasts the full 12h;
-    if something changed, it refreshes at most every 30 minutes.
-    """
+    """Check all projects every 12 hours; rebuilds only on structural changes."""
     from app.core.insights_bundle import get_or_build_bundle
 
     db = await _get_db()

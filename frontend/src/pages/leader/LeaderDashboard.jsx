@@ -1,22 +1,20 @@
 import { useParams, useNavigate, Routes, Route, Navigate } from 'react-router-dom'
 import { useEffect, lazy, Suspense } from 'react'
 import { useApp } from '@/contexts/AppContext'
+import { GITHUB_CONNECTOR_ENABLED, GOOGLE_DRIVE_ENABLED } from '@/config/features'
 import DashboardLayout from '@/components/layout/DashboardLayout'
-import ProgressDashboard from '@/pages/leader/ProgressDashboard'
-import WorkspacePage from '@/pages/leader/WorkspacePage'
-import TaskManagement from '@/pages/leader/TaskManagement'
-import TeamManagement from '@/pages/leader/TeamManagement'
-import ConflictFeedPage from '@/pages/leader/ConflictFeedPage'
-import ConflictDetailsPage from '@/pages/leader/ConflictDetailsPage'
-import ConnectorMonitorPage from '@/pages/connectors/ConnectorMonitorPage'
-import TimelineManagement from '@/pages/leader/TimelineManagement'
-import BroadcastPage from '@/pages/leader/BroadcastPage'
-import ReviewPanel from '@/pages/leader/ReviewPanel'
 
-// Lazy load AIInsightsPage to defer recharts and other heavy dependencies
-const AIInsightsPage = lazy(() => import('@/pages/leader/AIInsightsPage'))
+const OverviewPage = lazy(() => import('@/pages/leader/OverviewPage'))
+const WorkspacePage = lazy(() => import('@/pages/leader/WorkspacePage'))
+const TaskManagement = lazy(() => import('@/pages/leader/TaskManagement'))
+const TeamManagement = lazy(() => import('@/pages/leader/TeamManagement'))
+const ConflictFeedPage = lazy(() => import('@/pages/leader/ConflictFeedPage'))
+const ConflictDetailsPage = lazy(() => import('@/pages/leader/ConflictDetailsPage'))
+const ConnectorMonitorPage = lazy(() => import('@/pages/connectors/ConnectorMonitorPage'))
+const TimelineManagement = lazy(() => import('@/pages/leader/TimelineManagement'))
+const BroadcastPage = lazy(() => import('@/pages/leader/BroadcastPage'))
+const ReviewPanel = lazy(() => import('@/pages/leader/ReviewPanel'))
 
-// Skeleton fallback for lazy-loaded pages
 function PageSkeleton() {
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-5">
@@ -26,13 +24,16 @@ function PageSkeleton() {
   )
 }
 
+function LazyPage({ component: Component }) {
+  return <Suspense fallback={<PageSkeleton />}><Component /></Suspense>
+}
+
 const leaderNavItems = [
-  { path: 'dashboard', icon: 'dashboard', label: 'Progress Dashboard' },
-  { path: 'workspace', icon: 'dns', label: 'Workspace' },
+  { path: 'overview', icon: 'dashboard', label: 'Overview' },
+  { path: 'workspace', icon: 'dns', label: 'Specifications' },
   { path: 'broadcasts', icon: 'campaign', label: 'Broadcasts' },
   { path: 'tasks', icon: 'grid_view', label: 'Task Management' },
   { path: 'team', icon: 'groups', label: 'Team Management' },
-  { path: 'ai-insights', icon: 'auto_awesome', label: 'AI Insights' },
   { path: 'conflicts', icon: 'crisis_alert', label: 'Conflict Feed' },
   { path: 'connector', icon: 'terminal', label: 'Monitors' },
   { path: 'timeline', icon: 'timeline', label: 'Timeline View' },
@@ -61,8 +62,8 @@ export default function LeaderDashboard() {
   const activeConflicts = conflictList.filter(c => c.status !== 'resolved').length
 
   // Determine which connectors are available
-  const hasGithub = !!project?.connectors?.github || !!project?.github_repo_url || !!project?.githubUrl
-  const hasDrive = !!project?.connectors?.drive || !!project?.drive_folder_url || !!project?.driveFolderUrl
+  const hasGithub = GITHUB_CONNECTOR_ENABLED && (!!project?.connectors?.github || !!project?.github_repo_url || !!project?.githubUrl)
+  const hasDrive = GOOGLE_DRIVE_ENABLED && (!!project?.connectors?.drive || !!project?.drive_folder_url || !!project?.driveFolderUrl)
 
   // Only show connector nav item if at least one connector is configured
   const showConnectorItem = hasGithub || hasDrive
@@ -106,19 +107,20 @@ export default function LeaderDashboard() {
       headerActions={headerActions}
     >
       <Routes>
-        <Route path="dashboard" element={<ProgressDashboard />} />
-        <Route path="workspace" element={<WorkspacePage />} />
-        <Route path="broadcasts" element={<BroadcastPage />} />
-        <Route path="tasks" element={<TaskManagement />} />
-        <Route path="team" element={<TeamManagement />} />
-        <Route path="ai-insights" element={<Suspense fallback={<PageSkeleton />}><AIInsightsPage /></Suspense>} />
-        <Route path="conflicts" element={<ConflictFeedPage />} />
-        <Route path="conflicts/:conflictId" element={<ConflictDetailsPage />} />
-        <Route path="connector" element={<ConnectorMonitorPage />} />
-        <Route path="timeline" element={<TimelineManagement />} />
-        <Route path="review" element={<ReviewPanel />} />
-        <Route path="review/:taskId" element={<ReviewPanel />} />
-        <Route path="*" element={<Navigate to={`${basePath}/dashboard`} replace />} />
+        <Route path="overview" element={<LazyPage component={OverviewPage} />} />
+        <Route path="dashboard" element={<Navigate to={`${basePath}/overview`} replace />} />
+        <Route path="ai-insights" element={<Navigate to={`${basePath}/overview?view=ai`} replace />} />
+        <Route path="workspace" element={<LazyPage component={WorkspacePage} />} />
+        <Route path="broadcasts" element={<LazyPage component={BroadcastPage} />} />
+        <Route path="tasks" element={<LazyPage component={TaskManagement} />} />
+        <Route path="team" element={<LazyPage component={TeamManagement} />} />
+        <Route path="conflicts" element={<LazyPage component={ConflictFeedPage} />} />
+        <Route path="conflicts/:conflictId" element={<LazyPage component={ConflictDetailsPage} />} />
+        <Route path="connector" element={<LazyPage component={ConnectorMonitorPage} />} />
+        <Route path="timeline" element={<LazyPage component={TimelineManagement} />} />
+        <Route path="review" element={<LazyPage component={ReviewPanel} />} />
+        <Route path="review/:taskId" element={<LazyPage component={ReviewPanel} />} />
+        <Route path="*" element={<Navigate to={`${basePath}/overview`} replace />} />
       </Routes>
     </DashboardLayout>
   )

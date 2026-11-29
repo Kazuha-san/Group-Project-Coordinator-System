@@ -17,6 +17,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.core.auth import get_current_user
+from app.core.features import GOOGLE_DRIVE_ENABLED, require_feature
 from app.core.limiter import limiter
 from app.core.project_utils import normalize_project_connectors
 from app.core.database import get_db
@@ -81,10 +82,11 @@ def _is_fresh(snapshot: Optional[dict]) -> bool:
 
 async def refresh_project_snapshot(project_id: str, force: bool = False, db=None) -> dict:
     """Return a Drive snapshot, using cache unless a force refresh is requested."""
+    require_feature(GOOGLE_DRIVE_ENABLED, "Google Drive integration")
+
     if db is None:
-        from app.core.database import get_db
-        from fastapi import Depends
-        db = await get_db()
+        from app.core.supabase import get_supabase_client
+        db = get_supabase_client()
 
     row = await _get_latest_snapshot_row(project_id, db)
     cached_snapshot = _extract_content(row)
@@ -153,6 +155,7 @@ async def get_snapshot(
     current_user: dict = Depends(get_current_user),
     db = Depends(get_db),
 ):
+    require_feature(GOOGLE_DRIVE_ENABLED, "Google Drive integration")
     await _ensure_project_member(project_id, current_user["user_id"], db)
     """Return the Drive snapshot for this project.
 
@@ -177,6 +180,7 @@ async def refresh_snapshot(
     current_user: dict = Depends(get_current_user),
     db = Depends(get_db),
 ):
+    require_feature(GOOGLE_DRIVE_ENABLED, "Google Drive integration")
     await _ensure_project_member(project_id, current_user["user_id"], db)
     """Force-refresh the Drive snapshot, bypassing the cache."""
     try:
@@ -197,6 +201,7 @@ async def get_status(
     current_user: dict = Depends(get_current_user),
     db = Depends(get_db),
 ):
+    require_feature(GOOGLE_DRIVE_ENABLED, "Google Drive integration")
     await _ensure_project_member(project_id, current_user["user_id"], db)
     """Lightweight status check — reads project row + latest snapshot row only.
 

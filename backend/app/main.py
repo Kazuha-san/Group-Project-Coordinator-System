@@ -16,6 +16,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from app.core.limiter import limiter
+from app.core.groq_client import GroqBudgetExceeded
+from app.core.features import GITHUB_CONNECTOR_ENABLED, GOOGLE_DRIVE_ENABLED
+from app.core.gmail import gmail_notifications_enabled
 
 from app.core.scheduler import poll_all_projects, drive_poll_all_projects, scheduler
 
@@ -50,7 +53,9 @@ async def lifespan(app: FastAPI):
     if not os.environ.get("GMAIL_REFRESH_TOKEN") and not os.environ.get("GOOGLE_REFRESH_TOKEN"):
         missing_vars.append("GMAIL_REFRESH_TOKEN")
         
-    if missing_vars:
+    if not gmail_notifications_enabled():
+        logger.info("Gmail notifications disabled by configuration")
+    elif missing_vars:
         logger.warning(f"Gmail notifications DISABLED — missing env vars: {missing_vars}")
     else:
         logger.info("Gmail notifications ENABLED")
@@ -70,15 +75,60 @@ async def lifespan(app: FastAPI):
                 poll_project_deadlines,
                 rebuild_all_project_memories, 
                 poll_project_health, verify_pending_completions,
-                poll_all_insight_bundles
+                poll_all_insight_bundles, cleanup_expired_ai_outputs,
+                run_scheduled_job
             )
-            scheduler.add_job(rebuild_all_project_memories,  CronTrigger(hour=0,  minute=0), id="memory_rebuild")
-            scheduler.add_job(poll_all_projects,              CronTrigger(hour=2,  minute=0), id="github_drive_poll")
-            scheduler.add_job(drive_poll_all_projects,        CronTrigger(hour=2,  minute=30), id="drive_poll")
-            scheduler.add_job(poll_project_health,            CronTrigger(hour=6,  minute=0), id="health_poll")
-            scheduler.add_job(poll_project_deadlines,         CronTrigger(hour=14, minute=0), id="deadline_poll")
-            scheduler.add_job(verify_pending_completions,     CronTrigger(hour=22, minute=0), id="verify_completions")
-            scheduler.add_job(poll_all_insight_bundles,       CronTrigger(hour="*/12", minute=0), id="insights_bundle_poll")
+
+            def add_distributed_job(job_id, callback, trigger):
+                scheduler.add_job(
+                    run_scheduled_job,
+                    trigger,
+                    args=[job_id, callback],
+                    id=job_id,
+                )
+
+            add_distributed_job(
+                "memory_rebuild",
+                rebuild_all_project_memories,
+                CronTrigger(hour=0, minute=0),
+            )
+            if GITHUB_CONNECTOR_ENABLED or GOOGLE_DRIVE_ENABLED:
+                add_distributed_job(
+                    "github_drive_poll",
+                    poll_all_projects,
+                    CronTrigger(hour=2, minute=0),
+                )
+            if GOOGLE_DRIVE_ENABLED:
+                add_distributed_job(
+                    "drive_poll",
+                    drive_poll_all_projects,
+                    CronTrigger(hour=2, minute=30),
+                )
+            add_distributed_job(
+                "health_poll",
+                poll_project_health,
+                CronTrigger(hour=6, minute=0),
+            )
+            add_distributed_job(
+                "deadline_poll",
+                poll_project_deadlines,
+                CronTrigger(hour=14, minute=0),
+            )
+            add_distributed_job(
+                "verify_completions",
+                verify_pending_completions,
+                CronTrigger(hour=22, minute=0),
+            )
+            add_distributed_job(
+                "insights_bundle_poll",
+                poll_all_insight_bundles,
+                CronTrigger(hour="*/12", minute=0),
+            )
+            add_distributed_job(
+                "ai_output_cleanup",
+                cleanup_expired_ai_outputs,
+                CronTrigger(hour=3, minute=0),
+            )
             scheduler.start()
     try:
         yield
@@ -93,6 +143,16 @@ redoc_url = None if ENV == "production" else "/redoc"
 openapi_url = None if ENV == "production" else "/openapi.json"
 
 app = FastAPI(title=os.environ.get("APP_NAME", "Project API"), version=os.environ.get("APP_VERSION", "0.1.0"), lifespan=lifespan, docs_url=docs_url, redoc_url=redoc_url, openapi_url=openapi_url)
+
+
+@app.exception_handler(GroqBudgetExceeded)
+async def groq_budget_exceeded_handler(request: Request, exc: GroqBudgetExceeded):
+    return JSONResponse(
+        status_code=429,
+        content={"detail": str(exc), "service_unavailable": True},
+        headers={"Retry-After": str(exc.retry_after)},
+    )
+
 
 # CORS — allows the React frontend to talk to this backend
 # Note: GitHub Actions agent trigger endpoints do NOT require CORS headers
@@ -156,9 +216,14 @@ async def custom_rate_limit_handler(request: Request, exc: RateLimitExceeded):
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     print(f"[UNHANDLED] {request.method} {request.url.path}: {type(exc).__name__}: {exc}")
+    detail = (
+        "Internal server error"
+        if ENV == "production"
+        else f"{type(exc).__name__}: {str(exc)}"
+    )
     response = JSONResponse(
         status_code=500,
-        content={"detail": "An internal server error occurred."},
+        content={"detail": detail},
     )
     origin = request.headers.get("origin")
     if origin:
@@ -167,16 +232,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
             response.headers["Access-Control-Allow-Credentials"] = "true"
     elif "*" in allow_origins:
         response.headers["Access-Control-Allow-Origin"] = "*"
-    # Only include full error details in non-production environments
-    if ENV == "production":
-        return JSONResponse(
-            status_code=500,
-            content={"detail": "Internal server error"},
-        )
-    return JSONResponse(
-        status_code=500,
-        content={"detail": f"{type(exc).__name__}: {str(exc)}"},
-    )
+    return response
 
 
 # Database dependency - gets Supabase client from app state
