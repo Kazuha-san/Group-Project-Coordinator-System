@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: nexusconnect-api
+    runtime: python
+    plan: free
+    region: oregon
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.11
+      - key: ENV
+        value: production
+      - key: SCHEDULER_ENABLED
+        value: "0"
+      - key: GMAIL_NOTIFICATIONS_ENABLED
+        value: "false"
+      - key: GITHUB_CONNECTOR_ENABLED
+        value: "false"
+      - key: GOOGLE_DRIVE_ENABLED
+        value: "false"
+      - key: FRONTEND_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false

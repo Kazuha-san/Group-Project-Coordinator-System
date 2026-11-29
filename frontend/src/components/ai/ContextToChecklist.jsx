@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react'
 import { useApp } from '@/contexts/AppContext'
-import { aiApi, getToken, parseApiError } from '@/services/api'
+import { aiApi, API_BASE_URL, apiFetch, getToken, parseApiError } from '@/services/api'
 
 // ─── Context-to-Checklist Component ─────────────────────────────────────────────
 
@@ -61,7 +61,7 @@ export default function ContextToChecklist({ projectId, userId, selectedTask, on
 
     try {
       const token = await getToken()
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/agents/steps/generate/context-to-todos/${projectId}/${userId}?task_title=${encodeURIComponent(selectedTask?.title || '')}&task_description=${encodeURIComponent(selectedTask?.description || selectedTask?.desc || '')}`, {
+      const response = await apiFetch(`${API_BASE_URL}/api/agents/steps/generate/context-to-todos/${projectId}/${userId}?task_title=${encodeURIComponent(selectedTask?.title || '')}&task_description=${encodeURIComponent(selectedTask?.description || selectedTask?.desc || '')}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

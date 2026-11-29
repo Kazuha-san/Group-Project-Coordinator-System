@@ -6,9 +6,55 @@
 
 ## Deployment
 
-Configured deployment URLs:
-- **Frontend:** Hosted on [Vercel](https://nexusconnect-project-management.vercel.app)
-- **Backend:** Hosted on [Render](https://nexusconnect-i36k.onrender.com)
+The repository is configured for a Vercel frontend and a Render FastAPI backend. `render.yaml` defines the backend service; `frontend/vercel.json` provides SPA routing. Keep all private credentials in platform environment settings, never in Vite variables or committed files.
+
+### First deployment
+
+1. **Prepare Supabase.** Create a project and apply the database migration from the repository root:
+
+   ```powershell
+   npx --yes supabase@latest login
+   npx --yes supabase@latest link --project-ref <project-ref>
+   npx --yes supabase@latest db push
+   ```
+
+   Copy the project URL, anon key, and service-role key from the Supabase API settings. The service-role key is backend-only.
+
+2. **Create the Vercel frontend.** Import the GitHub repository, set the project root directory to `frontend`, and use the Vite defaults (`npm run build`, output directory `dist`). Add these environment variables for Production:
+
+   | Variable | Value |
+   | --- | --- |
+   | `VITE_SUPABASE_URL` | Supabase project URL |
+   | `VITE_SUPABASE_ANON_KEY` | Supabase anon/publishable key |
+   | `VITE_API_URL` | Leave empty for the first deployment |
+   | `VITE_GITHUB_CONNECTOR_ENABLED` | `false` |
+   | `VITE_GOOGLE_DRIVE_ENABLED` | `false` |
+   | `VITE_GOOGLE_OAUTH_ENABLED` | `false` |
+
+   Deploy once and copy the production origin, for example `https://your-project.vercel.app`.
+
+3. **Create the Render backend.** In Render, choose **New → Blueprint**, select this repository, and apply `render.yaml`. Enter the prompted values:
+
+   | Variable | Value |
+   | --- | --- |
+   | `FRONTEND_URL` | One canonical Vercel production origin (include `https://`, no path); use your custom domain here if that is the URL users will visit |
+   | `SUPABASE_URL` | Supabase project URL |
+   | `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role/secret key |
+   | `GROQ_API_KEY` | Your Groq API key |
+
+   Wait for the service to become healthy. Its root health endpoint should return `{"status":"ok",...}`. Keep the optional integrations and scheduler disabled unless you intentionally configure them. The free Render plan can spin down while idle, so the first request after inactivity may be slow.
+
+4. **Connect Vercel to Render.** In Vercel, set `VITE_API_URL` to the Render service origin only (for example `https://nexusconnect-api.onrender.com` — no `/api` suffix), then redeploy so Vite bakes it into the frontend.
+
+5. **Configure Supabase Auth URLs.** In Supabase Authentication URL settings, set the Site URL to the Vercel production origin and add it to the redirect URL allowlist. Add your custom domain there too, if applicable.
+
+6. **Optional demo data.** To seed the demo account and sample projects, copy `backend/.env.example` to `backend/.env`, fill in `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `DEMO_LOGIN_PASSWORD`, then run from the repository root:
+
+   ```powershell
+   python backend\scripts\seed_demo_data.py --confirm-project-ref <project-ref>
+   ```
+
+   Verify the project ref before running this command; it creates or updates demo users and records in that Supabase project.
 
 Production deploys are separate from local development. You can run and test changes locally without affecting the live app as long as you do not push to `main`.
 
@@ -31,7 +77,7 @@ Copy `backend/.env.example` to `backend/.env` and `frontend/.env.example` to `fr
 Set `GMAIL_NOTIFICATIONS_ENABLED=false` in `backend/.env` for demos; this blocks Gmail sends even if Google credentials are configured.
 To provision the hosted demo account and seed two leader/member projects, set `DEMO_LOGIN_EMAIL` and `DEMO_LOGIN_PASSWORD` in `backend/.env`, then run `python scripts/seed_demo_data.py --confirm-project-ref <project-ref>` from `backend/`. This writes demo auth users and sample records to the Supabase project named by `SUPABASE_URL`; verify the target before running it. The script prints the primary demo login so it can be used in the UI.
 
-For a new, empty Supabase project, apply [`supabase/migrations/20261129000000_baseline.sql`](./supabase/migrations/20261129000000_baseline.sql) before starting the app. It creates the application tables, indexes, membership-based RLS policies, avatar storage rules, and a 90-day AI-output retention function/trigger. The backend uses the service-role key; browser access is restricted by RLS.
+For a new, empty Supabase project, apply [`supabase/migrations/20261129000000_baseline.sql`](./supabase/migrations/20261129000000_baseline.sql) before using the app. It creates the application tables, indexes, membership-based RLS policies, avatar storage rules, and a 90-day AI-output retention function/trigger. The backend uses the service-role key; browser access is restricted by RLS.
 
 Supabase CLI is initialized in `supabase/`. For the first remote migration, authenticate and link the project once, then push:
 
@@ -41,7 +87,7 @@ npx --yes supabase@latest link --project-ref <project-ref>
 npx --yes supabase@latest db push
 ```
 
-The CLI will request the database password when linking. This is separate from the anon and service-role API keys; do not put it in frontend config or commit it. Once linked, apply future migrations with `npx --yes supabase@latest db push`—you do not need to use the dashboard each time. The CLI is authenticated and linked to this workspace's Supabase project.
+The CLI will request the database password when linking. This is separate from the anon and service-role API keys; do not put it in frontend config or commit it. Once linked, apply future migrations with `npx --yes supabase@latest db push`—you do not need to use the dashboard each time.
 
 GitHub, Google Drive, and Google OAuth are disabled by default for the demo. To keep them disabled, leave `GITHUB_CONNECTOR_ENABLED=false` and `GOOGLE_DRIVE_ENABLED=false` in the backend environment, and `VITE_GITHUB_CONNECTOR_ENABLED=false`, `VITE_GOOGLE_DRIVE_ENABLED=false`, and `VITE_GOOGLE_OAUTH_ENABLED=false` in the frontend environment. Google OAuth is unavailable; email/password login remains enabled. Changes to Vite variables require rebuilding the frontend.
 
